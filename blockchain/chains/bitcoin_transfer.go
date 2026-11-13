@@ -142,13 +142,16 @@ func (b *BitcoinChain) sendTo(ctx context.Context, wallet blockchain.WalletDetai
 		if !u.Status.Confirmed || u.Value <= 0 {
 			continue
 		}
+		if u.Value > 2_100_000_000_000_000-totalSat {
+			return nil, fmt.Errorf("invalid bitcoin UTXO total")
+		}
 		selected = append(selected, u)
 		totalSat += u.Value
 		estimatedFee, err := btcEstimateFeeAtRate(len(selected), 2, feeRate)
 		if err != nil {
 			return nil, err
 		}
-		if totalSat >= sendSat+estimatedFee {
+		if totalSat >= sendSat && totalSat-sendSat >= estimatedFee {
 			break
 		}
 	}
@@ -163,7 +166,14 @@ func (b *BitcoinChain) sendTo(ctx context.Context, wallet blockchain.WalletDetai
 	}
 	changeSat := totalSat - sendSat - fee
 	if changeSat < 0 {
-		return nil, fmt.Errorf("bitcoin balance not enough: total=%d sat amount=%d sat fee=%d sat", totalSat, sendSat, fee)
+		singleFee, err := btcEstimateFeeAtRate(len(selected), 1, feeRate)
+		if err != nil {
+			return nil, err
+		}
+		if totalSat < sendSat || totalSat-sendSat < singleFee {
+			return nil, fmt.Errorf("bitcoin balance not enough including network fee")
+		}
+		changeSat = 0
 	}
 	includeChange := changeSat >= dustSat
 	if !includeChange {
@@ -244,7 +254,10 @@ func (b *BitcoinChain) SweepTo(ctx context.Context, wallet blockchain.WalletDeta
 	confirmed := make([]btcUTXO, 0, len(utxos))
 	var totalSat int64
 	for _, u := range utxos {
-		if u.Status.Confirmed {
+		if u.Status.Confirmed && u.Value > 0 {
+			if u.Value > 2_100_000_000_000_000-totalSat {
+				return nil, fmt.Errorf("invalid bitcoin UTXO total")
+			}
 			confirmed = append(confirmed, u)
 			totalSat += u.Value
 		}

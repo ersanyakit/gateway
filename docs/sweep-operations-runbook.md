@@ -35,3 +35,16 @@ Run:
 - `go test -p=1 -count=1 ./services/database ./services/dbmigrations`
 
 Production readiness still requires `GATEWAY_DB_MIGRATION_VERSION` to match `dbmigrations.LatestID()` and `services/database.VerifySchema` to pass.
+
+## On-chain Fee Quotes
+
+Native transfers preserve the requested recipient amount and require a separate native balance for network fees. Native sweeps deduct a fee budget from the source balance. Token quantities remain in token units; fees and Solana account rent are paid in the chain's native asset.
+
+- EVM execution uses RPC gas price and `eth_estimateGas` for the actual native/token call. The same gas limit is passed to Trust Wallet Core or custody signing, and signed gas settings and sender are checked before broadcast. Arbitrum's estimate includes L1 posting gas. Base and Unichain additionally query the GasPriceOracle for L1 data fee upper bounds and operator fees.
+- Solana queries `getFeeForMessage` for the transaction message and blockhash. SPL transfers also query rent exemption when a destination ATA must be created. An account lookup failure is not treated as proof that an ATA is absent.
+- Bitcoin fetches the node's two-block fee estimate from the Esplora `/fee-estimates` API, rounds up to sat/vB, and checks configured floor/cap policies. Trust Wallet Core receives that same rate and calculates transaction weight and change. Preflight sizing is conservative.
+- TRON simulates token transfers with `estimateenergy`, falling back to `triggerconstantcontract`, and applies current chain Energy prices plus a 20% buffer within the configured fee cap. Native sends query current Bandwidth prices/resources and destination activation costs. Bandwidth sizing includes the result allowance. Free/shared Bandwidth and contract Energy sharing are conservatively not assumed; token preflight reserves the Energy burn ceiling plus Bandwidth. Sweeps may leave unused budget on the source wallet.
+
+Missing fee quotes stop execution; a configured static fee is not substituted. Prefund thresholds/amounts remain operator funding policy, rather than fee quotes. Admin native recover and sweep previews use the same on-chain quote path with source, destination and gross amount; a missing destination or failed quote is reported instead of showing a fictitious transferable amount.
+
+These are pre-broadcast budgets, not final receipt expenses. Deposit credit and withdrawal ledger entries still record principal amounts; this change does not add a separate realized network-fee ledger or charge those fees to merchants. Final fee reconciliation and the policy for who bears that cost remain separate accounting work. Validate provider availability, fee caps, custody adapters and finality on each configured network before production rollout.
