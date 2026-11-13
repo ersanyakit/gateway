@@ -509,6 +509,12 @@ func (r *TransactionRepo) markBlockHashConflictsWithDB(ctx context.Context, tx *
 }
 
 func (r *TransactionRepo) observeCanonicalBlockWithDB(ctx context.Context, tx *gorm.DB, chainID constants.ChainID, blockNumberRaw string, blockHash string, parentHash string, currentUniqueHash string, now time.Time) error {
+	return r.observeBlockWithDB(ctx, tx, chainID, blockNumberRaw, blockHash, parentHash, currentUniqueHash, now, true)
+}
+
+// Scanning an unrelated block must not grow the durable block archive. Existing
+// heights are still reconciled even when their replacement contains no deposits.
+func (r *TransactionRepo) observeBlockWithDB(ctx context.Context, tx *gorm.DB, chainID constants.ChainID, blockNumberRaw, blockHash, parentHash, currentUniqueHash string, now time.Time, persistNew bool) error {
 	blockNumber := parseBlockNumber(blockNumberRaw)
 	blockHash = normalizeBlockIdentifier(blockHash)
 	parentHash = normalizeBlockIdentifier(parentHash)
@@ -552,6 +558,16 @@ func (r *TransactionRepo) observeCanonicalBlockWithDB(ctx context.Context, tx *g
 		return err
 	}
 
+	if !persistNew {
+		var count int64
+		if err := tx.WithContext(ctx).Model(&models.Block{}).
+			Where("chain_id = ? AND number = ?", chainID, blockNumber).Count(&count).Error; err != nil {
+			return err
+		}
+		if count == 0 {
+			return nil
+		}
+	}
 	return upsertCanonicalBlockWithDB(ctx, tx, chainID, blockNumber, blockHash, parentHash, now)
 }
 
@@ -598,6 +614,45 @@ func (r *TransactionRepo) ObserveCanonicalBlock(ctx context.Context, chainID con
 	now := time.Now()
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		return r.observeCanonicalBlockWithDB(ctx, tx, chainID, strconv.FormatInt(blockNumber, 10), blockHash, parentHash, "", now)
+	})
+}
+
+// EnsureOwnedBlock records first-seen evidence for a filtered deposit. A delayed
+// event must never replace canonical history already corrected by the scanner.
+func (r *TransactionRepo) EnsureOwnedBlock(ctx context.Context, chainID constants.ChainID, blockNumber int64, blockHash, parentHash string) error {
+	if r == nil || r.db == nil {
+		return gorm.ErrInvalidDB
+	}
+	if blockNumber <= 0 || normalizeBlockIdentifier(blockHash) == "" {
+		return nil
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := AcquireCanonicalBlockLockWithDB(ctx, tx, chainID, blockNumber); err != nil {
+			return err
+		}
+		var count int64
+		if err := tx.Model(&models.Block{}).Where("chain_id = ? AND number = ?", chainID, blockNumber).Count(&count).Error; err != nil {
+			return err
+		}
+		if count > 0 {
+			return nil
+		}
+		return upsertCanonicalBlockWithDB(ctx, tx, chainID, blockNumber, blockHash, parentHash, time.Now())
+	})
+}
+
+// ObserveScannedBlock checks reorgs without storing unrelated chain history.
+// ObserveCanonicalBlock is used when a platform-owned deposit needs durable
+// canonical evidence. Scanner continuity remains in ChainState checkpoints.
+func (r *TransactionRepo) ObserveScannedBlock(ctx context.Context, chainID constants.ChainID, blockNumber int64, blockHash, parentHash string) error {
+	if r == nil || r.db == nil {
+		return gorm.ErrInvalidDB
+	}
+	if blockNumber <= 0 {
+		return nil
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return r.observeBlockWithDB(ctx, tx, chainID, strconv.FormatInt(blockNumber, 10), blockHash, parentHash, "", time.Now(), false)
 	})
 }
 

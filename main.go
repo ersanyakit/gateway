@@ -638,6 +638,14 @@ func recordChainFactObservation(ctx context.Context, eventType string, txParam t
 		failed := txParam.Status != nil && strings.EqualFold(*txParam.Status, models.TransactionStatusFailed)
 		fact.Finalized = !failed && confirmations >= required
 	}
+	// Only ownership-filtered facts create durable block evidence. Unrelated
+	// scanned blocks are tracked by the listener checkpoint, not archived.
+	if coreApplication.CORE.Router.TransactionRepo == nil {
+		return nil, false, errors.New("canonical block repository is not configured")
+	}
+	if err := coreApplication.CORE.Router.TransactionRepo.EnsureOwnedBlock(ctx, txParam.ChainID, fact.BlockNumber, fact.BlockHash, ptrValue(txParam.ParentHash)); err != nil {
+		return nil, false, err
+	}
 	return coreApplication.CORE.Router.ChainFactRepo.Record(ctx, &fact)
 }
 
@@ -2711,7 +2719,7 @@ func startChainInfrastructure(ctx context.Context, bus *dispatcher.Dispatcher, v
 				if observerAware, ok := worker.(interface {
 					SetCanonicalBlockObserver(func(context.Context, constants.ChainID, int64, string, string) error)
 				}); ok {
-					observerAware.SetCanonicalBlockObserver(coreApplication.CORE.Router.TransactionRepo.ObserveCanonicalBlock)
+					observerAware.SetCanonicalBlockObserver(coreApplication.CORE.Router.TransactionRepo.ObserveScannedBlock)
 				}
 			}
 

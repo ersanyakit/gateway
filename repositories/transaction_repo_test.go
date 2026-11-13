@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"sync"
@@ -746,7 +747,7 @@ func TestTransactionRepoSameHeightCanonicalReplacementReorgsOldTransactionAndOrp
 
 	replacementHash := "0xreplacement-same-height-block"
 	repo := NewTransactionRepo(db)
-	if err := repo.ObserveCanonicalBlock(ctx, constants.Ethereum, oldBlock.Number, replacementHash, oldBlock.ParentHash); err != nil {
+	if err := repo.ObserveScannedBlock(ctx, constants.Ethereum, oldBlock.Number, replacementHash, oldBlock.ParentHash); err != nil {
 		t.Fatalf("observe same-height canonical replacement: %v", err)
 	}
 
@@ -1193,5 +1194,63 @@ func requireTransactionRepoCount(t *testing.T, db *gorm.DB, model any, query str
 	}
 	if count != want {
 		t.Fatalf("count %s args=%v = %d, want %d", query, args, count, want)
+	}
+}
+
+func TestScannedUnrelatedBlocksDoNotGrowArchive(t *testing.T) {
+	db := openMoneyEventOutboxPostgresTestDB(t)
+	if err := db.AutoMigrate(&models.Block{}, &models.Transaction{}, &models.ChainFact{}, &models.Deposit{}); err != nil {
+		t.Fatal(err)
+	}
+	repo := NewTransactionRepo(db)
+	ctx := context.Background()
+	for height := int64(1); height <= 100; height++ {
+		if err := repo.ObserveScannedBlock(ctx, constants.Ethereum, height, fmt.Sprintf("block-%d", height), fmt.Sprintf("block-%d", height-1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, model := range []any{&models.Block{}, &models.Transaction{}, &models.ChainFact{}, &models.Deposit{}} {
+		var count int64
+		if err := db.Model(model).Count(&count).Error; err != nil {
+			t.Fatal(err)
+		}
+		if count != 0 {
+			t.Fatalf("unrelated scan persisted %d rows in %T", count, model)
+		}
+	}
+	if err := repo.EnsureOwnedBlock(ctx, constants.Ethereum, 101, "owned-block", "block-100"); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.ObserveScannedBlock(ctx, constants.Ethereum, 102, "block-102", "owned-block"); err != nil {
+		t.Fatal(err)
+	}
+	var count int64
+	if err := db.Model(&models.Block{}).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("want only owned block evidence, got %d", count)
+	}
+}
+
+func TestOwnedBlockDelayedEventCannotReplaceCanonicalEvidence(t *testing.T) {
+	db := openMoneyEventOutboxPostgresTestDB(t)
+	if err := db.AutoMigrate(&models.Block{}); err != nil {
+		t.Fatal(err)
+	}
+	repo := NewTransactionRepo(db)
+	ctx := context.Background()
+	if err := repo.EnsureOwnedBlock(ctx, constants.Ethereum, 100, "canonical", "parent"); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.EnsureOwnedBlock(ctx, constants.Ethereum, 100, "stale", "old-parent"); err != nil {
+		t.Fatal(err)
+	}
+	var blocks []models.Block
+	if err := db.Find(&blocks).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(blocks) != 1 || blocks[0].Hash != "canonical" {
+		t.Fatalf("delayed event changed evidence: %+v", blocks)
 	}
 }

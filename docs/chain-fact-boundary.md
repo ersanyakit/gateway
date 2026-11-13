@@ -4,6 +4,12 @@ Chain indexers produce durable chain facts only for confirmed, positive inbound 
 
 Bitcoin candidates retain every input address so a platform input cannot hide behind another first input. Solana SPL candidates resolve token-account owner, mint, program, and decimals from strict pre/post token-balance metadata; incomplete or conflicting metadata is skipped instead of being treated as native SOL.
 
+## Block Storage
+
+The scanner calls `ObserveScannedBlock` to reconcile known canonical evidence without inserting unrelated block history. Scanning progress and parent continuity remain in `ChainState` checkpoints. After ownership and asset filtering, `EnsureOwnedBlock` creates the first durable block evidence needed by a deposit; delayed observations cannot replace an existing height's canonical or reorged evidence. Replacement blocks at previously recorded heights remain persisted even when the replacement has no owned transfers, so orphan corrections are preserved. Explicit rescan and transaction creation retain their canonical reconciliation paths.
+
+This bounds new block rows to platform-related evidence and its corrections rather than total chain activity. It does not delete historical rows or reclaim existing table/index/WAL disk space. The historical cause of a large database must be established from table/index sizes and operating evidence, not inferred from a now-empty database.
+
 ## Fact Identity
 
 Each eligible owned inbound transfer/log is recorded with a stable event id:
