@@ -55,15 +55,7 @@ func (s *SolanaChain) SweepTo(ctx context.Context, wallet blockchain.WalletDetai
 		return nil, fmt.Errorf("solana balance fetch failed: %w", err)
 	}
 
-	feeLamports, err := solanaTransferFeeLamports()
-	if err != nil {
-		return nil, err
-	}
-	if balance.Value <= feeLamports {
-		return nil, fmt.Errorf("solana sweep balance not enough for fee: balance=%d", balance.Value)
-	}
-
-	return s.sendLamportsWithClient(ctx, rpcClient, wallet, from, balance.Value-feeLamports, toAddress, "sweep.native")
+	return s.sendLamportsWithClient(ctx, rpcClient, wallet, from, balance.Value, toAddress, "sweep.native")
 }
 
 // SweepERC20To sweeps all SPL tokens (mint = contractAddr) from wallet to toAddress.
@@ -126,8 +118,16 @@ func (s *SolanaChain) SweepERC20To(ctx context.Context, wallet blockchain.Wallet
 
 	// Check if destination ATA already exists
 	instructions := make([]solana.Instruction, 0, 2)
+	rentLamports := uint64(0)
 	dstAccInfo, err := rpcClient.GetAccountInfo(ctx, dstATA)
-	if err != nil || dstAccInfo == nil || dstAccInfo.Value == nil {
+	if err != nil && !errors.Is(err, rpc.ErrNotFound) {
+		return nil, fmt.Errorf("destination ATA lookup failed: %w", err)
+	}
+	if dstAccInfo == nil || dstAccInfo.Value == nil {
+		rentLamports, err = rpcClient.GetMinimumBalanceForRentExemption(ctx, 165, rpc.CommitmentFinalized)
+		if err != nil {
+			return nil, fmt.Errorf("solana ATA rent estimate failed: %w", err)
+		}
 		// Create destination ATA (payer = source wallet)
 		instructions = append(instructions,
 			associatedtokenaccount.NewCreateInstruction(from, toOwner, mint).Build(),
@@ -155,13 +155,17 @@ func (s *SolanaChain) SweepERC20To(ctx context.Context, wallet blockchain.Wallet
 		return nil, fmt.Errorf("solana blockhash fetch failed: %w", err)
 	}
 
+	if recent == nil || recent.Value == nil {
+		_ = lease.Release()
+		return nil, errors.New("solana empty latest blockhash")
+	}
 	tx, err := solana.NewTransaction(instructions, recent.Value.Blockhash, solana.TransactionPayer(from))
 	if err != nil {
 		_ = lease.Release()
 		return nil, fmt.Errorf("solana SPL tx build failed: %w", err)
 	}
 
-	signature, err := s.signAndSendSolanaTransaction(ctx, rpcClient, tx, wallet, from, "sweep.token", "max", toAddress, lease)
+	signature, err := s.signAndSendSolanaTransaction(ctx, rpcClient, tx, wallet, from, "sweep.token", "max", toAddress, lease, rentLamports)
 	if err != nil {
 		return nil, err
 	}
@@ -230,8 +234,16 @@ func (s *SolanaChain) sendSPL(ctx context.Context, wallet blockchain.WalletDetai
 	}
 
 	instructions := make([]solana.Instruction, 0, 2)
+	rentLamports := uint64(0)
 	dstAccInfo, err := rpcClient.GetAccountInfo(ctx, dstATA)
-	if err != nil || dstAccInfo == nil || dstAccInfo.Value == nil {
+	if err != nil && !errors.Is(err, rpc.ErrNotFound) {
+		return nil, fmt.Errorf("destination ATA lookup failed: %w", err)
+	}
+	if dstAccInfo == nil || dstAccInfo.Value == nil {
+		rentLamports, err = rpcClient.GetMinimumBalanceForRentExemption(ctx, 165, rpc.CommitmentFinalized)
+		if err != nil {
+			return nil, fmt.Errorf("solana ATA rent estimate failed: %w", err)
+		}
 		instructions = append(instructions,
 			associatedtokenaccount.NewCreateInstruction(from, toOwner, mint).Build(),
 		)
@@ -256,13 +268,17 @@ func (s *SolanaChain) sendSPL(ctx context.Context, wallet blockchain.WalletDetai
 		_ = lease.Release()
 		return nil, fmt.Errorf("solana blockhash fetch failed: %w", err)
 	}
+	if recent == nil || recent.Value == nil {
+		_ = lease.Release()
+		return nil, errors.New("solana empty latest blockhash")
+	}
 	tx, err := solana.NewTransaction(instructions, recent.Value.Blockhash, solana.TransactionPayer(from))
 	if err != nil {
 		_ = lease.Release()
 		return nil, fmt.Errorf("solana SPL tx build failed: %w", err)
 	}
 
-	signature, err := s.signAndSendSolanaTransaction(ctx, rpcClient, tx, wallet, from, "transfer.token", amount.String(), toAddress, lease)
+	signature, err := s.signAndSendSolanaTransaction(ctx, rpcClient, tx, wallet, from, "transfer.token", amount.String(), toAddress, lease, rentLamports)
 	if err != nil {
 		return nil, err
 	}

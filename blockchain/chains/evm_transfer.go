@@ -16,6 +16,7 @@ import (
 	"core/services/chainresource"
 	"core/services/signer"
 
+	ethereum "github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -80,13 +81,11 @@ func evmSweepNative(ctx context.Context, chainName string, chainID constants.Cha
 		return nil, fmt.Errorf("%s gas price fetch failed: %w", chainName, err)
 	}
 
-	gasCost := new(big.Int).Mul(gasPrice, new(big.Int).SetUint64(evmNativeTransferGasLimit))
-	amountWei := new(big.Int).Sub(balance, gasCost)
-	if amountWei.Sign() <= 0 {
-		return nil, fmt.Errorf("%s sweep balance is not enough for gas: balance=%s gas_cost=%s", chainName, balance.String(), gasCost.String())
+	amountWei, gasLimit, err := evmSweepAmount(ctx, client, from, common.HexToAddress(toAddress), balance, gasPrice)
+	if err != nil {
+		return nil, fmt.Errorf("%s sweep estimate failed: %w", chainName, err)
 	}
-
-	return evmSendNativeWithClient(ctx, client, wallet, from, chainName, chainID, amountWei, toAddress, gasPrice, "sweep.native")
+	return evmSendNativeWithClient(ctx, client, wallet, from, chainName, chainID, amountWei, toAddress, gasPrice, "sweep.native", gasLimit)
 }
 
 func evmSendNative(ctx context.Context, chainName string, chainID constants.ChainID, rpcs []string, wallet blockchain.WalletDetails, amountWei *big.Int, toAddress string) (*blockchain.TransactionResult, error) {
@@ -120,20 +119,31 @@ func evmSendNative(ctx context.Context, chainName string, chainID constants.Chai
 	return evmSendNativeWithClient(ctx, client, wallet, from, chainName, chainID, amountWei, toAddress, gasPrice, "transfer.native")
 }
 
-func evmSendNativeWithClient(ctx context.Context, client *ethclient.Client, wallet blockchain.WalletDetails, from common.Address, chainName string, chainID constants.ChainID, amountWei *big.Int, toAddress string, gasPrice *big.Int, intent string) (*blockchain.TransactionResult, error) {
+func evmSendNativeWithClient(ctx context.Context, client *ethclient.Client, wallet blockchain.WalletDetails, from common.Address, chainName string, chainID constants.ChainID, amountWei *big.Int, toAddress string, gasPrice *big.Int, intent string, estimatedGas ...uint64) (*blockchain.TransactionResult, error) {
 	if amountWei == nil || amountWei.Sign() <= 0 {
 		return nil, errors.New("amount must be greater than zero")
 	}
 	if err := requireDatabaseResourceReservation(ctx, chainName, intent); err != nil {
 		return nil, err
 	}
-	if err := chainresource.ValidateEVMGasPolicy(chainName, intent, gasPrice, evmNativeTransferGasLimit); err != nil {
+	gasLimit := uint64(0)
+	if len(estimatedGas) > 0 {
+		gasLimit = estimatedGas[0]
+	} else {
+		to := common.HexToAddress(toAddress)
+		var err error
+		gasLimit, err = client.EstimateGas(ctx, ethereum.CallMsg{From: from, To: &to, Value: amountWei, GasPrice: gasPrice})
+		if err != nil {
+			return nil, fmt.Errorf("%s native gas estimate failed: %w", chainName, err)
+		}
+	}
+	if err := chainresource.ValidateEVMGasPolicy(chainName, intent, gasPrice, gasLimit); err != nil {
 		return nil, err
 	}
 	if err := evmVerifyChainID(ctx, client, chainName, chainID); err != nil {
 		return nil, err
 	}
-	gasCost := new(big.Int).Mul(new(big.Int).Set(gasPrice), new(big.Int).SetUint64(evmNativeTransferGasLimit))
+	gasCost := new(big.Int).Mul(new(big.Int).Set(gasPrice), new(big.Int).SetUint64(gasLimit))
 	requiredBalance := new(big.Int).Add(new(big.Int).Set(amountWei), gasCost)
 	if err := evmEnsureNativeBalance(ctx, client, from, requiredBalance, chainName); err != nil {
 		return nil, err
@@ -153,7 +163,7 @@ func evmSendNativeWithClient(ctx context.Context, client *ethclient.Client, wall
 
 	var signedTx *types.Transaction
 	if shouldUseExternalTransactionSigner(wallet) {
-		signedTx, err = evmSignNativeWithCustody(ctx, chainName, chainID, wallet, nonceReservation.Nonce, gasPrice, amountWei, toAddress, intent)
+		signedTx, err = evmSignNativeWithCustody(ctx, chainName, chainID, wallet, nonceReservation.Nonce, gasPrice, amountWei, toAddress, intent, gasLimit)
 		if err != nil {
 			_ = nonceReservation.Release()
 			return nil, err
@@ -164,11 +174,15 @@ func evmSendNativeWithClient(ctx context.Context, client *ethclient.Client, wall
 			_ = nonceReservation.Release()
 			return nil, err
 		}
-		signedTx, err = evmSignNativeWithTrustWallet(chainName, chainID, privateKey, nonceReservation.Nonce, gasPrice, amountWei, toAddress)
+		signedTx, err = evmSignNativeWithTrustWallet(chainName, chainID, privateKey, nonceReservation.Nonce, gasPrice, amountWei, toAddress, gasLimit)
 		if err != nil {
 			_ = nonceReservation.Release()
 			return nil, err
 		}
+	}
+	if err := evmValidateSignedFeeAndSender(signedTx, chainID, from, gasPrice, gasLimit); err != nil {
+		_ = nonceReservation.Release()
+		return nil, err
 	}
 	txHash := signedTx.Hash().Hex()
 
@@ -280,13 +294,11 @@ func evmSweepNativeTo(ctx context.Context, chainName string, chainID constants.C
 		return nil, fmt.Errorf("%s gas price fetch failed: %w", chainName, err)
 	}
 
-	gasCost := new(big.Int).Mul(gasPrice, new(big.Int).SetUint64(evmNativeTransferGasLimit))
-	amountWei := new(big.Int).Sub(balance, gasCost)
-	if amountWei.Sign() <= 0 {
-		return nil, fmt.Errorf("%s sweep balance not enough for gas: balance=%s gas_cost=%s", chainName, balance.String(), gasCost.String())
+	amountWei, gasLimit, err := evmSweepAmount(ctx, client, from, common.HexToAddress(toAddress), balance, gasPrice)
+	if err != nil {
+		return nil, fmt.Errorf("%s sweep estimate failed: %w", chainName, err)
 	}
-
-	return evmSendNativeWithClient(ctx, client, wallet, from, chainName, chainID, amountWei, toAddress, gasPrice, "sweep.native")
+	return evmSendNativeWithClient(ctx, client, wallet, from, chainName, chainID, amountWei, toAddress, gasPrice, "sweep.native", gasLimit)
 }
 
 // evmNativeBalance returns the current native balance (in wei) for address.
@@ -438,10 +450,14 @@ func evmSendERC20WithClient(ctx context.Context, client *ethclient.Client, walle
 	if err != nil {
 		return nil, fmt.Errorf("%s gas price fetch failed: %w", chainName, err)
 	}
-	if err := chainresource.ValidateEVMGasPolicy(chainName, intent, gasPrice, erc20TransferGasLimit); err != nil {
+	gasLimit, err := client.EstimateGas(ctx, ethereum.CallMsg{From: from, To: &tokenContract, GasPrice: gasPrice, Data: evmERC20TransferData(toAddress, amount)})
+	if err != nil {
+		return nil, fmt.Errorf("%s ERC-20 gas estimate failed: %w", chainName, err)
+	}
+	if err := chainresource.ValidateEVMGasPolicy(chainName, intent, gasPrice, gasLimit); err != nil {
 		return nil, err
 	}
-	gasCost := new(big.Int).Mul(new(big.Int).Set(gasPrice), new(big.Int).SetUint64(erc20TransferGasLimit))
+	gasCost := new(big.Int).Mul(new(big.Int).Set(gasPrice), new(big.Int).SetUint64(gasLimit))
 	if err := evmEnsureNativeBalance(ctx, client, from, gasCost, chainName); err != nil {
 		return nil, err
 	}
@@ -460,7 +476,7 @@ func evmSendERC20WithClient(ctx context.Context, client *ethclient.Client, walle
 
 	var signedTx *types.Transaction
 	if shouldUseExternalTransactionSigner(wallet) {
-		signedTx, err = evmSignERC20WithCustody(ctx, chainName, chainID, wallet, nonceReservation.Nonce, gasPrice, contractAddr, amount, toAddress, intent)
+		signedTx, err = evmSignERC20WithCustody(ctx, chainName, chainID, wallet, nonceReservation.Nonce, gasPrice, contractAddr, amount, toAddress, intent, gasLimit)
 		if err != nil {
 			_ = nonceReservation.Release()
 			return nil, err
@@ -471,11 +487,15 @@ func evmSendERC20WithClient(ctx context.Context, client *ethclient.Client, walle
 			_ = nonceReservation.Release()
 			return nil, err
 		}
-		signedTx, err = evmSignERC20WithTrustWallet(chainName, chainID, privateKey, nonceReservation.Nonce, gasPrice, contractAddr, amount, toAddress)
+		signedTx, err = evmSignERC20WithTrustWallet(chainName, chainID, privateKey, nonceReservation.Nonce, gasPrice, contractAddr, amount, toAddress, gasLimit)
 		if err != nil {
 			_ = nonceReservation.Release()
 			return nil, err
 		}
+	}
+	if err := evmValidateSignedFeeAndSender(signedTx, chainID, from, gasPrice, gasLimit); err != nil {
+		_ = nonceReservation.Release()
+		return nil, err
 	}
 	txHash := signedTx.Hash().Hex()
 	if err := client.SendTransaction(ctx, signedTx); err != nil {
@@ -486,13 +506,17 @@ func evmSendERC20WithClient(ctx context.Context, client *ethclient.Client, walle
 	return &blockchain.TransactionResult{TxHash: txHash, Success: true}, nil
 }
 
-func evmSignNativeWithTrustWallet(chainName string, chainID constants.ChainID, privateKey *ecdsa.PrivateKey, nonce uint64, gasPrice *big.Int, amount *big.Int, toAddress string) (*types.Transaction, error) {
+func evmSignNativeWithTrustWallet(chainName string, chainID constants.ChainID, privateKey *ecdsa.PrivateKey, nonce uint64, gasPrice *big.Int, amount *big.Int, toAddress string, gasLimits ...uint64) (*types.Transaction, error) {
+	gasLimit := evmNativeTransferGasLimit
+	if len(gasLimits) > 0 {
+		gasLimit = gasLimits[0]
+	}
 	input := &twethereum.SigningInput{
 		ChainId:    evmBigIntBytes(big.NewInt(int64(chainID))),
 		Nonce:      evmUint64Bytes(nonce),
 		TxMode:     twethereum.TransactionMode_Legacy,
 		GasPrice:   evmBigIntBytes(gasPrice),
-		GasLimit:   evmUint64Bytes(evmNativeTransferGasLimit),
+		GasLimit:   evmUint64Bytes(gasLimit),
 		ToAddress:  toAddress,
 		PrivateKey: crypto.FromECDSA(privateKey),
 		Transaction: &twethereum.Transaction{
@@ -511,13 +535,17 @@ func evmSignNativeWithTrustWallet(chainName string, chainID constants.ChainID, p
 	return evmTransactionFromTrustWalletOutput(chainName, "native", &output)
 }
 
-func evmSignERC20WithTrustWallet(chainName string, chainID constants.ChainID, privateKey *ecdsa.PrivateKey, nonce uint64, gasPrice *big.Int, contractAddr string, amount *big.Int, toAddress string) (*types.Transaction, error) {
+func evmSignERC20WithTrustWallet(chainName string, chainID constants.ChainID, privateKey *ecdsa.PrivateKey, nonce uint64, gasPrice *big.Int, contractAddr string, amount *big.Int, toAddress string, gasLimits ...uint64) (*types.Transaction, error) {
+	gasLimit := erc20TransferGasLimit
+	if len(gasLimits) > 0 {
+		gasLimit = gasLimits[0]
+	}
 	input := &twethereum.SigningInput{
 		ChainId:    evmBigIntBytes(big.NewInt(int64(chainID))),
 		Nonce:      evmUint64Bytes(nonce),
 		TxMode:     twethereum.TransactionMode_Legacy,
 		GasPrice:   evmBigIntBytes(gasPrice),
-		GasLimit:   evmUint64Bytes(erc20TransferGasLimit),
+		GasLimit:   evmUint64Bytes(gasLimit),
 		ToAddress:  common.HexToAddress(contractAddr).Hex(),
 		PrivateKey: crypto.FromECDSA(privateKey),
 		Transaction: &twethereum.Transaction{
@@ -536,12 +564,16 @@ func evmSignERC20WithTrustWallet(chainName string, chainID constants.ChainID, pr
 	return evmTransactionFromTrustWalletOutput(chainName, "ERC-20", &output)
 }
 
-func evmSignNativeWithCustody(ctx context.Context, chainName string, chainID constants.ChainID, wallet blockchain.WalletDetails, nonce uint64, gasPrice *big.Int, amount *big.Int, toAddress string, intent string) (*types.Transaction, error) {
+func evmSignNativeWithCustody(ctx context.Context, chainName string, chainID constants.ChainID, wallet blockchain.WalletDetails, nonce uint64, gasPrice *big.Int, amount *big.Int, toAddress string, intent string, gasLimits ...uint64) (*types.Transaction, error) {
+	gasLimit := evmNativeTransferGasLimit
+	if len(gasLimits) > 0 {
+		gasLimit = gasLimits[0]
+	}
 	payload := map[string]any{
 		"format":    "evm_legacy_unsigned_transaction.v1",
 		"nonce":     nonce,
 		"gas_price": decimalString(gasPrice),
-		"gas_limit": evmNativeTransferGasLimit,
+		"gas_limit": gasLimit,
 		"to":        common.HexToAddress(toAddress).Hex(),
 		"value":     decimalString(amount),
 		"data":      "0x",
@@ -553,13 +585,17 @@ func evmSignNativeWithCustody(ctx context.Context, chainName string, chainID con
 	return evmTransactionFromExternalSigner(chainName, chainID, response, nonce, common.HexToAddress(toAddress), amount, nil)
 }
 
-func evmSignERC20WithCustody(ctx context.Context, chainName string, chainID constants.ChainID, wallet blockchain.WalletDetails, nonce uint64, gasPrice *big.Int, contractAddr string, amount *big.Int, toAddress string, intent string) (*types.Transaction, error) {
+func evmSignERC20WithCustody(ctx context.Context, chainName string, chainID constants.ChainID, wallet blockchain.WalletDetails, nonce uint64, gasPrice *big.Int, contractAddr string, amount *big.Int, toAddress string, intent string, gasLimits ...uint64) (*types.Transaction, error) {
+	gasLimit := erc20TransferGasLimit
+	if len(gasLimits) > 0 {
+		gasLimit = gasLimits[0]
+	}
 	data := evmERC20TransferData(toAddress, amount)
 	payload := map[string]any{
 		"format":         "evm_legacy_unsigned_transaction.v1",
 		"nonce":          nonce,
 		"gas_price":      decimalString(gasPrice),
-		"gas_limit":      erc20TransferGasLimit,
+		"gas_limit":      gasLimit,
 		"to":             common.HexToAddress(contractAddr).Hex(),
 		"value":          "0",
 		"data":           "0x" + fmt.Sprintf("%x", data),
@@ -599,7 +635,7 @@ func evmTransactionFromExternalSigner(chainName string, chainID constants.ChainI
 	if signedTx.Value().Cmp(value) != 0 {
 		return nil, fmt.Errorf("%s external signer value mismatch: expected %s got %s", chainName, value.String(), signedTx.Value().String())
 	}
-	if data != nil && !bytesEqual(signedTx.Data(), data) {
+	if !bytesEqual(signedTx.Data(), data) {
 		return nil, fmt.Errorf("%s external signer calldata mismatch", chainName)
 	}
 	if signedTx.ChainId() == nil || signedTx.ChainId().Cmp(big.NewInt(int64(chainID))) != 0 {
@@ -728,4 +764,36 @@ func evmSweepDestination(chainName string) (string, error) {
 
 func unsupportedTransfer(chainName string) (*blockchain.TransactionResult, error) {
 	return nil, fmt.Errorf("%s transfer/sweep broadcast is not implemented yet", chainName)
+}
+
+// Estimate using the final sweep value and converge before signing. Omitting the
+// gas price during simulation avoids charging the provisional value twice.
+func evmSweepAmount(ctx context.Context, client *ethclient.Client, from, to common.Address, balance, price *big.Int) (*big.Int, uint64, error) {
+	limit := evmNativeTransferGasLimit
+	for attempt := 0; attempt < 8; attempt++ {
+		amount := new(big.Int).Sub(balance, new(big.Int).Mul(price, new(big.Int).SetUint64(limit)))
+		if amount.Sign() <= 0 {
+			return nil, 0, errors.New("sweep balance is not enough for gas")
+		}
+		estimate, err := client.EstimateGas(ctx, ethereum.CallMsg{From: from, To: &to, Value: amount})
+		if err != nil {
+			return nil, 0, err
+		}
+		if estimate <= limit {
+			return amount, limit, nil
+		}
+		limit = estimate
+	}
+	return nil, 0, errors.New("sweep gas estimate did not converge")
+}
+
+func evmValidateSignedFeeAndSender(tx *types.Transaction, chainID constants.ChainID, from common.Address, price *big.Int, limit uint64) error {
+	if tx.Type() != types.LegacyTxType || tx.Gas() != limit || tx.GasPrice().Cmp(price) != 0 {
+		return errors.New("signed EVM transaction fee differs from on-chain estimate")
+	}
+	sender, err := types.Sender(types.LatestSignerForChainID(big.NewInt(int64(chainID))), tx)
+	if err != nil || sender != from {
+		return errors.New("signed EVM transaction sender mismatch")
+	}
+	return nil
 }

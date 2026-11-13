@@ -130,15 +130,7 @@ func (s *SolanaChain) Sweep(ctx context.Context, wallet blockchain.WalletDetails
 		return nil, fmt.Errorf("%s balance fetch failed: %w", s.Name(), err)
 	}
 
-	feeLamports, err := solanaTransferFeeLamports()
-	if err != nil {
-		return nil, err
-	}
-	if balance.Value <= feeLamports {
-		return nil, fmt.Errorf("%s sweep balance is not enough for fee: balance=%d fee=%d", s.Name(), balance.Value, feeLamports)
-	}
-
-	return s.sendLamportsWithClient(ctx, rpcClient, wallet, from, balance.Value-feeLamports, toAddress, "sweep.native")
+	return s.sendLamportsWithClient(ctx, rpcClient, wallet, from, balance.Value, toAddress, "sweep.native")
 }
 
 func (s *SolanaChain) sendLamports(ctx context.Context, wallet blockchain.WalletDetails, amountRaw string, toAddress string) (*blockchain.TransactionResult, error) {
@@ -178,21 +170,6 @@ func (s *SolanaChain) sendLamportsWithClient(ctx context.Context, rpcClient *rpc
 	if err != nil {
 		return nil, fmt.Errorf("invalid solana recipient address: %w", err)
 	}
-	feeLamports, err := solanaTransferFeeLamports()
-	if err != nil {
-		return nil, err
-	}
-	if lamports > ^uint64(0)-feeLamports {
-		return nil, errors.New("solana amount_raw plus fee exceeds uint64")
-	}
-	balance, err := rpcClient.GetBalance(ctx, from, rpc.CommitmentFinalized)
-	if err != nil {
-		return nil, fmt.Errorf("%s balance fetch failed: %w", s.Name(), err)
-	}
-	required := lamports + feeLamports
-	if balance.Value < required {
-		return nil, fmt.Errorf("%s balance is not enough: balance=%d required=%d", s.Name(), balance.Value, required)
-	}
 
 	lease, err := chainResourceSequenceLease(ctx, s.Name(), wallet, intent)
 	if err != nil {
@@ -221,6 +198,28 @@ func (s *SolanaChain) sendLamportsWithClient(ctx context.Context, rpcClient *rpc
 		return nil, fmt.Errorf("%s tx build failed: %w", s.Name(), err)
 	}
 
+	if intent == "sweep.native" {
+		fee, err := solanaMessageFee(ctx, rpcClient, tx)
+		if err != nil {
+			_ = lease.Release()
+			return nil, err
+		}
+		balance, err := rpcClient.GetBalance(ctx, from, rpc.CommitmentFinalized)
+		if err != nil || balance == nil {
+			_ = lease.Release()
+			return nil, fmt.Errorf("solana sweep balance unavailable: %v", err)
+		}
+		if balance.Value <= fee {
+			_ = lease.Release()
+			return nil, errors.New("solana sweep balance not enough for fee")
+		}
+		lamports = balance.Value - fee
+		tx, err = solana.NewTransaction([]solana.Instruction{system.NewTransferInstruction(lamports, from, to).Build()}, recent.Value.Blockhash, solana.TransactionPayer(from))
+		if err != nil {
+			_ = lease.Release()
+			return nil, err
+		}
+	}
 	signature, err := s.signAndSendSolanaTransaction(ctx, rpcClient, tx, wallet, from, intent, fmt.Sprintf("%d", lamports), toAddress, lease)
 	if err != nil {
 		return nil, err

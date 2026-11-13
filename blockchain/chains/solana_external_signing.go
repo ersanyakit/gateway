@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 
 	blockchain "core/blockchain"
@@ -14,10 +16,40 @@ import (
 	"github.com/gagliardetto/solana-go/rpc"
 )
 
-func (s *SolanaChain) signAndSendSolanaTransaction(ctx context.Context, rpcClient *rpc.Client, tx *solana.Transaction, wallet blockchain.WalletDetails, from solana.PublicKey, intent string, amountRaw string, destination string, lease *chainresource.SequenceLease) (solana.Signature, error) {
+func (s *SolanaChain) signAndSendSolanaTransaction(ctx context.Context, rpcClient *rpc.Client, tx *solana.Transaction, wallet blockchain.WalletDetails, from solana.PublicKey, intent string, amountRaw string, destination string, lease *chainresource.SequenceLease, rents ...uint64) (solana.Signature, error) {
 	if tx == nil {
 		_ = lease.Release()
 		return solana.Signature{}, fmt.Errorf("%s transaction is nil", s.Name())
+	}
+	fee, err := solanaMessageFee(ctx, rpcClient, tx)
+	if err != nil {
+		_ = lease.Release()
+		return solana.Signature{}, err
+	}
+	required := fee
+	for _, rent := range rents {
+		if rent > math.MaxUint64-required {
+			_ = lease.Release()
+			return solana.Signature{}, fmt.Errorf("solana fee plus rent overflows")
+		}
+		required += rent
+	}
+	if strings.HasSuffix(intent, ".native") {
+		amount, err := strconv.ParseUint(amountRaw, 10, 64)
+		if err != nil || amount > math.MaxUint64-required {
+			_ = lease.Release()
+			return solana.Signature{}, fmt.Errorf("invalid solana amount plus fee")
+		}
+		required += amount
+	}
+	balance, err := rpcClient.GetBalance(ctx, from, rpc.CommitmentFinalized)
+	if err != nil || balance == nil {
+		_ = lease.Release()
+		return solana.Signature{}, fmt.Errorf("solana payer balance unavailable: %v", err)
+	}
+	if balance.Value < required {
+		_ = lease.Release()
+		return solana.Signature{}, fmt.Errorf("solana balance not enough including fee and rent: balance=%d required=%d", balance.Value, required)
 	}
 	if shouldUseExternalTransactionSigner(wallet) {
 		unsignedTx, err := tx.MarshalBinary()
@@ -98,4 +130,19 @@ func (s *SolanaChain) signAndSendSolanaTransaction(ctx context.Context, rpcClien
 		return solana.Signature{}, fmt.Errorf("%s tx broadcast failed: %w", s.Name(), err)
 	}
 	return signature, nil
+}
+
+func solanaMessageFee(ctx context.Context, client *rpc.Client, tx *solana.Transaction) (uint64, error) {
+	message, err := tx.Message.MarshalBinary()
+	if err != nil {
+		return 0, err
+	}
+	result, err := client.GetFeeForMessage(ctx, base64.StdEncoding.EncodeToString(message), rpc.CommitmentFinalized)
+	if err != nil {
+		return 0, fmt.Errorf("solana on-chain fee estimate failed: %w", err)
+	}
+	if result == nil || result.Value == nil {
+		return 0, fmt.Errorf("solana on-chain fee unavailable for blockhash")
+	}
+	return *result.Value, nil
 }
