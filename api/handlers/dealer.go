@@ -6,12 +6,12 @@ import (
 	"core/api/middleware"
 	"core/asset"
 	"core/blockchain"
+	"core/blockchain/chains"
 	"core/constants"
 	"core/contracts/erc20"
 	"core/helpers"
 	"core/models"
 	"core/repositories"
-	"core/services/chainresource"
 	"core/services/networkops"
 	"core/services/pricing"
 	services "core/services/system"
@@ -3687,7 +3687,13 @@ func HandleAdminSweepLiveBalance(deps DealerDeps) fiber.Handler {
 		networkFeeError := ""
 		feeCtx, feeCancel := context.WithTimeout(ctx, 4*time.Second)
 		defer feeCancel()
-		if fee, err := adminRecoverNativeFeeRaw(feeCtx, chain, selectedAsset); err != nil {
+		destination := strings.TrimSpace(c.Query("to_address"))
+		if destination == "" {
+			if reserve, err := deps.WalletRepo.FindReserveWallet(feeCtx, wallet.MerchantID); err == nil && reserve != nil {
+				destination = repositories.WalletAddressForChainID(*reserve, chainID)
+			}
+		}
+		if fee, err := adminRecoverNativeFeeRaw(feeCtx, chain, selectedAsset, address, destination, raw); err != nil {
 			networkFeeError = err.Error()
 			if selectedAsset.IsNative() {
 				transferableRaw = "0"
@@ -3843,7 +3849,7 @@ func HandleAdminRecoverFunds(deps DealerDeps) fiber.Handler {
 		}
 		grossAmountRaw := amountRaw
 		feeCtx, feeCancel := context.WithTimeout(c.Context(), 15*time.Second)
-		netAmountRaw, networkFeeRaw, err := adminRecoverNetAmountRaw(feeCtx, chainObj, selectedAsset, amountRaw)
+		netAmountRaw, networkFeeRaw, err := adminRecoverNetAmountRaw(feeCtx, chainObj, selectedAsset, amountRaw, repositories.WalletAddressForChainID(*sourceWallet, selectedChainID), toAddress)
 		feeCancel()
 		if err != nil {
 			return redirectWithError(c, recoverURL, err.Error())
@@ -4212,15 +4218,13 @@ func adminBalanceValueToRaw(value string, decimals uint8) (string, bool) {
 	return new(big.Int).Set(decimal.Num()).String(), true
 }
 
-const adminEVMNativeTransferGasLimit uint64 = 21_000
-
-func adminRecoverNetAmountRaw(ctx context.Context, chain blockchain.Chain, selected asset.Asset, grossRaw string) (string, string, error) {
+func adminRecoverNetAmountRaw(ctx context.Context, chain blockchain.Chain, selected asset.Asset, grossRaw string, addresses ...string) (string, string, error) {
 	grossRaw = strings.TrimSpace(grossRaw)
 	gross, ok := new(big.Int).SetString(grossRaw, 10)
 	if !ok || gross.Sign() <= 0 {
 		return "", "", errors.New("amount_raw pozitif integer olmalı")
 	}
-	fee, err := adminRecoverNativeFeeRaw(ctx, chain, selected)
+	fee, err := adminRecoverNativeFeeRaw(ctx, chain, selected, append(addresses, grossRaw)...)
 	if err != nil {
 		return "", "", err
 	}
@@ -4234,68 +4238,14 @@ func adminRecoverNetAmountRaw(ctx context.Context, chain blockchain.Chain, selec
 	return net.String(), fee.String(), nil
 }
 
-func adminRecoverNativeFeeRaw(ctx context.Context, chain blockchain.Chain, selected asset.Asset) (*big.Int, error) {
+func adminRecoverNativeFeeRaw(ctx context.Context, chain blockchain.Chain, selected asset.Asset, details ...string) (*big.Int, error) {
 	if selected == nil || !selected.IsNative() {
 		return big.NewInt(0), nil
 	}
-	switch selected.GetChainID() {
-	case constants.TRON, constants.TRONTestnet:
-		fee, err := chainresource.TronNativeSweepFeeSUN()
-		if err != nil {
-			return nil, err
-		}
-		return big.NewInt(fee), nil
-	case constants.Solana:
-		fee, err := chainresource.SolanaTransferFeeLamports()
-		if err != nil {
-			return nil, err
-		}
-		return new(big.Int).SetUint64(fee), nil
-	case constants.Bitcoin:
-		feeRate, err := chainresource.BitcoinFeeRateSatPerVByte()
-		if err != nil {
-			return nil, err
-		}
-		const estimatedNativeTransferVSize = int64(10 + 68 + 31*2)
-		return big.NewInt(estimatedNativeTransferVSize * feeRate), nil
-	default:
-		if isEVMChain(selected.GetChainID()) {
-			return adminRecoverEVMNativeFeeRaw(ctx, chain)
-		}
-		return big.NewInt(0), nil
+	if len(details) != 3 {
+		return nil, errors.New("on-chain fee hesabı için kaynak, hedef ve tutar gerekli")
 	}
-}
-
-func adminRecoverEVMNativeFeeRaw(ctx context.Context, chain blockchain.Chain) (*big.Int, error) {
-	if chain == nil {
-		return nil, errors.New("chain hazır değil")
-	}
-	var lastErr error
-	for _, rpcURL := range chain.RPCs() {
-		rpcURL = strings.TrimSpace(rpcURL)
-		if rpcURL == "" {
-			continue
-		}
-		client, err := ethclient.DialContext(ctx, rpcURL)
-		if err != nil {
-			lastErr = fmt.Errorf("%s %s gas RPC bağlantısı başarısız: %w", chain.Name(), rpcURL, err)
-			continue
-		}
-		gasPrice, err := client.SuggestGasPrice(ctx)
-		client.Close()
-		if err != nil {
-			lastErr = fmt.Errorf("%s %s gas price okunamadı: %w", chain.Name(), rpcURL, err)
-			continue
-		}
-		if err := chainresource.ValidateEVMGasPolicy(chain.Name(), "admin.recover_funds", gasPrice, adminEVMNativeTransferGasLimit); err != nil {
-			return nil, err
-		}
-		return new(big.Int).Mul(gasPrice, new(big.Int).SetUint64(adminEVMNativeTransferGasLimit)), nil
-	}
-	if lastErr == nil {
-		lastErr = errors.New("EVM gas fee için RPC endpoint bulunamadı")
-	}
-	return nil, lastErr
+	return chains.EstimateNativeTransferFee(ctx, chain, details[0], details[1], details[2])
 }
 
 func HandleAdminTestPaymentLinkCreate(deps DealerDeps) fiber.Handler {

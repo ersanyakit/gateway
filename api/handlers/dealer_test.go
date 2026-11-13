@@ -3216,32 +3216,11 @@ func (c *adminLiveBalanceTestChain) BatchBalances(context.Context, []string, int
 func (c *adminLiveBalanceTestChain) StartWorkers(context.Context) error { return nil }
 func (c *adminLiveBalanceTestChain) StopWorkers() error                 { return nil }
 
-func TestAdminRecoverNetAmountRawDeductsNativeFees(t *testing.T) {
-	t.Setenv("TRON_NATIVE_SWEEP_FEE_SUN", "1100000")
-	net, fee, err := adminRecoverNetAmountRaw(nil, nil, asset.NewTRX(constants.TRON), "18500000")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if net != "17400000" || fee != "1100000" {
-		t.Fatalf("TRX net=%q fee=%q, want net=17400000 fee=1100000", net, fee)
-	}
-
-	t.Setenv("SOLANA_TRANSFER_FEE_LAMPORTS", "5000")
-	net, fee, err = adminRecoverNetAmountRaw(nil, nil, asset.NewSOL(constants.Solana), "1000000000")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if net != "999995000" || fee != "5000" {
-		t.Fatalf("SOL net=%q fee=%q, want net=999995000 fee=5000", net, fee)
-	}
-
-	t.Setenv("BITCOIN_FEE_RATE_SAT_PER_VBYTE", "12")
-	net, fee, err = adminRecoverNetAmountRaw(nil, nil, asset.NewBTC(), "2000")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if net != "320" || fee != "1680" {
-		t.Fatalf("BTC net=%q fee=%q, want net=320 fee=1680", net, fee)
+func TestAdminRecoverNetAmountRawRequiresOnChainQuote(t *testing.T) {
+	for _, selected := range []asset.Asset{asset.NewTRX(constants.TRON), asset.NewSOL(constants.Solana), asset.NewBTC()} {
+		if _, _, err := adminRecoverNetAmountRaw(context.Background(), nil, selected, "18500000"); err == nil {
+			t.Fatal("native recovery accepted a missing on-chain fee quote")
+		}
 	}
 }
 
@@ -3262,8 +3241,8 @@ func TestAdminRecoverNetAmountRawRejectsFeeExhaustedAmount(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected fee-exhausted native amount to be rejected")
 	}
-	if !strings.Contains(err.Error(), "network fee sonrası") {
-		t.Fatalf("error = %q, want network fee message", err.Error())
+	if !strings.Contains(err.Error(), "on-chain fee") {
+		t.Fatalf("error = %q, want on-chain fee context error", err.Error())
 	}
 }
 
