@@ -109,6 +109,11 @@ func TestTronGetTRXBalanceFromRPCsAnnotatesEndpoint(t *testing.T) {
 
 func TestTronEstimateBandwidthFeeSUNUsesAvailableResources(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/wallet/getchainparameters" {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"chainParameter":[{"key":"getTransactionFee","value":2000},{"key":"getEnergyFee","value":100}]}`))
+			return
+		}
 		if r.URL.Path != "/wallet/getaccountresource" {
 			t.Fatalf("path = %q, want /wallet/getaccountresource", r.URL.Path)
 		}
@@ -121,15 +126,19 @@ func TestTronEstimateBandwidthFeeSUNUsesAvailableResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fee != 80_000 {
-		t.Fatalf("fee = %d, want 80000", fee)
+	if fee != 488_000 {
+		t.Fatalf("fee = %d, want 488000", fee)
 	}
 }
 
 func TestTronEstimateBandwidthFeeSUNReturnsZeroWhenBandwidthCoversTx(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"freeNetLimit":500,"freeNetUsed":0}`))
+		if r.URL.Path == "/wallet/getchainparameters" {
+			w.Write([]byte(`{"chainParameter":[{"key":"getTransactionFee","value":2000},{"key":"getEnergyFee","value":100}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"NetLimit":500,"NetUsed":0}`))
 	}))
 	defer server.Close()
 
@@ -151,6 +160,11 @@ func TestTronEstimateBandwidthFeeSUNDoesNotUseMainnetHTTPEnv(t *testing.T) {
 	defer mainnet.Close()
 
 	shasta := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/wallet/getchainparameters" {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"chainParameter":[{"key":"getTransactionFee","value":2000},{"key":"getEnergyFee","value":100}]}`))
+			return
+		}
 		if r.URL.Path != "/wallet/getaccountresource" {
 			t.Fatalf("path = %q, want /wallet/getaccountresource", r.URL.Path)
 		}
@@ -164,8 +178,8 @@ func TestTronEstimateBandwidthFeeSUNDoesNotUseMainnetHTTPEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fee != 130_000 {
-		t.Fatalf("fee = %d, want 130000", fee)
+	if fee != 488_000 {
+		t.Fatalf("fee = %d, want 488000", fee)
 	}
 	if hits := atomic.LoadInt32(&mainnetHits); hits != 0 {
 		t.Fatalf("mainnet endpoint was called %d times", hits)

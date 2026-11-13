@@ -81,7 +81,7 @@ func evmSweepNative(ctx context.Context, chainName string, chainID constants.Cha
 		return nil, fmt.Errorf("%s gas price fetch failed: %w", chainName, err)
 	}
 
-	amountWei, gasLimit, err := evmSweepAmount(ctx, client, from, common.HexToAddress(toAddress), balance, gasPrice)
+	amountWei, gasLimit, err := evmSweepAmount(ctx, client, from, common.HexToAddress(toAddress), balance, gasPrice, chainID)
 	if err != nil {
 		return nil, fmt.Errorf("%s sweep estimate failed: %w", chainName, err)
 	}
@@ -144,6 +144,11 @@ func evmSendNativeWithClient(ctx context.Context, client *ethclient.Client, wall
 		return nil, err
 	}
 	gasCost := new(big.Int).Mul(new(big.Int).Set(gasPrice), new(big.Int).SetUint64(gasLimit))
+	extra, err := evmAdditionalFee(ctx, client, chainID, gasLimit, nil)
+	if err != nil {
+		return nil, err
+	}
+	gasCost.Add(gasCost, extra)
 	requiredBalance := new(big.Int).Add(new(big.Int).Set(amountWei), gasCost)
 	if err := evmEnsureNativeBalance(ctx, client, from, requiredBalance, chainName); err != nil {
 		return nil, err
@@ -294,7 +299,7 @@ func evmSweepNativeTo(ctx context.Context, chainName string, chainID constants.C
 		return nil, fmt.Errorf("%s gas price fetch failed: %w", chainName, err)
 	}
 
-	amountWei, gasLimit, err := evmSweepAmount(ctx, client, from, common.HexToAddress(toAddress), balance, gasPrice)
+	amountWei, gasLimit, err := evmSweepAmount(ctx, client, from, common.HexToAddress(toAddress), balance, gasPrice, chainID)
 	if err != nil {
 		return nil, fmt.Errorf("%s sweep estimate failed: %w", chainName, err)
 	}
@@ -417,8 +422,8 @@ func evmSendERC20(ctx context.Context, chainName string, chainID constants.Chain
 }
 
 func evmSendERC20WithClient(ctx context.Context, client *ethclient.Client, wallet blockchain.WalletDetails, from common.Address, chainName string, chainID constants.ChainID, contractAddr string, amount *big.Int, toAddress string, intent string) (*blockchain.TransactionResult, error) {
-	if amount == nil || amount.Sign() <= 0 {
-		return nil, errors.New("amount must be greater than zero")
+	if amount == nil || amount.Sign() <= 0 || amount.BitLen() > 256 {
+		return nil, errors.New("amount must be a positive uint256")
 	}
 	if err := requireDatabaseResourceReservation(ctx, chainName, intent); err != nil {
 		return nil, err
@@ -458,6 +463,11 @@ func evmSendERC20WithClient(ctx context.Context, client *ethclient.Client, walle
 		return nil, err
 	}
 	gasCost := new(big.Int).Mul(new(big.Int).Set(gasPrice), new(big.Int).SetUint64(gasLimit))
+	extra, err := evmAdditionalFee(ctx, client, chainID, gasLimit, evmERC20TransferData(toAddress, amount))
+	if err != nil {
+		return nil, err
+	}
+	gasCost.Add(gasCost, extra)
 	if err := evmEnsureNativeBalance(ctx, client, from, gasCost, chainName); err != nil {
 		return nil, err
 	}
@@ -768,10 +778,20 @@ func unsupportedTransfer(chainName string) (*blockchain.TransactionResult, error
 
 // Estimate using the final sweep value and converge before signing. Omitting the
 // gas price during simulation avoids charging the provisional value twice.
-func evmSweepAmount(ctx context.Context, client *ethclient.Client, from, to common.Address, balance, price *big.Int) (*big.Int, uint64, error) {
+func evmSweepAmount(ctx context.Context, client *ethclient.Client, from, to common.Address, balance, price *big.Int, chainIDs ...constants.ChainID) (*big.Int, uint64, error) {
 	limit := evmNativeTransferGasLimit
 	for attempt := 0; attempt < 8; attempt++ {
-		amount := new(big.Int).Sub(balance, new(big.Int).Mul(price, new(big.Int).SetUint64(limit)))
+		chainID := constants.Ethereum
+		if len(chainIDs) > 0 {
+			chainID = chainIDs[0]
+		}
+		extra, err := evmAdditionalFee(ctx, client, chainID, limit, nil)
+		if err != nil {
+			return nil, 0, err
+		}
+		cost := new(big.Int).Mul(price, new(big.Int).SetUint64(limit))
+		cost.Add(cost, extra)
+		amount := new(big.Int).Sub(balance, cost)
 		if amount.Sign() <= 0 {
 			return nil, 0, errors.New("sweep balance is not enough for gas")
 		}

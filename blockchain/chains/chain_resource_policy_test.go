@@ -98,7 +98,7 @@ func TestSolanaAndTronUseSequenceLeaseAndResourceFeePolicies(t *testing.T) {
 	}
 	for _, token := range []string{
 		"chainresource.TronTRC20FeeLimitSUN()",
-		"chainresource.TronNativeSweepFeeSUN()",
+		"tronEnergyBudget(",
 	} {
 		if !strings.Contains(tron, token) {
 			t.Fatalf("tron_transfer.go missing %q", token)

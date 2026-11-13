@@ -309,12 +309,23 @@ func tronEstimateBandwidthFeeSUN(ctx context.Context, rpcURLs []string, ownerAdd
 	if err != nil {
 		return 0, err
 	}
-	txBytes := int64(len(txHex) / 2)
-	paidBandwidth := txBytes - resource.availableBandwidth()
-	if paidBandwidth <= 0 {
+	// The node charges the full transaction if neither quota covers it;
+	// free and staked Bandwidth are not combined or partially burned.
+	txBytes := int64(len(txHex)/2 + 64)
+	staked := tronJSONNumberInt64(resource.NetLimit) - tronJSONNumberInt64(resource.NetUsed)
+	prices, err := tronChainParameters(ctx, rpcURLs)
+	if err != nil {
+		return 0, err
+	}
+	if staked >= txBytes {
 		return 0, nil
 	}
-	return paidBandwidth * 1000, nil
+
+	cost := new(big.Int).Mul(big.NewInt(txBytes), big.NewInt(prices["getTransactionFee"]))
+	if !cost.IsInt64() {
+		return 0, fmt.Errorf("tron bandwidth fee overflow")
+	}
+	return cost.Int64(), nil
 }
 
 func tronGetTRC20Balance(ctx context.Context, rpcURL, contractAddr, ownerAddr string) (*big.Int, error) {
@@ -502,6 +513,10 @@ func tronSignBroadcastWithLease(ctx context.Context, apiBase, rawTxHex string, p
 		_ = lease.Release()
 		return "", err
 	}
+	if err := tronEnsureTransactionFunds(ctx, apiBase, signedTx); err != nil {
+		_ = lease.Release()
+		return "", err
+	}
 	txID, err := tronBroadcast(ctx, apiBase, signedTx)
 	if err != nil {
 		_ = lease.Consume("")
@@ -530,6 +545,10 @@ func (s *TronChain) signTronRawWithCustody(ctx context.Context, wallet blockchai
 }
 
 func tronBroadcastSignedWithLease(ctx context.Context, apiBase, signedTxHex string, lease *chainresource.SequenceLease) (string, error) {
+	if err := tronEnsureTransactionFunds(ctx, apiBase, signedTxHex); err != nil {
+		_ = lease.Release()
+		return "", err
+	}
 	txID, err := tronBroadcast(ctx, apiBase, signedTxHex)
 	if err != nil {
 		_ = lease.Consume("")
@@ -678,7 +697,7 @@ func (s *TronChain) sendTRC20(ctx context.Context, wallet blockchain.WalletDetai
 		return nil, err
 	}
 
-	trc20FeeLimit, err := chainresource.TronTRC20FeeLimitSUN()
+	trc20FeeLimit, err := tronEnergyBudget(ctx, rpcs, wallet.Address, contractAddr, toAddress, amount)
 	if err != nil {
 		_ = lease.Release()
 		return nil, err
@@ -746,11 +765,6 @@ func (s *TronChain) SweepTo(ctx context.Context, wallet blockchain.WalletDetails
 		return nil, fmt.Errorf("tron TRX balance: %w", err)
 	}
 
-	fallbackFeeSUN, err := chainresource.TronNativeSweepFeeSUN()
-	if err != nil {
-		return nil, err
-	}
-
 	lease, err := chainResourceSequenceLease(ctx, s.Name(), wallet, "sweep.native")
 	if err != nil {
 		return nil, fmt.Errorf("tron resource reservation failed: %w", err)
@@ -773,7 +787,8 @@ func (s *TronChain) SweepTo(ctx context.Context, wallet blockchain.WalletDetails
 	feeSUN := int64(0)
 	var signedTx string
 	var sendAmount int64
-	for attempt := 0; attempt < 4; attempt++ {
+	converged := false
+	for attempt := 0; attempt < 8; attempt++ {
 		sendAmount = balance - feeSUN
 		if sendAmount <= 0 {
 			_ = lease.Release()
@@ -804,18 +819,21 @@ func (s *TronChain) SweepTo(ctx context.Context, wallet blockchain.WalletDetails
 				return nil, err
 			}
 		}
-		estimatedFeeSUN, err := tronEstimateBandwidthFeeSUN(ctx, rpcs, wallet.Address, signedTx)
+		estimatedFeeSUN, err := tronNativeFee(ctx, rpcs, wallet.Address, toAddress, signedTx)
 		if err != nil {
-			if feeSUN == fallbackFeeSUN {
-				break
-			}
-			feeSUN = fallbackFeeSUN
-			continue
+			_ = lease.Release()
+			return nil, err
 		}
-		if estimatedFeeSUN == feeSUN {
+		if estimatedFeeSUN <= feeSUN {
+			converged = true
 			break
 		}
 		feeSUN = estimatedFeeSUN
+	}
+
+	if !converged {
+		_ = lease.Release()
+		return nil, fmt.Errorf("tron sweep fee estimate did not converge")
 	}
 
 	txID, err := tronBroadcastSignedWithLease(ctx, apiBase, signedTx, lease)
@@ -867,7 +885,7 @@ func (s *TronChain) SweepERC20To(ctx context.Context, wallet blockchain.WalletDe
 		return nil, err
 	}
 
-	trc20FeeLimit, err := chainresource.TronTRC20FeeLimitSUN()
+	trc20FeeLimit, err := tronEnergyBudget(ctx, rpcs, wallet.Address, contractAddr, toAddress, balance)
 	if err != nil {
 		_ = lease.Release()
 		return nil, err
