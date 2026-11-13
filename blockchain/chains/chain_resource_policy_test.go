@@ -60,7 +60,7 @@ func TestSolanaAndTronUseSequenceLeaseAndResourceFeePolicies(t *testing.T) {
 	solanaNative := readChainSource(t, "solana.go")
 	if body := extractChainFunctionBody(t, solanaNative, "sendLamportsWithClient"); !strings.Contains(body, "chainResourceSequenceLease") ||
 		!strings.Contains(body, "requireDatabaseResourceReservation") ||
-		!strings.Contains(body, "solanaTransferFeeLamports()") ||
+		!strings.Contains(body, "solanaMessageFee(") ||
 		!strings.Contains(body, "lease.Consume(signature.String())") {
 		t.Fatalf("sendLamportsWithClient missing sequence lease or fee policy")
 	}

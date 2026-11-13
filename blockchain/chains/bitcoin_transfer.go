@@ -8,6 +8,8 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -125,6 +127,10 @@ func (b *BitcoinChain) sendTo(ctx context.Context, wallet blockchain.WalletDetai
 		return nil, err
 	}
 
+	feeRate, err := btcNetworkFeeRate(ctx, b.RPCs())
+	if err != nil {
+		return nil, err
+	}
 	utxos, err := btcFetchUTXOs(ctx, b.RPCs(), wallet.Address)
 	if err != nil {
 		return nil, fmt.Errorf("bitcoin UTXO fetch: %w", err)
@@ -138,7 +144,7 @@ func (b *BitcoinChain) sendTo(ctx context.Context, wallet blockchain.WalletDetai
 		}
 		selected = append(selected, u)
 		totalSat += u.Value
-		estimatedFee, err := btcEstimateFee(len(selected), 2)
+		estimatedFee, err := btcEstimateFeeAtRate(len(selected), 2, feeRate)
 		if err != nil {
 			return nil, err
 		}
@@ -151,7 +157,7 @@ func (b *BitcoinChain) sendTo(ctx context.Context, wallet blockchain.WalletDetai
 	}
 
 	const dustSat int64 = 546
-	fee, err := btcEstimateFee(len(selected), 2)
+	fee, err := btcEstimateFeeAtRate(len(selected), 2, feeRate)
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +168,7 @@ func (b *BitcoinChain) sendTo(ctx context.Context, wallet blockchain.WalletDetai
 	includeChange := changeSat >= dustSat
 	if !includeChange {
 		fee = totalSat - sendSat
-		minFee, err := btcEstimateFee(len(selected), 1)
+		minFee, err := btcEstimateFeeAtRate(len(selected), 1, feeRate)
 		if err != nil {
 			return nil, err
 		}
@@ -188,7 +194,7 @@ func (b *BitcoinChain) sendTo(ctx context.Context, wallet blockchain.WalletDetai
 	var rawTxHex string
 	var fallbackTxID string
 	if shouldUseExternalTransactionSigner(wallet) {
-		rawTxHex, fallbackTxID, err = b.signBitcoinWithCustody(ctx, wallet, toAddress, sendSat, false, selected)
+		rawTxHex, fallbackTxID, err = b.signBitcoinWithCustody(ctx, wallet, toAddress, sendSat, false, selected, feeRate)
 		if err != nil {
 			_ = utxoReservation.Release()
 			return nil, err
@@ -199,7 +205,7 @@ func (b *BitcoinChain) sendTo(ctx context.Context, wallet blockchain.WalletDetai
 			_ = utxoReservation.Release()
 			return nil, err
 		}
-		rawTxHex, fallbackTxID, err = b.signBitcoinWithTrustWallet(wallet, privKeyBytes, toAddress, sendSat, false, selected)
+		rawTxHex, fallbackTxID, err = b.signBitcoinWithTrustWallet(wallet, privKeyBytes, toAddress, sendSat, false, selected, feeRate)
 		if err != nil {
 			_ = utxoReservation.Release()
 			return nil, err
@@ -225,6 +231,10 @@ func (b *BitcoinChain) SweepTo(ctx context.Context, wallet blockchain.WalletDeta
 		return nil, err
 	}
 
+	feeRate, err := btcNetworkFeeRate(ctx, b.RPCs())
+	if err != nil {
+		return nil, err
+	}
 	utxos, err := btcFetchUTXOs(ctx, b.RPCs(), wallet.Address)
 	if err != nil {
 		return nil, fmt.Errorf("bitcoin UTXO fetch: %w", err)
@@ -243,7 +253,7 @@ func (b *BitcoinChain) SweepTo(ctx context.Context, wallet blockchain.WalletDeta
 		return nil, fmt.Errorf("bitcoin no confirmed UTXOs for %s", wallet.Address)
 	}
 
-	fee, err := btcEstimateFee(len(confirmed), 1)
+	fee, err := btcEstimateFeeAtRate(len(confirmed), 1, feeRate)
 	if err != nil {
 		return nil, err
 	}
@@ -269,7 +279,7 @@ func (b *BitcoinChain) SweepTo(ctx context.Context, wallet blockchain.WalletDeta
 	var rawTxHex string
 	var fallbackTxID string
 	if shouldUseExternalTransactionSigner(wallet) {
-		rawTxHex, fallbackTxID, err = b.signBitcoinWithCustody(ctx, wallet, toAddress, totalSat, true, confirmed)
+		rawTxHex, fallbackTxID, err = b.signBitcoinWithCustody(ctx, wallet, toAddress, totalSat, true, confirmed, feeRate)
 		if err != nil {
 			_ = utxoReservation.Release()
 			return nil, err
@@ -280,7 +290,7 @@ func (b *BitcoinChain) SweepTo(ctx context.Context, wallet blockchain.WalletDeta
 			_ = utxoReservation.Release()
 			return nil, err
 		}
-		rawTxHex, fallbackTxID, err = b.signBitcoinWithTrustWallet(wallet, privKeyBytes, toAddress, totalSat, true, confirmed)
+		rawTxHex, fallbackTxID, err = b.signBitcoinWithTrustWallet(wallet, privKeyBytes, toAddress, totalSat, true, confirmed, feeRate)
 		if err != nil {
 			_ = utxoReservation.Release()
 			return nil, err
@@ -329,7 +339,7 @@ func bitcoinSourceScript(address string) ([]byte, error) {
 	}
 }
 
-func (b *BitcoinChain) signBitcoinWithTrustWallet(wallet blockchain.WalletDetails, privateKey []byte, toAddress string, amountSat int64, useMax bool, utxos []btcUTXO) (string, string, error) {
+func (b *BitcoinChain) signBitcoinWithTrustWallet(wallet blockchain.WalletDetails, privateKey []byte, toAddress string, amountSat int64, useMax bool, utxos []btcUTXO, feeRates ...int64) (string, string, error) {
 	if amountSat <= 0 {
 		return "", "", fmt.Errorf("bitcoin amount must be greater than zero")
 	}
@@ -349,6 +359,9 @@ func (b *BitcoinChain) signBitcoinWithTrustWallet(wallet blockchain.WalletDetail
 		return "", "", fmt.Errorf("bitcoin no confirmed UTXOs for %s", wallet.Address)
 	}
 	feeRate, err := chainresource.BitcoinFeeRateSatPerVByte()
+	if len(feeRates) > 0 {
+		feeRate, err = feeRates[0], nil
+	}
 	if err != nil {
 		return "", "", err
 	}
@@ -413,8 +426,11 @@ func (b *BitcoinChain) signBitcoinWithTrustWallet(wallet blockchain.WalletDetail
 	return hex.EncodeToString(encoded), txID, nil
 }
 
-func (b *BitcoinChain) signBitcoinWithCustody(ctx context.Context, wallet blockchain.WalletDetails, toAddress string, amountSat int64, useMax bool, utxos []btcUTXO) (string, string, error) {
+func (b *BitcoinChain) signBitcoinWithCustody(ctx context.Context, wallet blockchain.WalletDetails, toAddress string, amountSat int64, useMax bool, utxos []btcUTXO, feeRates ...int64) (string, string, error) {
 	feeRate, err := chainresource.BitcoinFeeRateSatPerVByte()
+	if len(feeRates) > 0 {
+		feeRate, err = feeRates[0], nil
+	}
 	if err != nil {
 		return "", "", err
 	}
@@ -508,4 +524,65 @@ func btcChainResourceUTXOs(utxos []btcUTXO) []chainresource.UTXO {
 // PrefundGas is not applicable for Bitcoin — transaction fees come from UTXOs.
 func (b *BitcoinChain) PrefundGas(_ context.Context, _ blockchain.WalletDetails, _ string) (bool, error) {
 	return false, nil
+}
+
+// Esplora's fee estimates are derived from the node's current mempool, in sat/vB.
+func btcNetworkFeeRate(ctx context.Context, endpoints []string) (int64, error) {
+	client := &http.Client{Timeout: 10 * time.Second}
+	var lastErr error
+	for _, endpoint := range endpoints {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(endpoint, "/")+"/fee-estimates", nil)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		var estimates map[string]float64
+		err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&estimates)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != http.StatusOK {
+			lastErr = fmt.Errorf("bitcoin fee estimate HTTP %d: %v", resp.StatusCode, err)
+			continue
+		}
+		rate := estimates["2"]
+		if math.IsNaN(rate) || math.IsInf(rate, 0) || rate <= 0 || rate > float64(math.MaxInt64/1000000) {
+			lastErr = fmt.Errorf("invalid bitcoin network fee estimate")
+			continue
+		}
+		rounded := int64(math.Ceil(rate))
+		minRate, maxRate := int64(1), int64(10000)
+		for name, dest := range map[string]*int64{"BITCOIN_MIN_FEE_RATE_SAT_PER_VBYTE": &minRate, "BITCOIN_MAX_FEE_RATE_SAT_PER_VBYTE": &maxRate} {
+			if raw := strings.TrimSpace(os.Getenv(name)); raw != "" {
+				value, err := strconv.ParseInt(raw, 10, 64)
+				if err != nil || value <= 0 {
+					return 0, fmt.Errorf("%w: invalid %s", chainresource.ErrFeePolicyViolation, name)
+				}
+				*dest = value
+			}
+		}
+		if minRate > maxRate || rounded > maxRate {
+			return 0, fmt.Errorf("%w: bitcoin network fee exceeds bounds", chainresource.ErrFeePolicyViolation)
+		}
+		if rounded < minRate {
+			rounded = minRate
+		}
+		return rounded, nil
+	}
+	return 0, fmt.Errorf("bitcoin network fee unavailable: %v", lastErr)
+}
+
+func btcEstimateFeeAtRate(inputs, outputs int, rate int64) (int64, error) {
+	if inputs <= 0 || outputs <= 0 || rate <= 0 {
+		return 0, fmt.Errorf("invalid bitcoin fee estimate parameters")
+	}
+	// Conservatively cover supported destination scripts, including P2TR/P2WSH.
+	size := int64(11) + int64(inputs)*68 + int64(outputs)*43
+	if size <= 0 || rate > math.MaxInt64/size {
+		return 0, fmt.Errorf("bitcoin fee overflow")
+	}
+	return size * rate, nil
 }
