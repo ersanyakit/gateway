@@ -635,3 +635,50 @@ type rejectPayoutBroadcast struct {
 }
 
 func (rejectPayoutBroadcast) TableName() string { return "money_event_outboxes" }
+
+func TestWithdrawalRequestRepoMerchantStatusPageAndCounts(t *testing.T) {
+	db := openRepositoryTestDB(t)
+	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.WithdrawalRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	merchantID, _, walletID := seedWithdrawalOwner(t, db)
+	otherID, _, otherWalletID := seedWithdrawalOwner(t, db)
+	add := func(merchant, wallet uuid.UUID, status string, age time.Duration) uuid.UUID {
+		t.Helper()
+		request := models.WithdrawalRequest{
+			ID: uuid.New(), MerchantID: merchant, WalletID: wallet, Chain: "ethereum", Symbol: "ETH", Decimals: 18,
+			ToAddress: "0xto", AmountRaw: "10", Status: status, CreatedAt: time.Now().Add(-age),
+		}
+		if err := db.Omit(clause.Associations).Create(&request).Error; err != nil {
+			t.Fatal(err)
+		}
+		return request.ID
+	}
+	newest := add(merchantID, walletID, models.WithdrawalStatusRejected, time.Minute)
+	add(merchantID, walletID, models.WithdrawalStatusPending, 2*time.Minute)
+	oldest := add(merchantID, walletID, models.WithdrawalStatusFailed, 3*time.Minute)
+	add(otherID, otherWalletID, models.WithdrawalStatusFailed, time.Minute)
+
+	ctx := context.Background()
+	repo := NewWithdrawalRequestRepo(db)
+	counts, err := repo.CountByMerchantStatus(ctx, merchantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(counts) != 3 || counts[models.WithdrawalStatusPending] != 1 || counts[models.WithdrawalStatusFailed] != 1 {
+		t.Fatalf("counts = %v, want one each of pending, rejected and failed", counts)
+	}
+	closed := []string{models.WithdrawalStatusRejected, models.WithdrawalStatusFailed}
+	for page, want := range map[int]uuid.UUID{1: newest, 2: oldest} {
+		rows, err := repo.ListByMerchantStatusPage(ctx, merchantID, closed, page, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 || rows[0].ID != want {
+			t.Fatalf("page %d = %+v, want %s", page, rows, want)
+		}
+	}
+	if rows, err := repo.ListByMerchantStatusPage(ctx, merchantID, nil, 1, 20); err != nil || len(rows) != 3 {
+		t.Fatalf("unfiltered rows = %d, err = %v, want 3", len(rows), err)
+	}
+}

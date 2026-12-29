@@ -318,6 +318,19 @@ func (r *PaymentRepo) StatsByMerchant(ctx context.Context, merchantID uuid.UUID)
 	return result, nil
 }
 
+// ListSettledSince returns the paid sessions a merchant collected since the given
+// time. Only the columns needed for reporting are loaded.
+func (r *PaymentRepo) ListSettledSince(ctx context.Context, merchantID uuid.UUID, since time.Time) ([]models.PaymentSession, error) {
+	var sessions []models.PaymentSession
+	err := r.db.WithContext(ctx).
+		Select("amount", "currency", "link_type", "paid_at").
+		Where(eq("merchant_id", merchantID)).
+		Where(in("status", []string{models.PaymentStatusPaid, models.PaymentStatusOverpaid})).
+		Where(gte("paid_at", since)).
+		Find(&sessions).Error
+	return sessions, err
+}
+
 func (r *PaymentRepo) StatsByDomain(ctx context.Context, merchantID, domainID uuid.UUID) (map[string]int64, error) {
 	return r.HistoryStats(ctx, merchantID, domainID, PaymentHistoryFilter{})
 }

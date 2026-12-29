@@ -68,7 +68,7 @@
       press.animation.cancel();
       press.animation = element.animate([{scale}, {scale: 1}], {duration: 160, easing: 'ease-out'});
       // Keep the pseudo-element until both the wave and restore have finished.
-      press.timer = setTimeout(reset, Math.max(180, 730 - (performance.now() - press.since)));
+      press.timer = setTimeout(reset, Math.max(180, 350 - (performance.now() - press.since)));
     }, Math.max(0, 95 - (performance.now() - press.since)));
   }
 

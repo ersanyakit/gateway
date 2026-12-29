@@ -101,8 +101,17 @@ function initMerchantFastNavigation() {
     document.querySelectorAll('.admin-rich-menu[data-floating="true"]').forEach(function (menu) {
       menu.remove();
     });
-    current.querySelector('.panel-tree')?.disposeTree?.();
-    current.replaceWith(incoming);
+    // Keep the menu mounted. Replacing the link under the pointer cuts its
+    // press animation short and makes the route change look like a stutter.
+    var tree = current.querySelector(':scope > .panel-tree');
+    var nextTree = incoming.querySelector(':scope > .panel-tree');
+    if (tree && nextTree && tree.syncTree && tree.syncTree(nextTree)) {
+      while (tree.nextSibling) tree.nextSibling.remove();
+      while (nextTree.nextSibling) current.appendChild(nextTree.nextSibling);
+    } else {
+      tree?.disposeTree?.();
+      current.replaceWith(incoming);
+    }
     if (parsed.title) document.title = parsed.title;
     if (pushHistory) {
       window.history.pushState({ merchantRoute: true }, '', url.pathname + url.search + url.hash);
@@ -928,7 +937,7 @@ function initPanelTree() {
   const empty = body.querySelector('.tree-empty');
   const branches = Array.from(body.querySelectorAll('details'));
   const links = Array.from(body.querySelectorAll('a'));
-  const current = body.querySelector('[aria-current="page"]');
+  let current = body.querySelector('[aria-current="page"]');
   const mobile = matchMedia(root.classList.contains('admin-tree') ? '(max-width:1023px)' : '(max-width:1100px)');
   const normalize = text => text.toLocaleLowerCase('tr').normalize('NFD')
     .replace(/ı/g, 'i').replace(/[\u0300-\u036f\s]/g, '');
@@ -972,7 +981,39 @@ function initPanelTree() {
     if (open && !input.value) revealCurrent();
   }
 
-  if (current) toggle.querySelector('span').textContent = current.querySelector('span:not(.merchant-nav-badge)').textContent;
+  function labelToggle() {
+    if (current) toggle.querySelector('span').textContent = current.querySelector('span:not(.merchant-nav-badge)').textContent;
+  }
+
+  // Take the active link, badges and open branch from a freshly loaded page.
+  // Returns false when the menus differ and the caller has to replace this one.
+  root.syncTree = incoming => {
+    const next = Array.from(incoming.querySelectorAll('.tree-body a'));
+    if (next.length !== links.length || next.some((link, i) => link.getAttribute('href') !== links[i].getAttribute('href'))) return false;
+    if (input.value) {
+      input.value = '';
+      filter();
+    }
+    current = null;
+    links.forEach((link, i) => {
+      if (next[i].getAttribute('aria-current') === 'page') {
+        link.setAttribute('aria-current', 'page');
+        current = link;
+      } else {
+        link.removeAttribute('aria-current');
+      }
+      link.querySelector('.merchant-nav-badge')?.remove();
+      const badge = next[i].querySelector('.merchant-nav-badge');
+      if (badge) link.append(badge);
+    });
+    const branch = current?.closest('details');
+    if (branch) branch.open = true;
+    labelToggle();
+    display(!mobile.matches);
+    return true;
+  };
+
+  labelToggle();
   input.addEventListener('input', filter);
   toggle.addEventListener('click', () => display(body.hidden));
   root.addEventListener('keydown', event => {

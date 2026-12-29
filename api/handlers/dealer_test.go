@@ -676,6 +676,7 @@ func TestMerchantDashboardFastNavigationContract(t *testing.T) {
 		"initMerchantFastNavigation",
 		"X-Merchant-Navigation",
 		"current.replaceWith(incoming)",
+		"tree.syncTree(nextTree)",
 		"window.history.pushState",
 		"cacheTTL = 10000",
 	} {

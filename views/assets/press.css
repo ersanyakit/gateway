@@ -14,7 +14,7 @@
     border-radius: inherit;
     background: currentColor;
     opacity: 0;
-    animation: gw-press-wave 700ms ease-out;
+    animation: gw-press-wave 320ms ease-out;
   }
 }
 
@@ -22,7 +22,7 @@
        (prefers-reduced-motion: no-preference) and (pointer: coarse) {
   [data-gw-wave]::before {
     --gw-start: 12%;
-    animation-duration: 400ms;
+    animation-duration: 260ms;
   }
 }
 

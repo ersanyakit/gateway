@@ -201,6 +201,46 @@ func (r *WithdrawalRequestRepo) ListByMerchantPage(ctx context.Context, merchant
 	return requests, total, err
 }
 
+// ListByMerchantStatusPage is ListByMerchantPage narrowed to a set of statuses.
+// An empty set returns every request.
+func (r *WithdrawalRequestRepo) ListByMerchantStatusPage(ctx context.Context, merchantID uuid.UUID, statuses []string, page, limit int) ([]models.WithdrawalRequest, error) {
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 || limit > 200 {
+		limit = 20
+	}
+	query := r.db.WithContext(ctx).Where(eq("merchant_id", merchantID))
+	if len(statuses) > 0 {
+		query = query.Where(in("status", statuses))
+	}
+	var requests []models.WithdrawalRequest
+	err := query.Order(desc("created_at")).Limit(limit).Offset((page - 1) * limit).Find(&requests).Error
+	return requests, err
+}
+
+// CountByMerchantStatus returns how many requests the merchant has per status.
+func (r *WithdrawalRequestRepo) CountByMerchantStatus(ctx context.Context, merchantID uuid.UUID) (map[string]int64, error) {
+	type row struct {
+		Status string
+		Count  int64
+	}
+	var rows []row
+	if err := r.db.WithContext(ctx).
+		Model(&models.WithdrawalRequest{}).
+		Clauses(project(field("status"), rowCount("count"))).
+		Where(eq("merchant_id", merchantID)).
+		Group("status").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	counts := make(map[string]int64, len(rows))
+	for _, row := range rows {
+		counts[row.Status] = row.Count
+	}
+	return counts, nil
+}
+
 func (r *WithdrawalRequestRepo) ListByDomainPage(ctx context.Context, merchantID, domainID uuid.UUID, page, limit int) ([]models.WithdrawalRequest, int64, error) {
 	if page < 1 {
 		page = 1

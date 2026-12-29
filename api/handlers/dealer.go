@@ -175,6 +175,9 @@ type DealerPageData struct {
 	ActivityPaymentPage   DealerPaginationView
 	ActivityDepositPage   DealerPaginationView
 	Withdrawals           []DealerWithdrawalView
+	WithdrawalFilters     []DealerWithdrawalFilterView
+	Overview              *DealerOverviewView
+	WithdrawalPage        DealerPaginationView
 	Products              []DealerProductView
 	PaymentAssets         []DealerAssetOption
 	Payments              []DealerPaymentView
@@ -518,6 +521,7 @@ type DealerPaymentView struct {
 	TxHash             string
 	TxHashShort        string
 	CreatedAt          string
+	CreatedShort       string
 	CreatedSort        string
 	SearchText         string
 }
@@ -584,6 +588,14 @@ type DealerAddressView struct {
 	ExplorerURL string
 }
 
+type DealerWithdrawalFilterView struct {
+	Label  string
+	URL    string
+	Tone   string
+	Count  int64
+	Active bool
+}
+
 type DealerWithdrawalView struct {
 	ID              string
 	ShortID         string
@@ -612,6 +624,11 @@ type DealerWithdrawalView struct {
 	CreatedAt       string
 	CreatedSort     string
 	SearchText      string
+	ChainLabel      string
+	ExplorerURL     string
+	CreatedShort    string
+	ReviewedAt      string
+	FinalizedAt     string
 }
 
 type DealerWebhookDeliveryView struct {
@@ -1234,8 +1251,18 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 			}
 		}
 		var withdrawals []models.WithdrawalRequest
+		var withdrawalCounts map[string]int64
+		var withdrawalPagination DealerPaginationView
+		withdrawalFilter := merchantWithdrawalFilterFor(c.Query("status"))
 		if activePanel == "withdrawals" {
-			withdrawals, err = deps.WithdrawalRepo.ListByMerchant(c.Context(), merchant.ID, 100)
+			withdrawalCounts, err = deps.WithdrawalRepo.CountByMerchantStatus(c.Context(), merchant.ID)
+			if err == nil {
+				limit := merchantDashboardPageLimit(c)
+				total := withdrawalFilter.count(withdrawalCounts)
+				page := min(max(1, parseQueryInt(c.Query("page"), 1)), max(1, totalPagesFor(total, limit)))
+				withdrawalPagination = dealerPaginationView(page, limit, total, withdrawalFilter.url())
+				withdrawals, err = deps.WithdrawalRepo.ListByMerchantStatusPage(c.Context(), merchant.ID, withdrawalFilter.statuses, page, limit)
+			}
 			if err != nil {
 				data := dealerPageData("Üye işyeri paneli", "dashboard")
 				fillDealerMerchant(&data, merchant)
@@ -1295,6 +1322,9 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 			paymentPage = max(1, parseQueryInt(c.Query("page"), 1))
 			paymentLimit = merchantDashboardPageLimit(c)
 			paymentPaginationBase = merchantDashboardLinksURL
+		} else if isOverview {
+			paymentLimit = merchantOverviewRecentPayments
+			paymentStatusFilter = ""
 		}
 		var payments []models.PaymentSession
 		var paymentTotal int64
@@ -1318,7 +1348,7 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 			}
 		}
 		var ledgerBalances []repositories.LedgerBalanceRow
-		if needsLedger && deps.LedgerRepo != nil {
+		if (needsLedger || isOverview) && deps.LedgerRepo != nil {
 			ledgerBalances, err = deps.LedgerRepo.MerchantBalances(c.Context(), merchant.ID)
 			if err != nil {
 				data := dealerPageData("Üye işyeri paneli", "dashboard")
@@ -1417,10 +1447,12 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 			}
 		}
 		if activePanel == "withdrawals" {
-			data.Withdrawals = dealerWithdrawalViews(withdrawals)
+			data.Withdrawals = merchantWithdrawalViews(withdrawals, deps.Blockchains)
+			data.WithdrawalFilters = merchantWithdrawalFilterViews(withdrawalCounts, withdrawalFilter.key)
+			data.WithdrawalPage = withdrawalPagination
 			data.WithdrawalWallets = dealerWalletViewsWithBalances(reserveWallets, withdrawalBalanceMap)
 		}
-		if (activePanel == "activity" && activityTab == "payments") || (activePanel == "products" && productsTab == "links") {
+		if isOverview || (activePanel == "activity" && activityTab == "payments") || (activePanel == "products" && productsTab == "links") {
 			data.Payments = dealerPaymentViews(c, payments)
 		}
 		if needsLedger || isOverview {
@@ -1455,7 +1487,7 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 		data.DomainCount = len(domains)
 		data.ProductCount = len(products)
 		data.PaymentCount = int(paymentTotal)
-		data.WithdrawalCount = len(withdrawals)
+		data.WithdrawalCount = int(withdrawalCounts[models.WithdrawalStatusPending])
 		data.PaymentStatusFilter = paymentStatusFilter
 		data.ProductsTab = productsTab
 		data.ActivityTab = activityTab
@@ -1476,6 +1508,22 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 		}
 		if activePanel == "withdrawals" {
 			data.WithdrawalAssets = dealerWithdrawalAssetViews(data.Balances, deps.AssetRegistry)
+		}
+		if isOverview {
+			// The system reserve domain is provisioned for every merchant, not added by them.
+			for _, domain := range domains {
+				if strings.TrimSpace(domain.DomainURL) == "_reserve_" {
+					data.DomainCount--
+				}
+			}
+			overview, err := loadMerchantOverview(c.Context(), deps, merchant.ID, time.Now())
+			if err != nil {
+				log.Printf("merchant overview merchant_id=%s error=%v", merchant.ID, err)
+				data.Error = "Ödeme özeti yüklenemedi. Sayfayı yenileyin."
+			} else {
+				overview.setBalances(dealerTreasuryBalanceGroups(data.Balances, deps.AssetRegistry))
+				data.Overview = overview
+			}
 		}
 		if activePanel == "treasury" {
 			data.TreasuryGroups = dealerTreasuryBalanceGroups(data.Balances, deps.AssetRegistry)
@@ -1499,6 +1547,7 @@ const (
 	merchantDashboardActivityPaymentsURL = "/merchant/dashboard/activity/payments"
 	merchantDashboardActivityDepositsURL = "/merchant/dashboard/activity/deposits"
 	merchantDashboardTransactionsURL     = "/merchant/dashboard/transactions"
+	merchantDashboardWithdrawalsURL      = "/merchant/dashboard/withdrawals"
 	merchantDashboardProductsURL         = "/merchant/dashboard/products/index"
 	merchantDashboardLinksURL            = "/merchant/dashboard/products/links"
 	merchantDashboardDomainsURL          = "/merchant/dashboard/domains"
@@ -8235,6 +8284,7 @@ func dealerPaymentViews(c fiber.Ctx, payments []models.PaymentSession) []DealerP
 			TxHash:             txHash,
 			TxHashShort:        txHashShort,
 			CreatedAt:          formatPanelTime(payment.CreatedAt),
+			CreatedShort:       payment.CreatedAt.UTC().Format("02.01.2006 15:04"),
 			CreatedSort:        strconv.FormatInt(payment.CreatedAt.Unix(), 10),
 			SearchText:         searchText,
 		})
@@ -9790,6 +9840,92 @@ func dealerWithdrawalViews(requests []models.WithdrawalRequest) []DealerWithdraw
 			CreatedSort:     strconv.FormatInt(request.CreatedAt.Unix(), 10),
 			SearchText:      searchText,
 		})
+	}
+	return views
+}
+
+// merchantWithdrawalFilter groups raw statuses the way a merchant follows a
+// payout: waiting for approval, on its way, done, or closed without a payout.
+type merchantWithdrawalFilter struct {
+	key      string
+	label    string
+	tone     string
+	statuses []string
+}
+
+var merchantWithdrawalFilters = []merchantWithdrawalFilter{
+	{label: "Tümü"},
+	{key: "pending", label: "Onay bekleyen", tone: "is-warning", statuses: []string{models.WithdrawalStatusPending}},
+	{key: "active", label: "İşlemde", tone: "is-info", statuses: []string{models.WithdrawalStatusApproved, models.WithdrawalStatusProcessing}},
+	{key: "completed", label: "Tamamlanan", tone: "is-success", statuses: []string{models.WithdrawalStatusFinalized}},
+	{key: "closed", label: "Reddedilen / hatalı", tone: "is-danger", statuses: []string{models.WithdrawalStatusRejected, models.WithdrawalStatusFailed}},
+}
+
+func merchantWithdrawalFilterFor(key string) merchantWithdrawalFilter {
+	key = strings.ToLower(strings.TrimSpace(key))
+	for _, filter := range merchantWithdrawalFilters {
+		if filter.key == key {
+			return filter
+		}
+	}
+	return merchantWithdrawalFilters[0]
+}
+
+func (f merchantWithdrawalFilter) count(counts map[string]int64) int64 {
+	var total int64
+	if len(f.statuses) == 0 {
+		for _, count := range counts {
+			total += count
+		}
+		return total
+	}
+	for _, status := range f.statuses {
+		total += counts[status]
+	}
+	return total
+}
+
+func (f merchantWithdrawalFilter) url() string {
+	if f.key == "" {
+		return merchantDashboardWithdrawalsURL
+	}
+	return merchantDashboardWithdrawalsURL + "?status=" + f.key
+}
+
+func merchantWithdrawalFilterViews(counts map[string]int64, active string) []DealerWithdrawalFilterView {
+	views := make([]DealerWithdrawalFilterView, 0, len(merchantWithdrawalFilters))
+	for _, filter := range merchantWithdrawalFilters {
+		views = append(views, DealerWithdrawalFilterView{
+			Label:  filter.label,
+			URL:    filter.url(),
+			Tone:   filter.tone,
+			Count:  filter.count(counts),
+			Active: filter.key == active,
+		})
+	}
+	return views
+}
+
+func merchantWithdrawalViews(requests []models.WithdrawalRequest, chains *blockchain.ChainFactory) []DealerWithdrawalView {
+	views := dealerWithdrawalViews(requests)
+	for i, request := range requests {
+		view := &views[i]
+		chainID := chainSlugToID(request.Chain)
+		view.ChainLabel = request.Chain
+		if constants.IsSupportedChainID(chainID) {
+			view.ChainLabel = chainLabel(chainID)
+		}
+		view.ExplorerURL = transactionExplorerURL(chains, chainID, request.TxHash)
+		if request.Status == models.WithdrawalStatusFinalized {
+			view.StatusLabel = "Tamamlandı"
+		}
+		view.CreatedShort = request.CreatedAt.UTC().Format("02.01.2006 15:04")
+		if request.ReviewedAt != nil {
+			view.ReviewedAt = request.ReviewedAt.UTC().Format("02.01.2006 15:04 UTC")
+		}
+		if request.FinalizedAt != nil {
+			view.FinalizedAt = request.FinalizedAt.UTC().Format("02.01.2006 15:04 UTC")
+		}
 	}
 	return views
 }
