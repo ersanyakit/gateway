@@ -60,13 +60,3 @@ func EffectiveAdminRole(role string) string {
 	}
 	return NormalizeAdminRole(role)
 }
-
-func AdminRoleAllowed(role string, allowed ...string) bool {
-	effective := EffectiveAdminRole(role)
-	for _, candidate := range allowed {
-		if effective == NormalizeAdminRole(candidate) {
-			return true
-		}
-	}
-	return false
-}

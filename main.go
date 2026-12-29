@@ -453,65 +453,6 @@ func transactionConfirmations(blockNumber string, state *models.ChainState) uint
 
 var addrIndex *addressindex.AddressIndex
 
-func walletForAddress(ctx context.Context, chainID constants.ChainID, address string) (*models.Wallet, bool, error) {
-	address = strings.TrimSpace(address)
-	if address == "" {
-		return nil, false, nil
-	}
-
-	if addrIndex != nil {
-		if info, ok := addrIndex.Get(chainID, address); ok {
-			wallet, err := coreApplication.CORE.Router.WalletRepo.FindByID(ctx, info.WalletID)
-			if err == nil {
-				return wallet, true, nil
-			}
-			if !errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil, false, err
-			}
-		}
-	}
-
-	wallet, err := coreApplication.CORE.Router.WalletRepo.FindByChainAddress(ctx, chainID, address)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	if addrIndex != nil {
-		addrIndex.Add(chainID, address, addressindex.WalletInfo{
-			WalletID:   wallet.ID,
-			MerchantID: wallet.MerchantID,
-			DomainID:   wallet.DomainID,
-			ProductID:  wallet.ProductID,
-			UserID:     wallet.UserID,
-		})
-	}
-	return wallet, true, nil
-}
-
-func transactionWalletMatch(ctx context.Context, txParam types.TransactionParam) (*models.Wallet, bool, bool, error) {
-	if txParam.To != nil {
-		wallet, ok, err := walletForAddress(ctx, txParam.ChainID, *txParam.To)
-		if err != nil {
-			return nil, false, false, err
-		}
-		if ok {
-			return wallet, true, true, nil
-		}
-	}
-	if txParam.From != nil {
-		wallet, ok, err := walletForAddress(ctx, txParam.ChainID, *txParam.From)
-		if err != nil {
-			return nil, false, false, err
-		}
-		if ok {
-			return wallet, false, true, nil
-		}
-	}
-	return nil, false, false, nil
-}
-
 func handleChainIndexerEvent(ctx context.Context, event dispatcher.Event) error {
 	if event.Transaction == nil {
 		return nil
@@ -679,74 +620,6 @@ func chainFactObservationConfirmations(ctx context.Context, txParam types.Transa
 	return uint(confirmedHead - block + 1)
 }
 
-func bindTransactionWallet(ctx context.Context, eventType string, txParam types.TransactionParam, wallet *models.Wallet) (*models.Transaction, error) {
-	uniqueHash, err := coreApplication.CORE.Router.TransactionRepo.UniqueHash(txParam)
-	if err != nil {
-		return nil, err
-	}
-	return coreApplication.CORE.Router.TransactionRepo.BindWallet(ctx, uniqueHash, eventType, wallet)
-}
-
-func handleDepositWebhook(ctx context.Context, notifier *webhooksvc.Notifier, eventType string, txParam types.TransactionParam) (*models.Transaction, error) {
-	if txParam.To == nil || txParam.Amount == nil || !isPositiveAmount(*txParam.Amount) {
-		return nil, nil
-	}
-
-	wallet, ok, err := walletForAddress(ctx, txParam.ChainID, *txParam.To)
-	if err != nil || !ok {
-		return nil, err
-	}
-
-	uniqueHash, err := coreApplication.CORE.Router.TransactionRepo.UniqueHash(txParam)
-	if err != nil {
-		return nil, err
-	}
-
-	txModel, err := coreApplication.CORE.Router.TransactionRepo.BindWallet(ctx, uniqueHash, eventType, wallet)
-	if err != nil {
-		return nil, err
-	}
-	if coreApplication.CORE.Router.LedgerRepo != nil {
-		if err := coreApplication.CORE.Router.LedgerRepo.CreateDepositPending(ctx, *txModel); err != nil {
-			log.Println("Ledger pending deposit error:", err)
-		}
-	}
-	if txModel.Status != models.TransactionStatusConfirmed || txModel.FinalizedAt == nil {
-		return txModel, nil
-	}
-	if txModel.WebhookSentAt != nil {
-		return txModel, nil
-	}
-
-	createTransactionWebhookDelivery(ctx, wallet.Domain, *txModel)
-
-	enqueueSweepJob(ctx, txModel)
-
-	return txModel, nil
-}
-
-func applyTransactionFinality(ctx context.Context, txParam types.TransactionParam) (*models.Transaction, error) {
-	uniqueHash, err := coreApplication.CORE.Router.TransactionRepo.UniqueHash(txParam)
-	if err != nil {
-		return nil, err
-	}
-	if txParam.Status != nil && strings.EqualFold(*txParam.Status, models.TransactionStatusFailed) {
-		return coreApplication.CORE.Router.TransactionRepo.MarkFailed(ctx, uniqueHash)
-	}
-	state, err := coreApplication.CORE.Router.ChainStateRepo.Get(ctx, txParam.ChainID)
-	if err != nil {
-		return nil, err
-	}
-	required := chainConfirmationRequirement(txParam.ChainID)
-	txModel, err := coreApplication.CORE.Router.TransactionRepo.FindByUniqueHash(ctx, uniqueHash)
-	if err != nil {
-		return nil, err
-	}
-	confirmations := transactionConfirmations(txModel.BlockNumber, state)
-	finalized := confirmations >= required
-	return coreApplication.CORE.Router.TransactionRepo.MarkFinality(ctx, uniqueHash, confirmations, required, finalized)
-}
-
 func finalizePendingTransactions(ctx context.Context, notifier *webhooksvc.Notifier) {
 	releaseLease, acquired := acquireWorkerLease(ctx, "worker:transaction_finality", "transaction_finality", transactionFinalityInterval())
 	if !acquired {
@@ -892,25 +765,6 @@ func enqueueSweepJob(ctx context.Context, txModel *models.Transaction) {
 		log.Printf("sweep enqueue: job=%s tx=%s chain=%d", job.ID, txModel.UniqueHash, txModel.ChainID)
 		enqueueSweepLifecycleWebhook(ctx, *job, txModel, constants.WebhookEventSweepRequestedV1, "")
 	}
-}
-
-// autoSweepDeposit is the legacy fire-and-forget fallback used only if the sweep job repo is unavailable.
-func autoSweepDeposit(txModel *models.Transaction) {
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
-	result, err := executeAutoSweepDeposit(ctx, txModel)
-	if err != nil {
-		log.Printf("auto-sweep: %v", err)
-		return
-	}
-	if result != nil {
-		log.Printf("auto-sweep: swept to reserve tx=%s", result.TxHash)
-	}
-}
-
-// executeAutoSweepDeposit moves funds from a user wallet (HDAddressId > 0) to the merchant reserve wallet.
-func executeAutoSweepDeposit(ctx context.Context, txModel *models.Transaction) (*blockchain.TransactionResult, error) {
-	return nil, repositories.ErrLedgerReservationRequired
 }
 
 func processOutboundTransactions(ctx context.Context) {
@@ -1347,24 +1201,6 @@ func isStandaloneDepositWalletProduct(productID string) bool {
 	return strings.HasPrefix(productID, "static:") || strings.HasPrefix(productID, "wallet:")
 }
 
-func createTransactionWebhookDelivery(ctx context.Context, domain models.Domain, txModel models.Transaction) uuid.UUID {
-	if coreApplication.CORE == nil || coreApplication.CORE.Router == nil || coreApplication.CORE.Router.WebhookDeliveryRepo == nil {
-		return uuid.Nil
-	}
-	if txModel.MerchantID == nil || txModel.DomainID == nil {
-		return uuid.Nil
-	}
-	delivery, _, err := coreApplication.CORE.Router.WebhookDeliveryRepo.EnqueueTransaction(ctx, domain, txModel)
-	if err != nil {
-		log.Println("Webhook delivery log create error:", err)
-		return uuid.Nil
-	}
-	if delivery == nil {
-		return uuid.Nil
-	}
-	return delivery.ID
-}
-
 func createPaymentWebhookDelivery(ctx context.Context, domain models.Domain, session models.PaymentSession) uuid.UUID {
 	if coreApplication.CORE == nil || coreApplication.CORE.Router == nil || coreApplication.CORE.Router.WebhookDeliveryRepo == nil {
 		return uuid.Nil
@@ -1465,15 +1301,6 @@ func enqueueRefundLifecycleWebhook(ctx context.Context, refund models.Refund, ev
 	}
 	payload := webhooksvc.NewRefundPayload(eventType, refund)
 	return enqueueLifecycleWebhook(ctx, *domain, payload)
-}
-
-func markWebhookDeliveryAttempt(ctx context.Context, deliveryID, leaseToken uuid.UUID, delivered bool, lastErr error) {
-	if deliveryID == uuid.Nil || leaseToken == uuid.Nil || coreApplication.CORE == nil || coreApplication.CORE.Router == nil || coreApplication.CORE.Router.WebhookDeliveryRepo == nil {
-		return
-	}
-	if err := coreApplication.CORE.Router.WebhookDeliveryRepo.MarkAttempt(ctx, deliveryID, leaseToken, delivered, lastErr); err != nil {
-		log.Println("Webhook delivery log update error:", err)
-	}
 }
 
 func publishPaymentUpdate(session *models.PaymentSession) {
@@ -2512,14 +2339,6 @@ func finalizeProcessingTransfers(ctx context.Context) {
 	}
 }
 
-func outboundTransactionFinalized(ctx context.Context, repo *repositories.TransactionRepo, chainName string, txHash string) (bool, error) {
-	txModel, err := outboundTerminalTransaction(ctx, repo, chainName, txHash)
-	if err != nil || txModel == nil {
-		return false, err
-	}
-	return txModel.Status == models.TransactionStatusConfirmed && txModel.FinalizedAt != nil, nil
-}
-
 func outboundTerminalTransaction(ctx context.Context, repo *repositories.TransactionRepo, chainName string, txHash string) (*models.Transaction, error) {
 	if repo == nil || strings.TrimSpace(txHash) == "" {
 		return nil, nil
@@ -2798,10 +2617,6 @@ func NewApp() (*coreApplication.App, error) {
 	}
 
 	return coreApplication.CORE, nil
-}
-
-func GetApp() (*coreApplication.App, error) {
-	return NewApp()
 }
 
 // @title Gateway API

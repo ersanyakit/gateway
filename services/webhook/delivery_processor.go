@@ -11,10 +11,6 @@ import (
 	"github.com/google/uuid"
 )
 
-type DeliveryProcessorRepo interface {
-	MarkAttempt(ctx context.Context, id, leaseToken uuid.UUID, delivered bool, err error) error
-}
-
 type DeliveryProcessorNotifier interface {
 	Deliver(ctx context.Context, domain models.Domain, tx models.Transaction) error
 	DeliverPayment(ctx context.Context, domain models.Domain, session models.PaymentSession) error

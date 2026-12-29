@@ -30,14 +30,6 @@ type PaymentCreateParams struct {
 	CancelURL        *string `json:"cancel_url,omitempty"`
 }
 
-type PaymentSelectAssetParams struct {
-	Context context.Context `json:"-"`
-
-	ChainID *int64  `json:"chain_id,omitempty" form:"chain_id"`
-	Symbol  *string `json:"symbol,omitempty" form:"symbol"`
-	Token   *string `json:"token,omitempty" form:"token"`
-}
-
 type PaymentCreateResponse struct {
 	Success           bool   `json:"success"`
 	PaymentID         string `json:"payment_id"`
@@ -208,27 +200,6 @@ func ValidatePositiveDecimal(value string) error {
 	}
 	if strings.Trim(digits, "0") == "" {
 		return errors.New("amount must be greater than zero")
-	}
-	return nil
-}
-
-func (p *PaymentSelectAssetParams) Validate() error {
-	if p.ChainID == nil {
-		return errors.New("ChainID is required")
-	}
-	if p.Symbol == nil || strings.TrimSpace(*p.Symbol) == "" {
-		return errors.New("Symbol is required")
-	}
-
-	symbol := strings.ToUpper(strings.TrimSpace(*p.Symbol))
-	p.Symbol = &symbol
-	if p.Token != nil {
-		token := strings.TrimSpace(*p.Token)
-		if token == "" {
-			p.Token = nil
-		} else {
-			p.Token = &token
-		}
 	}
 	return nil
 }

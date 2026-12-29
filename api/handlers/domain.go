@@ -9,14 +9,6 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-type DomainHandler struct {
-	service *services.DomainService
-}
-
-func NewDomainHandler(service *services.DomainService) *DomainHandler {
-	return &DomainHandler{service: service}
-}
-
 // HandleDomainCreate creates a merchant domain configuration.
 // @Summary Create merchant domain
 // @Description Creates a merchant domain with either webhook or NATS notification settings and returns the API key used by payment requests.

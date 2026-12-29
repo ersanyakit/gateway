@@ -91,10 +91,6 @@ func HMACSecret(secret string) (string, error) {
 	return hex.EncodeToString(mac.Sum(nil)), nil
 }
 
-func ConstantTimeEqual(a, b string) bool {
-	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
-}
-
 func GenerateSignature(secret string, timestamp string, body []byte) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(timestamp))

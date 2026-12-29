@@ -101,16 +101,6 @@ func btcBroadcast(ctx context.Context, rpcURLs []string, rawTxHex string) (strin
 	return "", lastErr
 }
 
-func btcEstimateFee(inputCount, outputCount int) (int64, error) {
-	feeRate, err := chainresource.BitcoinFeeRateSatPerVByte()
-	if err != nil {
-		return 0, err
-	}
-	// P2WPKH: ~68 vbytes per input, ~31 vbytes per output, ~10 vbytes overhead
-	vsize := int64(10 + inputCount*68 + outputCount*31)
-	return vsize * feeRate, nil
-}
-
 const (
 	trustWalletCoinTypeBitcoin uint32 = 0
 	bitcoinSigHashAll          uint32 = 1

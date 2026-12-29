@@ -5,7 +5,6 @@ import (
 	"context"
 	"core/api/handlers"
 	"core/api/middleware"
-	"core/api/router"
 	configurations "core/application/configuration"
 	"core/asset"
 	"core/blockchain"
@@ -44,7 +43,6 @@ import (
 
 type Router struct {
 	fiber         *fiber.App
-	action        *router.ActionRouter
 	db            *gorm.DB
 	blockchains   *blockchain.ChainFactory
 	assetRegistry *asset.Registry
@@ -115,7 +113,6 @@ func newHTTPApp(devMode bool) *fiber.App {
 func NewRouter(db *gorm.DB) *Router {
 	devMode := isDevelopmentEnv()
 	r := &Router{
-		action:        router.NewActionRouter(db),
 		db:            db,
 		fiber:         newHTTPApp(devMode),
 		assetRegistry: configurations.NewAssetRegistry(),
@@ -493,7 +490,6 @@ func NewRouter(db *gorm.DB) *Router {
 	r.fiber.Get("/api/v1/refund/history", handlers.HandleV1RefundHistory(v1Deps))
 
 	r.registerDocumentationRoutes()
-	GenerateFakeActionRoutesSwagger(r.fiber, r.action) // Fake routes
 	return r
 }
 
@@ -523,62 +519,6 @@ func isDevelopmentEnv() bool {
 func checkoutPostOnly(c fiber.Ctx) error {
 	c.Set("Allow", fiber.MethodPost)
 	return c.Status(fiber.StatusMethodNotAllowed).SendString("method not allowed")
-}
-
-func (r *Router) handlePacket(c fiber.Ctx) error {
-	var action string
-	origin := strings.TrimRight(strings.TrimSpace(c.Get("Origin")), "/")
-	if origin != "" && middleware.IsOriginAllowed(origin, middleware.AllowedCORSOrigins()) {
-		c.Set("Access-Control-Allow-Origin", origin)
-	}
-	c.Set("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS")
-	c.Set("Access-Control-Allow-Headers", "Accept,Authorization,Content-Type,PAYMENT-SIGNATURE,X-Portal-JWT,Token,session,Origin,Host,Connection,Accept-Encoding,Accept-Language,X-Requested-With")
-
-	if c.Method() == fiber.MethodOptions {
-		return c.SendStatus(fiber.StatusNoContent)
-	}
-
-	switch c.Method() {
-	case fiber.MethodGet:
-		action = c.Query("action")
-
-	case fiber.MethodOptions:
-		return c.SendStatus(fiber.StatusNoContent)
-
-	case fiber.MethodPost:
-		contentType := c.Get("Content-Type")
-		if strings.Contains(contentType, "application/json") {
-			var packet struct {
-				Action string `json:"action"`
-			}
-
-			if err := c.Bind().JSON(&packet); err != nil {
-				return c.Status(fiber.StatusBadRequest).SendString("invalid JSON body")
-			}
-			action = packet.Action
-		} else {
-			action = c.FormValue("action")
-		}
-
-	default:
-		return c.Status(fiber.StatusMethodNotAllowed).SendString("method not allowed")
-	}
-
-	if action == "" {
-		return c.Status(fiber.StatusBadRequest).SendString("action is required")
-	}
-
-	route, ok := r.action.GetHandler(action)
-	if !ok {
-		return c.Status(fiber.StatusBadRequest).SendString("Unknown action")
-	}
-
-	handler := route.Handler
-	for i := len(route.Middlewares) - 1; i >= 0; i-- {
-		handler = route.Middlewares[i](handler)
-	}
-
-	return handler(c)
 }
 
 func (r *Router) GetFiber() *fiber.App {

@@ -3100,12 +3100,6 @@ func HandleAdminOutboundWhitelistToggle(deps DealerDeps) fiber.Handler {
 	}
 }
 
-// verifyAdminTempCookie decrypts a temporary admin cookie returning the admin UUID.
-func verifyAdminTempCookie(c fiber.Ctx, cookieName string) (uuid.UUID, bool) {
-	adminID, _, ok := verifyAdminTempLoginCookie(c, cookieName)
-	return adminID, ok
-}
-
 func verifyAdminTempLoginCookie(c fiber.Ctx, cookieName string) (uuid.UUID, bool, bool) {
 	val, err := verifyDealerSessionValue(c.Cookies(cookieName))
 	if err != nil || val == "" {
@@ -7138,10 +7132,6 @@ func adminPaymentSessionAsset(registry *asset.Registry, session models.PaymentSe
 	return nil, errors.New("Checkout asset registry içinde bulunamadı.")
 }
 
-func firstNonEmptyString(values ...string) string {
-	return firstNonEmpty(values...)
-}
-
 func tokenForSelectedAsset(selected asset.Asset) *string {
 	if selected == nil || selected.IsNative() {
 		return nil
@@ -7498,75 +7488,6 @@ func deliverAdminPaymentWebhookIfMatched(ctx context.Context, deps DealerDeps, t
 	return true, err
 }
 
-func dealerWebhookDeliveryBoundary(deps DealerDeps) webhooksvc.WebhookDeliveryBoundary {
-	return webhooksvc.WebhookDeliveryBoundary{
-		Queue:    deps.WebhookDeliveryRepo,
-		Notifier: deps.Notifier,
-		FindDomain: func(ctx context.Context, id uuid.UUID) (*models.Domain, error) {
-			if deps.DomainService == nil {
-				return nil, errors.New("domain servisi hazır değil")
-			}
-			idString := id.String()
-			return deps.DomainService.FindByID(types.DomainParams{
-				Context:  ctx,
-				DomainID: &idString,
-			})
-		},
-		FindTransaction: func(ctx context.Context, id uuid.UUID) (*models.Transaction, error) {
-			if deps.TransactionRepo == nil {
-				return nil, errors.New("transaction repo hazır değil")
-			}
-			return deps.TransactionRepo.FindByID(ctx, id)
-		},
-		FindPayment: func(ctx context.Context, id uuid.UUID) (*models.PaymentSession, error) {
-			if deps.PaymentRepo == nil {
-				return nil, errors.New("payment repo hazır değil")
-			}
-			return deps.PaymentRepo.FindByID(ctx, id)
-		},
-		MarkTransactionAttempt: func(ctx context.Context, uniqueHash string, delivered bool, err error) error {
-			if deps.TransactionRepo == nil {
-				return nil
-			}
-			return deps.TransactionRepo.MarkWebhookAttempt(ctx, uniqueHash, delivered, err)
-		},
-		MarkPaymentAttempt: func(ctx context.Context, id uuid.UUID, delivered bool, err error) error {
-			if deps.PaymentRepo == nil {
-				return nil
-			}
-			return deps.PaymentRepo.MarkWebhookAttempt(ctx, id, delivered, err)
-		},
-	}
-}
-
-func createAdminTransactionWebhookDelivery(ctx context.Context, deps DealerDeps, domain models.Domain, txModel models.Transaction) uuid.UUID {
-	if deps.WebhookDeliveryRepo == nil || txModel.MerchantID == nil || txModel.DomainID == nil {
-		return uuid.Nil
-	}
-	delivery, _, err := deps.WebhookDeliveryRepo.EnqueueTransaction(ctx, domain, txModel)
-	if err != nil {
-		return uuid.Nil
-	}
-	if delivery == nil {
-		return uuid.Nil
-	}
-	return delivery.ID
-}
-
-func createAdminPaymentWebhookDelivery(ctx context.Context, deps DealerDeps, domain models.Domain, session models.PaymentSession) uuid.UUID {
-	if deps.WebhookDeliveryRepo == nil {
-		return uuid.Nil
-	}
-	delivery, _, err := deps.WebhookDeliveryRepo.EnqueuePayment(ctx, domain, session)
-	if err != nil {
-		return uuid.Nil
-	}
-	if delivery == nil {
-		return uuid.Nil
-	}
-	return delivery.ID
-}
-
 func enqueueDealerLifecycleWebhook(ctx context.Context, deps DealerDeps, domain models.Domain, payload webhooksvc.LifecyclePayload) uuid.UUID {
 	if deps.WebhookDeliveryRepo == nil {
 		return uuid.Nil
@@ -7656,15 +7577,6 @@ func openDealerOutboundLifecycleReconciliation(ctx context.Context, deps DealerD
 	)
 	if err != nil {
 		log.Printf("outbound lifecycle reconciliation open error: %v\n", err)
-	}
-}
-
-func markAdminWebhookDeliveryAttempt(ctx context.Context, deps DealerDeps, deliveryID, leaseToken uuid.UUID, delivered bool, lastErr error) {
-	if deps.WebhookDeliveryRepo == nil || deliveryID == uuid.Nil || leaseToken == uuid.Nil {
-		return
-	}
-	if err := deps.WebhookDeliveryRepo.MarkAttempt(ctx, deliveryID, leaseToken, delivered, lastErr); err != nil {
-		log.Printf("admin webhook delivery attempt update delivery_id=%s error=%v", deliveryID, err)
 	}
 }
 
@@ -8963,35 +8875,6 @@ func walletOwnerRef(wallet models.Wallet) string {
 	}
 }
 
-func dealerBalanceViews(summaries []models.DepositSummary, registry *asset.Registry) []DealerBalanceView {
-	views := make([]DealerBalanceView, 0, len(summaries))
-	for _, summary := range summaries {
-		token := ""
-		if summary.Token != nil {
-			token = *summary.Token
-		}
-		lastDeposit := ""
-		if summary.LastDepositAt != nil {
-			lastDeposit = formatPanelTime(*summary.LastDepositAt)
-		}
-		views = append(views, DealerBalanceView{
-			Chain:         chainLabel(summary.ChainID),
-			ChainLogoURL:  asset.ChainLogoURL(summary.ChainID),
-			Symbol:        summary.Symbol,
-			Token:         token,
-			LogoURL:       registryLogoURL(registry, summary.Symbol),
-			AmountRaw:     summary.AmountRaw,
-			AmountDisplay: formatTokenAmount(summary.AmountRaw, summary.Decimals),
-			Decimals:      summary.Decimals,
-			Deposits:      summary.TransactionCount,
-			Users:         summary.UserCount,
-			LastDeposit:   lastDeposit,
-			DisplayToken:  emptyDash(token),
-		})
-	}
-	return views
-}
-
 func dealerLedgerBalanceViews(rows []repositories.LedgerBalanceRow, registry *asset.Registry) []DealerBalanceView {
 	views := make([]DealerBalanceView, 0, len(rows))
 	for _, row := range rows {
@@ -9374,44 +9257,6 @@ func chainSlugToID(slug string) constants.ChainID {
 		}
 	}
 	return -1
-}
-
-func enrichBalancesWithUSD(ctx context.Context, balances []DealerBalanceView, oracle pricing.PriceOracle) {
-	if oracle == nil {
-		return
-	}
-	cache := make(map[string]string)
-	for i := range balances {
-		sym := balances[i].Symbol
-		if _, ok := cache[sym]; !ok {
-			price, err := oracle.Price(ctx, sym, "USD")
-			if err != nil || price == nil {
-				cache[sym] = ""
-				continue
-			}
-			amtF := parseTokenFloat(balances[i].AmountDisplay)
-			pf, _ := price.Float64()
-			usd := amtF * pf
-			if usd > 0 {
-				cache[sym] = fmt.Sprintf("$%.2f", usd)
-			} else {
-				cache[sym] = ""
-			}
-		}
-		balances[i].AmountUSD = cache[sym]
-	}
-}
-
-func parseTokenFloat(display string) float64 {
-	display = strings.TrimSpace(display)
-	if display == "" || display == "0" {
-		return 0
-	}
-	f, err := strconv.ParseFloat(display, 64)
-	if err != nil {
-		return 0
-	}
-	return f
 }
 
 func balanceKey(chain string, symbol string, token string) string {
@@ -10319,10 +10164,6 @@ func dealerSessionSecret() string {
 		}
 	}
 	return runtimeDealerSessionSecret
-}
-
-func oidcScopes() string {
-	return strings.Join(oidcScopesList(), " ")
 }
 
 func oidcScopesList() []string {

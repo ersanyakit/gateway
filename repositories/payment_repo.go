@@ -2201,13 +2201,6 @@ func newPaymentSessionToken() (string, error) {
 	return hex.EncodeToString(bytes), nil
 }
 
-func ErrPaymentSessionNotReady(session *models.PaymentSession) error {
-	if session == nil {
-		return errors.New("payment session not found")
-	}
-	return fmt.Errorf("payment session status is %s", session.Status)
-}
-
 func selectablePayment(now time.Time) clause.Expression {
 	return clause.And(clause.Or(eq("matched_amount_raw", nil), eq("matched_amount_raw", ""), eq("matched_amount_raw", "0")),
 		eq("paid_at", nil), eq("confirmed_at", nil), eq("tx_unique_hash", nil), clause.Or(eq("tx_hash", nil), eq("tx_hash", "")), clause.Or(

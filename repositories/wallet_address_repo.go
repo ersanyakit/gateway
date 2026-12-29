@@ -79,8 +79,6 @@ func NewWalletAddressRepo(db *gorm.DB) *WalletAddressRepo {
 	return &WalletAddressRepo{db: db}
 }
 
-func (r *WalletAddressRepo) DB() *gorm.DB { return r.db }
-
 var (
 	ErrWalletAddressReservationTerminal = errors.New("wallet address reservation is terminal")
 	ErrHDIndexExhausted                 = errors.New("wallet address hd index space exhausted")

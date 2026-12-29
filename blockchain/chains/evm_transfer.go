@@ -16,14 +16,15 @@ import (
 	"core/services/chainresource"
 	"core/services/signer"
 
+	twcommon "tw/protos/common"
+	twethereum "tw/protos/ethereum"
+
 	ethereum "github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient"
-	twcommon "tw/protos/common"
-	twethereum "tw/protos/ethereum"
 )
 
 const evmNativeTransferGasLimit uint64 = 21000
@@ -770,10 +771,6 @@ func evmSweepDestination(chainName string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("sweep destination is required: set %s, EVM_SWEEP_ADDRESS or SWEEP_ADDRESS", envName)
-}
-
-func unsupportedTransfer(chainName string) (*blockchain.TransactionResult, error) {
-	return nil, fmt.Errorf("%s transfer/sweep broadcast is not implemented yet", chainName)
 }
 
 // Estimate using the final sweep value and converge before signing. Omitting the

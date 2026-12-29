@@ -14,7 +14,7 @@ func TestSourceMoneyFlowsDoNotInlineDeliverBoundaryWebhooks(t *testing.T) {
 	}{
 		{
 			file:      "../../main.go",
-			functions: []string{"handleDepositWebhook", "handlePaymentDeposit", "retryPendingWebhooks"},
+			functions: []string{"handlePaymentDeposit", "retryPendingWebhooks"},
 			forbidden: []string{"notifier.Deliver(", "notifier.DeliverPayment("},
 		},
 		{

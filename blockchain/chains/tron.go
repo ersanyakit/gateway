@@ -253,10 +253,6 @@ func (e *TronChain) getBalance(ctx context.Context, client *http.Client, address
 	return "", lastErr
 }
 
-func tronHTTPAPIEndpoints(rpcURLs []string) []string {
-	return tronHTTPAPIEndpointsForChain("tron", rpcURLs)
-}
-
 func tronHTTPAPIEndpointsForChain(chainName string, rpcURLs []string) []string {
 	out := make([]string, 0, len(rpcURLs)+2)
 	seen := map[string]struct{}{}

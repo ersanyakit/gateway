@@ -1,15 +1,10 @@
 package handlers
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -21,29 +16,14 @@ import (
 	"core/types"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/okx/go-wallet-sdk/coins/tron/pb"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/metadata"
 )
 
 const v1ReadinessTimeout = 20 * time.Second
-
-type v1JSONRPCResponse struct {
-	Result json.RawMessage `json:"result"`
-	Error  *v1JSONRPCError `json:"error"`
-}
 
 type v1JSONRPCError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 }
-
-type v1TronEmptyMessage struct{}
-
-func (*v1TronEmptyMessage) Reset()         {}
-func (*v1TronEmptyMessage) String() string { return "{}" }
-func (*v1TronEmptyMessage) ProtoMessage()  {}
 
 // HandleV1CommonReadiness godoc
 // @Summary Production readiness
@@ -483,204 +463,6 @@ func v1ReadinessOK(checks []types.V1ReadinessCheck) bool {
 		}
 	}
 	return true
-}
-
-func v1ProbeChainRPC(ctx context.Context, chain blockchain.Chain) (string, error) {
-	switch chain.ChainID() {
-	case constants.Bitcoin:
-		return v1ProbeBitcoinREST(ctx, chain.RPCs())
-	case constants.Solana:
-		return v1ProbeSolanaRPC(ctx, chain.RPCs())
-	case constants.TRON, constants.TRONTestnet:
-		return v1ProbeTronGRPC(ctx, chain.Name())
-	default:
-		return v1ProbeEVMRPC(ctx, chain.RPCs())
-	}
-}
-
-func v1ProbeEVMRPC(ctx context.Context, rpcs []string) (string, error) {
-	var result string
-	if err := v1JSONRPCCall(ctx, rpcs, "eth_blockNumber", []interface{}{}, &result); err != nil {
-		return "", err
-	}
-	block, err := v1ParseHexBlockNumber(result)
-	if err != nil {
-		return "", err
-	}
-	if block <= 0 {
-		return "", fmt.Errorf("latest block is not positive: %d", block)
-	}
-	return fmt.Sprintf("latest block %d", block), nil
-}
-
-func v1ProbeSolanaRPC(ctx context.Context, rpcs []string) (string, error) {
-	var slot int64
-	if err := v1JSONRPCCall(ctx, rpcs, "getSlot", []interface{}{map[string]interface{}{"commitment": "finalized"}}, &slot); err != nil {
-		return "", err
-	}
-	if slot <= 0 {
-		return "", fmt.Errorf("latest slot is not positive: %d", slot)
-	}
-	return fmt.Sprintf("latest slot %d", slot), nil
-}
-
-func v1ProbeBitcoinREST(ctx context.Context, rpcs []string) (string, error) {
-	client := &http.Client{Timeout: 8 * time.Second}
-	var lastErr error
-	for _, rpcURL := range rpcs {
-		rpcURL = strings.TrimSpace(rpcURL)
-		if rpcURL == "" {
-			continue
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(rpcURL, "/")+"/blocks/tip/height", nil)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		body, readErr := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		if readErr != nil {
-			lastErr = readErr
-			continue
-		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			lastErr = fmt.Errorf("bitcoin API returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
-			continue
-		}
-		height, err := strconv.ParseInt(strings.TrimSpace(string(body)), 10, 64)
-		if err != nil {
-			lastErr = fmt.Errorf("parse latest bitcoin height: %w", err)
-			continue
-		}
-		if height <= 0 {
-			lastErr = fmt.Errorf("latest bitcoin height is not positive: %d", height)
-			continue
-		}
-		return fmt.Sprintf("latest height %d", height), nil
-	}
-	if lastErr == nil {
-		lastErr = errors.New("no bitcoin API endpoint configured")
-	}
-	return "", lastErr
-}
-
-func v1ProbeTronGRPC(ctx context.Context, chainName string) (string, error) {
-	apiKey := strings.TrimSpace(os.Getenv("TRON_PRO_API_KEY"))
-	var lastErr error
-	for _, endpoint := range v1TronGRPCEndpointsForChain(chainName) {
-		conn, err := grpc.NewClient(endpoint, grpc.WithTransportCredentials(insecure.NewCredentials()))
-		if err != nil {
-			lastErr = err
-			continue
-		}
-
-		callCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-		if apiKey != "" {
-			callCtx = metadata.NewOutgoingContext(callCtx, metadata.Pairs("TRON-PRO-API-KEY", apiKey))
-		}
-		out := new(pb.Block)
-		err = conn.Invoke(callCtx, "/protocol.Wallet/GetNowBlock", &v1TronEmptyMessage{}, out, grpc.MaxCallRecvMsgSize(32*1024*1024))
-		cancel()
-		_ = conn.Close()
-		if err != nil {
-			lastErr = err
-			continue
-		}
-
-		block := out.GetBlockHeader().GetRawData().GetNumber()
-		if block <= 0 {
-			lastErr = fmt.Errorf("latest tron block is not positive: %d", block)
-			continue
-		}
-		return fmt.Sprintf("latest block %d via %s", block, endpoint), nil
-	}
-	if lastErr == nil {
-		lastErr = errors.New("no tron gRPC endpoint configured")
-	}
-	return "", lastErr
-}
-
-func v1JSONRPCCall(ctx context.Context, rpcs []string, method string, params []interface{}, out interface{}) error {
-	body, err := json.Marshal(map[string]interface{}{
-		"jsonrpc": "2.0",
-		"id":      time.Now().UnixNano(),
-		"method":  method,
-		"params":  params,
-	})
-	if err != nil {
-		return err
-	}
-
-	client := &http.Client{Timeout: 8 * time.Second}
-	var lastErr error
-	for _, rpcURL := range rpcs {
-		rpcURL = strings.TrimSpace(rpcURL)
-		if rpcURL == "" {
-			continue
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, rpcURL, bytes.NewReader(body))
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		req.Header.Set("Content-Type", "application/json")
-
-		resp, err := client.Do(req)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		respBody, readErr := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		if readErr != nil {
-			lastErr = readErr
-			continue
-		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			lastErr = fmt.Errorf("RPC returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
-			continue
-		}
-
-		var rpcResp v1JSONRPCResponse
-		if err := json.Unmarshal(respBody, &rpcResp); err != nil {
-			lastErr = err
-			continue
-		}
-		if rpcResp.Error != nil {
-			lastErr = fmt.Errorf("RPC %s error %d: %s", method, rpcResp.Error.Code, rpcResp.Error.Message)
-			continue
-		}
-		if out == nil || string(rpcResp.Result) == "null" {
-			return nil
-		}
-		if err := json.Unmarshal(rpcResp.Result, out); err != nil {
-			lastErr = err
-			continue
-		}
-		return nil
-	}
-	if lastErr == nil {
-		lastErr = errors.New("no RPC endpoint configured")
-	}
-	return lastErr
-}
-
-func v1ParseHexBlockNumber(raw string) (int64, error) {
-	raw = strings.TrimSpace(raw)
-	raw = strings.TrimPrefix(raw, "0x")
-	if raw == "" {
-		return 0, errors.New("empty hex block number")
-	}
-	return strconv.ParseInt(raw, 16, 64)
-}
-
-func v1TronGRPCEndpoints() []string {
-	return v1TronGRPCEndpointsForChain("tron")
 }
 
 func v1TronGRPCEndpointsForChain(chainName string) []string {

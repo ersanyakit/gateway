@@ -596,15 +596,6 @@ func candidateEventRequiresToken(eventType string) bool {
 	return strings.Contains(eventType, "token") || strings.HasPrefix(eventType, "spl_") || strings.HasPrefix(eventType, "erc20_") || strings.HasPrefix(eventType, "trc20_")
 }
 
-func (s *Service) processDeposits(ctx context.Context) error {
-	service := s.depositProcessor()
-	if service == nil {
-		return nil
-	}
-	_, err := service.ProcessBatch(ctx, 200)
-	return err
-}
-
 func (s *Service) processDepositFact(ctx context.Context, fact models.ChainFact) (depositsvc.ProcessSummary, error) {
 	service := s.depositProcessor()
 	if service == nil {
@@ -692,11 +683,6 @@ func (r *Result) addDepositSummary(summary depositsvc.ProcessSummary) {
 	r.DepositsFinalized += summary.Finalized
 	r.TransactionsRecorded += summary.TransactionsRecorded
 	r.PaymentsSettled += summary.PaymentsSettled
-}
-
-func (s *Service) authorizeMerchantEvents(ctx context.Context, chainID constants.ChainID, events []eventCandidate, merchantID uuid.UUID) error {
-	_, err := s.filterMerchantEvents(ctx, chainID, events, merchantID)
-	return err
 }
 
 func (s *Service) filterMerchantEvents(ctx context.Context, chainID constants.ChainID, events []eventCandidate, merchantID uuid.UUID) ([]eventCandidate, error) {
@@ -2117,10 +2103,6 @@ func (s *Service) tronPost(ctx context.Context, chain blockchain.Chain, path str
 	return nil, lastErr
 }
 
-func tronHTTPEndpoints() []string {
-	return tronHTTPEndpointsForChain("tron", nil)
-}
-
 func tronHTTPEndpointsForChain(chainName string, rpcs []string) []string {
 	if strings.EqualFold(strings.TrimSpace(chainName), "tron-testnet") {
 		raw := strings.TrimSpace(os.Getenv("TRON_TESTNET_HTTP_ENDPOINTS"))
@@ -2317,18 +2299,6 @@ func rawString(info map[string]json.RawMessage, key string) string {
 	default:
 		return fmt.Sprintf("%v", v)
 	}
-}
-
-func rawUint8(info map[string]json.RawMessage, key string) uint8 {
-	value := rawString(info, key)
-	if value == "" {
-		return 0
-	}
-	parsed, err := strconv.ParseUint(value, 10, 8)
-	if err != nil {
-		return 0
-	}
-	return uint8(parsed)
 }
 
 func parseSolanaInstruction(ix solanaInstruction) (solanaParsedInstruction, bool) {

@@ -132,10 +132,6 @@ func RateLimitPaymentCreate() fiber.Handler {
 	}
 }
 
-func RateLimitAPIKey() fiber.Handler {
-	return RateLimitAPIKeyWithStore(nil)
-}
-
 func RateLimitAPIKeyWithStore(store APIKeyRateLimitStore) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		key := rateKey(c)

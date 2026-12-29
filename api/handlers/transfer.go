@@ -127,10 +127,6 @@ func HandleSweep(walletRepo *repositories.WalletRepo, chains *blockchain.ChainFa
 	}
 }
 
-func ExecuteWalletTransfer(walletRepo *repositories.WalletRepo, chains *blockchain.ChainFactory, params requesttypes.TransferParams, sweep bool) (*blockchain.TransactionResult, error) {
-	return nil, repositories.ErrLedgerReservationRequired
-}
-
 func ExecuteReservedWalletTransfer(walletRepo *repositories.WalletRepo, chains *blockchain.ChainFactory, params requesttypes.TransferParams, sweep bool) (*blockchain.TransactionResult, error) {
 	if sweep {
 		return nil, repositories.ErrLedgerReservationRequired

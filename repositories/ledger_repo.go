@@ -2400,11 +2400,6 @@ type LedgerBalanceRow struct {
 	BalanceRaw string
 }
 
-type LedgerWalletBalanceIDRow struct {
-	WalletID     uuid.UUID
-	AvailableRaw string
-}
-
 type LedgerInvariantIssue struct {
 	IdempotencyKey string
 	MerchantID     uuid.UUID

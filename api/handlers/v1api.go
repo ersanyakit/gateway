@@ -2358,11 +2358,6 @@ func v1StaticWalletListItem(w models.Wallet) fiber.Map {
 	return item
 }
 
-func parseStaticWalletProductID(productID string) (constants.ChainID, string, bool) {
-	scope, ok := parseStaticWalletProductScope(productID)
-	return scope.ChainID, scope.Symbol, ok
-}
-
 func parseStaticWalletProductScope(productID string) (v1StaticWalletProductScope, bool) {
 	parts := strings.Split(strings.TrimSpace(productID), ":")
 	if len(parts) < 3 || parts[0] != "static" {
@@ -2844,18 +2839,4 @@ func v1AssetCatalog(registry *asset.Registry) []fiber.Map {
 		})
 	}
 	return items
-}
-
-func findAssetByChain(registry *asset.Registry, chainName string) asset.Asset {
-	if registry == nil {
-		return nil
-	}
-	chainLower := strings.ToLower(chainName)
-	for _, a := range registry.ListAll() {
-		name := strings.ToLower(chainLabel(a.GetChainID()))
-		if strings.Contains(name, chainLower) || strings.Contains(chainLower, strings.ToLower(a.GetSymbol())) {
-			return a
-		}
-	}
-	return nil
 }

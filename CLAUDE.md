@@ -60,7 +60,7 @@ Wallet mnemonic validation, HD private key derivation, and address generation us
 | `api/handlers/` | Fiber handler functions, one file per domain. |
 | `api/routes/routes.go` | Wires all routes onto the Fiber app and constructs every repo/service. |
 | `workers/dispatcher/` | Pub/sub event bus: blockchain listeners publish `Event`s; `main.go` subscribes and writes transactions + fires webhooks. |
-| `workers/listeners/` | Per-chain block/tx listeners (EVM generic, Bitcoin, Solana, TRON, Avalanche, Binance, Chiliz, Ethereum). |
+| `workers/listeners/` | Per-chain block/tx listeners (`evm` generic for all EVM chains, `bitcoin`, `solana`, `tron`). |
 | `helpers/` | `credentials.go` — API key generation (`gw_live_…`/`gw_test_…`), HMAC signature helpers, AES-GCM secret encryption (needs `MASTER_KEY` env var). |
 | `contracts/` | Generated Go ABI bindings for ERC-20 and Multicall3. |
 | `views/` | HTML templates rendered by Gofiber's html engine (`.html` extension). |
@@ -71,7 +71,7 @@ HTTP routes use `CommandType` constants as path strings (e.g. `constants.CMD_MER
 
 ### Blockchain listener lifecycle
 
-Listeners are currently **disabled** in `main.go` (`isEnabled = false`). When enabled, each chain gets an `RpcListener` worker registered on `ChainFactory`, subscribed to the `Dispatcher` bus. On each tx event the main loop calls `handleDepositWebhook` → `handlePaymentDeposit` → `publishPaymentUpdate`.
+Listeners are currently **disabled** in `main.go` (`isEnabled = false`). When enabled, each chain gets an `RpcListener` worker registered on `ChainFactory`, subscribed to the `Dispatcher` bus. Each tx event is recorded as a chain fact by `handleChainIndexerEvent`; `processDepositFacts` then settles deposits from those facts.
 
 ### Payment flow
 

@@ -223,18 +223,6 @@ func tronJSONNumberInt64(value json.Number) int64 {
 	return parsed
 }
 
-func (r tronAccountResource) availableBandwidth() int64 {
-	free := tronJSONNumberInt64(r.FreeNetLimit) - tronJSONNumberInt64(r.FreeNetUsed)
-	staked := tronJSONNumberInt64(r.NetLimit) - tronJSONNumberInt64(r.NetUsed)
-	if free < 0 {
-		free = 0
-	}
-	if staked < 0 {
-		staked = 0
-	}
-	return free + staked
-}
-
 func tronGetAccountResource(ctx context.Context, rpcURL, address string) (*tronAccountResource, error) {
 	apiBase := strings.TrimRight(strings.TrimSpace(rpcURL), "/")
 	apiBase = strings.TrimSuffix(apiBase, "/jsonrpc")
@@ -497,14 +485,6 @@ func tronSignRawTransaction(rawTxHex string, privKey *ecdsa.PrivateKey) (string,
 		return "", fmt.Errorf("tron sign end: %w", err)
 	}
 	return signedTx, nil
-}
-
-func tronSignAndBroadcast(ctx context.Context, apiBase, rawTxHex string, privKey *ecdsa.PrivateKey) (string, error) {
-	signedTx, err := tronSignRawTransaction(rawTxHex, privKey)
-	if err != nil {
-		return "", err
-	}
-	return tronBroadcast(ctx, apiBase, signedTx)
 }
 
 func tronSignBroadcastWithLease(ctx context.Context, apiBase, rawTxHex string, privKey *ecdsa.PrivateKey, lease *chainresource.SequenceLease) (string, error) {

@@ -1359,11 +1359,6 @@ type WalletBalanceRow struct {
 	TxCount   int64
 }
 
-type WalletLockedRow struct {
-	WalletID uuid.UUID
-	Locked   string
-}
-
 func confirmedDeposits(db *gorm.DB) *gorm.DB {
 	return db.Model(&models.Transaction{}).
 		Where(ne("wallet_id", nil)).

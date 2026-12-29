@@ -13,14 +13,6 @@ import (
 	"gorm.io/gorm"
 )
 
-type MerchantHandler struct {
-	service *services.MerchantService
-}
-
-func NewMerchantHandler(service *services.MerchantService) *MerchantHandler {
-	return &MerchantHandler{service: service}
-}
-
 // HandleMerchantCreate creates a merchant account.
 // @Summary Create merchant
 // @Description Creates a merchant account for self-service onboarding.

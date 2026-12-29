@@ -270,10 +270,6 @@ func Artifacts() []Artifact {
 	}
 }
 
-func LoadManifest() ([]Artifact, error) {
-	return Artifacts(), nil
-}
-
 func Validate() error {
 	return ValidateArtifacts(Artifacts())
 }
@@ -338,22 +334,6 @@ func LatestID() (string, error) {
 	}
 	artifacts := Artifacts()
 	return artifacts[len(artifacts)-1].ID, nil
-}
-
-func Apply(ctx context.Context, db *gorm.DB) error {
-	artifacts := Artifacts()
-	if err := ValidateArtifacts(artifacts); err != nil {
-		return err
-	}
-	if err := prepareArtifacts(ctx, db, artifacts); err != nil {
-		return err
-	}
-	for _, artifact := range artifacts {
-		if err := db.WithContext(ctx).AutoMigrate(artifact.Models...); err != nil {
-			return fmt.Errorf("apply migration %s: %w", artifact.ID, err)
-		}
-	}
-	return nil
 }
 
 // Prepare runs data reconciliation and defensive DDL that must precede

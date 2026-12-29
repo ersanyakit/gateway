@@ -1060,20 +1060,6 @@ func (r *RpcListener) handleParsedTransfer(
 	return false, nil
 }
 
-func positiveRawAmount(value string) bool {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return false
-	}
-	for _, ch := range value {
-		if ch < '0' || ch > '9' {
-			return false
-		}
-	}
-	amount, ok := new(big.Int).SetString(value, 10)
-	return ok && amount.Sign() > 0
-}
-
 func solanaTransactionMemo(instructions []Instruction, innerGroups []InnerInstructions) string {
 	for _, instruction := range instructions {
 		if memo := solanaInstructionMemo(instruction); memo != "" {
@@ -1432,22 +1418,6 @@ func rawString(info map[string]json.RawMessage, key string) string {
 	default:
 		return fmt.Sprintf("%v", v)
 	}
-}
-
-func rawUint8(info map[string]json.RawMessage, key string) uint8 {
-	value := rawString(info, key)
-	if value == "" {
-		return 0
-	}
-
-	var parsed uint64
-	if _, err := fmt.Sscanf(value, "%d", &parsed); err != nil {
-		return 0
-	}
-	if parsed > 255 {
-		return 0
-	}
-	return uint8(parsed)
 }
 
 func (r *RpcListener) dispatch(eventType string, txParam *types.TransactionParam) error {

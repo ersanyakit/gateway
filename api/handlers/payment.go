@@ -1807,24 +1807,12 @@ func renderPaymentError(c fiber.Ctx, status int, message string) error {
 	return c.Status(status).Render("gateway/payment_result", checkoutPaymentResultViewData(c, lang, nil, checkoutResultBrand{}, nil, "Payment unavailable", message, "error", "error"))
 }
 
-func renderCheckoutStateResult(c fiber.Ctx, status int, state checkoutPaymentState, sessions ...*models.PaymentSession) error {
-	return renderCheckoutStateResultWithRegistry(c, status, state, nil, sessions...)
-}
-
 func renderCheckoutStateResultWithDeps(c fiber.Ctx, status int, state checkoutPaymentState, deps PaymentHandlerDeps, sessions ...*models.PaymentSession) error {
 	var session *models.PaymentSession
 	if len(sessions) > 0 {
 		session = sessions[0]
 	}
 	return renderCheckoutStateResultWithBrand(c, status, state, deps.AssetRegistry, checkoutResultBrandForSession(c.Context(), deps, session), session)
-}
-
-func renderCheckoutStateResultWithRegistry(c fiber.Ctx, status int, state checkoutPaymentState, registry *asset.Registry, sessions ...*models.PaymentSession) error {
-	var session *models.PaymentSession
-	if len(sessions) > 0 {
-		session = sessions[0]
-	}
-	return renderCheckoutStateResultWithBrand(c, status, state, registry, checkoutResultBrand{}, session)
 }
 
 func renderCheckoutStateResultWithBrand(c fiber.Ctx, status int, state checkoutPaymentState, registry *asset.Registry, brand checkoutResultBrand, session *models.PaymentSession) error {
@@ -2226,10 +2214,6 @@ func uuidString(id uuid.UUID) string {
 		return ""
 	}
 	return id.String()
-}
-
-func isRecordNotFound(err error) bool {
-	return errors.Is(err, gorm.ErrRecordNotFound)
 }
 
 type InvoicePageData struct {

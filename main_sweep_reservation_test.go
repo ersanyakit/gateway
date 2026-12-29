@@ -81,11 +81,6 @@ func TestSweepSchedulingUsesDurableJobFromFinalizedPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := string(sourceBytes)
-	immediateBody := extractMainSweepFunctionBody(t, source, "handleDepositWebhook")
-	if !strings.Contains(immediateBody, "enqueueSweepJob(ctx, txModel)") {
-		t.Fatal("immediate finalized deposit path must enqueue a durable sweep job")
-	}
-
 	finalityBody := extractMainSweepFunctionBody(t, source, "finalizePendingTransactions")
 	for _, token := range []string{
 		"handlePaymentDeposit(ctx, notifier, finalized)",

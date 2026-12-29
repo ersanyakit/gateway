@@ -220,28 +220,6 @@ func (r *RpcListener) latestHeight() (int64, error) {
 	return 0, lastErr
 }
 
-func (r *RpcListener) get(path string) ([]byte, error) {
-	var lastErr error
-	for _, endpoint := range r.bitcoinEndpoints() {
-		if endpoint.Kind != bitcoinEndpointEsplora {
-			continue
-		}
-		body, err := r.getFromEndpoint(context.Background(), endpoint, path)
-		if err != nil {
-			lastErr = err
-			r.recordRPCFailure(endpoint.Key, lastErr)
-			continue
-		}
-		r.recordRPCSuccess(endpoint.Key)
-		return body, nil
-	}
-
-	if lastErr == nil {
-		lastErr = fmt.Errorf("no bitcoin API endpoint configured")
-	}
-	return nil, lastErr
-}
-
 func (r *RpcListener) getFromEndpoint(ctx context.Context, endpoint bitcoinEndpoint, path string) ([]byte, error) {
 	endpointCtx, cancel := rpcutil.WithEndpointTimeout(ctx)
 	defer cancel()

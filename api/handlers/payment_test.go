@@ -42,12 +42,6 @@ func (f fakePriceOracle) Price(_ context.Context, symbol string, currency string
 	return rat, nil
 }
 
-type failingPriceOracle struct{}
-
-func (f failingPriceOracle) Price(context.Context, string, string) (*big.Rat, error) {
-	return nil, errors.New("pricing unavailable")
-}
-
 type panicPriceOracle struct{}
 
 func (p panicPriceOracle) Price(context.Context, string, string) (*big.Rat, error) {

@@ -199,16 +199,6 @@ func (a *AddressIndex) loadLookupRows(index map[constants.ChainID]map[string]Wal
 	return nil
 }
 
-func (a *AddressIndex) Add(chainID constants.ChainID, address string, info WalletInfo) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.addUnsafe(chainID, address, info)
-}
-
-func (a *AddressIndex) addUnsafe(chainID constants.ChainID, address string, info WalletInfo) {
-	addAddressIndexUnsafe(a.index, chainID, address, info)
-}
-
 func addAddressIndexUnsafe(index map[constants.ChainID]map[string]WalletInfo, chainID constants.ChainID, address string, info WalletInfo) {
 	if address == "" {
 		return

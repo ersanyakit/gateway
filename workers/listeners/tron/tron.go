@@ -463,10 +463,6 @@ func (r *RpcListener) grpcContext(parent context.Context, timeout time.Duration)
 	return ctx, cancel
 }
 
-func tronGRPCEndpoints() []string {
-	return tronGRPCEndpointsForChain("tron")
-}
-
 func tronGRPCEndpointsForChain(chainName string) []string {
 	if strings.EqualFold(strings.TrimSpace(chainName), "tron-testnet") {
 		raw := strings.TrimSpace(os.Getenv("TRON_TESTNET_GRPC_ENDPOINTS"))

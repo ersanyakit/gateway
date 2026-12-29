@@ -2171,10 +2171,6 @@ func TestV1BalanceEndpointsUseLedgerOnly(t *testing.T) {
 
 func TestOutboundHandlersRequireLedgerReservationContracts(t *testing.T) {
 	transferSource := readHandlerSource(t, "transfer.go")
-	executeBody := extractHandlerFunctionBody(t, transferSource, "ExecuteWalletTransfer")
-	if !strings.Contains(executeBody, "ErrLedgerReservationRequired") {
-		t.Fatal("ExecuteWalletTransfer must reject direct sweep calls without a ledger reservation")
-	}
 	handleWithdrawBody := extractHandlerFunctionBody(t, transferSource, "HandleWithdraw")
 	for _, forbidden := range []string{
 		"ExecuteWalletTransfer(walletRepo, chains, params, false)",
@@ -3621,7 +3617,6 @@ func TestAdminAndAuditMutationsDoNotIgnorePersistenceErrors(t *testing.T) {
 		{"HandleAdminResetTOTP", "if err := deps.AdminRepo.DisableTOTP", "_ = deps.AdminRepo.DisableTOTP"},
 		{"logDealerActivity", "if err := repo.Create", "_ = repo.Create"},
 		{"logDealerDecisionActivity", "if err := repo.Create", "_ = repo.Create"},
-		{"markAdminWebhookDeliveryAttempt", "if err := deps.WebhookDeliveryRepo.MarkAttempt", "_ = deps.WebhookDeliveryRepo.MarkAttempt"},
 	} {
 		body := extractHandlerFunctionBody(t, source, check.function)
 		if !strings.Contains(body, check.want) {

@@ -8,7 +8,6 @@ import (
 	"core/constants"
 	"core/helpers"
 	"core/models"
-	"core/services/chainresource"
 	"core/services/signer"
 	"encoding/json"
 	"errors"
@@ -230,10 +229,6 @@ func (s *SolanaChain) sendLamportsWithClient(ctx context.Context, rpcClient *rpc
 		TxHash:  signature.String(),
 		Success: true,
 	}, nil
-}
-
-func solanaTransferFeeLamports() (uint64, error) {
-	return chainresource.SolanaTransferFeeLamports()
 }
 
 func (s *SolanaChain) solanaRPCClient() (*rpc.Client, error) {

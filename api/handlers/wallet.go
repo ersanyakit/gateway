@@ -7,14 +7,6 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-type WalletHandler struct {
-	service *services.WalletService
-}
-
-func NewWalletHandler(service *services.WalletService) *WalletHandler {
-	return &WalletHandler{service: service}
-}
-
 // HandleWalletCreate creates or returns a product/user scoped wallet.
 // @Summary Create user wallet
 // @Description Creates or returns the deterministic multi-chain wallet for a merchant domain, product_id, and user_id.
