@@ -7,6 +7,8 @@
   <link rel="stylesheet" href="/assets/theme.css">
   <link rel="stylesheet" href="/assets/style.css">
   <script src="/assets/checkout.js" defer></script>
+  <link rel="stylesheet" href="/assets/press.css">
+  <script src="/assets/press.js" defer></script>
 </head>
 <body class="crypto-page crypto-payment-flow crypto-payment-result-page crypto-flow-select crypto-result-{{.ResultKind}}">
   <main class="crypto-container">
@@ -122,7 +124,7 @@
           <div class="crypto-result-meta-grid">
             <div class="crypto-result-meta-item"><span>{{if .IsEnglish}}Status{{else}}Durum{{end}}</span><strong>{{.StatusLabel}}</strong></div>
             {{if .OrderID}}<div class="crypto-result-meta-item"><span>{{if .IsEnglish}}Order{{else}}Sipariş{{end}}</span><strong>{{.OrderID}}</strong></div>{{end}}
-            {{if .SelectedSymbol}}<div class="crypto-result-meta-item"><span>Asset</span><strong>{{.SelectedSymbol}}</strong></div>{{end}}
+            {{if .SelectedSymbol}}<div class="crypto-result-meta-item"><span>{{if .IsEnglish}}Asset{{else}}Varlık{{end}}</span><strong>{{.SelectedSymbol}}</strong></div>{{end}}
             {{if .ChainName}}<div class="crypto-result-meta-item"><span>{{if .IsEnglish}}Network{{else}}Ağ{{end}}</span><strong>{{.ChainName}}</strong></div>{{end}}
             <div class="crypto-result-meta-item"><span>Gateway</span><strong>Gateway Pay</strong></div>
           </div>

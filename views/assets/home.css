@@ -11,11 +11,6 @@
   font-weight: 550;
 }
 
-.merchant-auth a:active,
-.home-shell a:active {
-  scale: .98;
-}
-
 .auth-intro,
 .home-hero-copy {
   display: grid;
@@ -34,9 +29,7 @@
 
 .auth-intro p,
 .home-lead,
-.home-section-head p,
-.home-assets-copy p,
-.home-security-band p {
+.home-story-copy p {
   margin: 0;
   max-width: 32em;
   color: var(--color-muted);
@@ -56,7 +49,7 @@
   font-weight: 550;
 }
 
-.auth-kicker::before {
+.auth-kicker::before, .home-product-name::before {
   content: "";
   width: 8px;
   height: 8px;
@@ -64,7 +57,6 @@
   background: var(--color-accent);
 }
 
-.home-product-name span,
 .auth-mark {
   display: grid;
   place-items: center;
@@ -339,820 +331,155 @@
 }
 
 /* Product page */
-.home-hero-panel {
+.home-hero, .home-story, .home-faq-section, .home-cta-band {
   display: grid;
-  grid-template-columns: minmax(0, .96fr) minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: center;
-  gap: clamp(36px, 5vw, 72px);
-  padding: 36px 0 64px;
+  gap: clamp(24px, 4vw, 64px);
 }
-
-.home-lead {
-  max-width: 28em;
-  text-wrap: balance;
-}
-
-.home-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin-top: 10px;
-}
-
-.home-button,
-.home-docs,
-.auth-card button {
+.home-hero { padding: 30px 0 76px; }
+.home-hero h1 { font-size: clamp(48px, 5.3vw, 72px); letter-spacing: -.05em; color: var(--color-nav); }
+.home-hero h1 span { color: var(--color-accent); }
+.home-hero-art { width: 100%; height: auto; border-radius: 24px; }
+.home-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 10px; }
+.home-button, .auth-card button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 10px;
   min-height: 48px;
-  padding: 0 18px;
+  padding: 0 20px;
   border-radius: 12px;
   color: var(--color-accent-text);
   background: var(--color-accent-soft);
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 550;
-  white-space: nowrap;
 }
-
-.home-button:hover {
-  background: var(--color-accent-hover);
+.home-button svg {
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
-
-.home-button-primary,
-.auth-card button,
-.home-device-action {
+.home-button-primary, .auth-card button {
   color: #fff;
   background: var(--color-accent);
   box-shadow: var(--shadow-action);
 }
-
-.auth-card button {
-  margin-top: 4px;
-  font-size: 16px;
+.auth-card button { margin-top: 4px; }
+@media (hover: hover) {
+  .home-button:hover, .home-faq-list summary:hover { background: var(--color-accent-hover); }
+  .home-button-primary:hover, .auth-card button:enabled:hover { background: var(--color-accent-pressed); }
 }
-
-.home-button-primary:is(:hover, :active),
-.auth-card button:enabled:is(:hover, :active) {
-  background: var(--color-accent-pressed);
-}
-
-.home-docs {
-  padding: 0 12px;
-  color: var(--color-nav);
-  background: transparent;
-}
-
-.home-docs:hover {
-  background: var(--color-accent-hover);
-  color: var(--color-accent-text);
-}
-
-/* The three checkout examples are illustrations, not live transactions. */
-.home-device-stage {
-  display: grid;
-  grid-template-columns: minmax(0, 1.42fr) minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
-  padding: clamp(22px, 3vw, 42px) clamp(18px, 2.5vw, 36px);
-  border-radius: 30px;
-  background-color: var(--color-accent-soft);
-  background-image: radial-gradient(circle, color-mix(in srgb, var(--color-accent) 15%, transparent) 1px, transparent 1px);
-  background-size: 16px 16px;
-}
-
-.home-device {
-  border-radius: 22px;
-  border: 1px solid #0f172a0a;
-  background: #fff;
-  box-shadow: 0 2px 6px #0f172a05, 0 8px 24px #0f172a09;
-}
-
-.home-device-main {
-  grid-column: 1;
-  grid-row: 1 / 3;
-}
-
-.home-device-screen {
-  display: grid;
-  gap: 14px;
-  padding: 20px;
-}
-
-.home-device-head,
-.home-pay-option,
-.home-network-pills,
-.home-pay-option span,
-.home-network-pills span {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.home-device-head span {
-  font-size: 16px;
-  font-weight: 550;
-  letter-spacing: -.02em;
-}
-
-.home-device-head small {
-  border-radius: 999px;
-  padding: 3px 10px;
-  background: #edf9f2;
-  color: #14734f;
-  font-size: 12px;
-}
-
-.home-device-screen > strong,
-.home-preview-amount strong {
-  font-size: clamp(32px, 3.1vw, 42px);
-  line-height: 1.1;
-  letter-spacing: -.035em;
-  font-variant-numeric: tabular-nums;
-}
-
-.home-network-pills {
-  flex-wrap: wrap;
-  justify-content: start;
-}
-
-.home-network-pills span {
-  border: 1px solid var(--color-line);
-  border-radius: 999px;
-  padding: 5px 10px;
-  font-size: 13px;
-}
-
-.home-network-pills img,
-.home-pay-option img {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-}
-
-.home-session-card {
-  display: grid;
-  gap: 3px;
-  padding: 14px;
-  border-radius: 16px;
-  background: var(--color-surface);
-}
-
-.home-device-label,
-.home-session-card :is(span, small),
-.home-event-list small,
-.home-pay-option small {
-  color: var(--color-muted);
-  font-size: 12px;
-}
-
-.home-event-list span {
-  min-height: 34px;
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-}
-
-.home-event-list i {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--color-accent);
-}
-
-.home-event-list span:last-child i {
-  background: #15aa73;
-}
-
-.home-device-side .home-device-screen {
-  gap: 7px;
-  padding: 15px;
-}
-
-.home-device-side strong {
-  font-size: 23px;
-  letter-spacing: -.03em;
-}
-
-.home-pay-option {
-  font-size: 13px;
-}
-
-.home-device-action {
-  margin-top: 4px;
-  padding: 7px;
-  border-radius: 12px;
-  font-size: 13px;
-  text-align: center;
-  font-weight: 550;
-}
-
-.home-device-side:last-child .home-device-action {
-  background: var(--color-accent-soft);
-  color: var(--color-accent-text);
-  box-shadow: none;
-}
-
-.home-qr {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 3px;
-  width: 54px;
-  aspect-ratio: 1;
-  margin: 0 auto;
-}
-
-.home-qr span {
-  border-radius: 3px;
-  background: var(--color-ink);
-}
-
-.home-qr span:nth-child(3n),
-.home-qr span:nth-child(4n + 1) {
-  opacity: .13;
-}
-
-/* Capabilities and checkout example */
-.home-strip,
-.home-pipeline {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.home-strip div,
-.home-pipeline article {
-  display: grid;
-  align-content: start;
-  gap: 6px;
-  padding: 22px;
-  border-radius: 20px;
-  background: var(--color-surface);
-}
-
-.home-strip strong {
-  font-size: 18px;
-  letter-spacing: -.025em;
-}
-
-.home-strip span,
-.home-preview-options small {
-  font-size: 14px;
-  color: var(--color-muted);
-}
-
-.home-section,
-.home-faq-section {
-  padding-block: clamp(68px, 8vw, 108px);
-}
-
-.home-section-head,
-.home-assets-copy {
-  display: grid;
-  gap: 14px;
-}
-
-.home-section-head {
-  margin-bottom: 34px;
-}
-
+.home-button-primary:active, .auth-card button:enabled:active { background: var(--color-accent-pressed); }
 .home-shell h2 {
-  margin: 0;
-  max-width: 17em;
-  font-size: clamp(34px, 4vw, 50px);
-  letter-spacing: -.035em;
-  line-height: 1.06;
+  font-size: clamp(32px, 3.3vw, 44px);
+  line-height: 1.1;
+  letter-spacing: -.04em;
+  color: var(--color-nav);
   text-wrap: balance;
 }
-
-.home-showcase-grid,
-.home-assets-band,
-.home-faq-section {
+.home-flow { border-top: 1px solid var(--color-line); padding-block: 48px 72px; scroll-margin-top: 16px; }
+.home-flow h2 { font-size: clamp(28px, 3vw, 36px); }
+.home-steps {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: center;
-  gap: clamp(36px, 6vw, 80px);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 32px;
+  padding: 0;
+  margin: 36px 0 0;
+  list-style: none;
 }
-
-.home-checkout-preview {
-  padding: 24px;
-  border: 1px solid var(--color-line);
-  border-radius: 26px;
-  box-shadow: 0 8px 28px #00000006;
-}
-
-.home-preview-top,
-.home-preview-amount,
-.home-preview-address {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-}
-
-.home-preview-top {
-  font-size: 18px;
-  font-weight: 550;
-}
-
-.home-preview-top strong {
-  border-radius: 999px;
-  padding: 6px 12px;
-  background: var(--color-accent-soft);
-  color: var(--color-accent-text);
-  font-size: 14px;
-  font-variant-numeric: tabular-nums;
-}
-
-.home-preview-amount {
-  padding: 28px 0;
-}
-
-.home-preview-amount span,
-.home-preview-address span {
-  color: var(--color-muted);
-  font-size: 15px;
-}
-
-.home-preview-options {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.home-preview-options div,
-.home-preview-address {
-  padding: 16px;
-  border-radius: 16px;
-  background: var(--color-surface);
-}
-
-.home-preview-options div {
-  display: grid;
-  font-weight: 550;
-}
-
-.home-preview-options img {
-  width: 30px;
-  height: 30px;
-  margin-bottom: 12px;
-}
-
-.home-preview-options small {
-  font-weight: 400;
-}
-
-.home-preview-address {
-  margin-top: 8px;
-}
-
-.home-feature-list article {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 8px 16px;
-  padding: 20px 0;
-}
-
-.home-feature-list article + article,
-.home-faq-list details {
-  border-top: 1px solid var(--color-line);
-}
-
-.home-feature-list span,
-.home-pipeline span {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  background: var(--color-accent-soft);
-  color: var(--color-accent-text);
-  font-size: 14px;
-  font-weight: 550;
-}
-
-.home-shell h3 {
-  margin: 0;
-  font-size: 21px;
-  letter-spacing: -.03em;
-  line-height: 1.2;
-}
-
-.home-feature-list p,
-.home-pipeline p,
-.home-faq-list p {
-  margin: 0;
-  color: var(--color-muted);
-  font-size: 16px;
-  line-height: 1.5;
-}
-
-.home-feature-list p {
-  grid-column: 2;
-}
-
-/* Networks and settlement */
-.home-assets-band,
-.home-security-band,
-.home-cta-band {
-  padding: clamp(32px, 5vw, 64px);
-  border-radius: 28px;
-  background: var(--color-surface);
-}
-
+.home-steps img { width: 128px; height: 102px; object-fit: contain; object-position: left center; }
+.home-steps h3 { margin: 18px 0 6px; font-size: 21px; letter-spacing: -.03em; }
+.home-steps p, .home-faq-list p { line-height: 1.5; color: var(--color-muted); text-wrap: pretty; }
+.home-story, .home-cta-band { padding: 36px clamp(32px, 6vw, 90px); border-radius: 28px; }
+.home-story-copy { display: grid; justify-items: start; gap: 18px; }
+.home-story > img { width: min(100%, 340px); height: auto; justify-self: center; }
+.home-scan { background: var(--color-accent-hover); }
+.home-scan .home-button, .home-cta-band .home-button:not(.home-button-primary) { background: white; }
+.home-scan .home-button:hover, .home-cta-band .home-button:not(.home-button-primary):hover { background: var(--color-accent-soft); }
+.home-security { background: var(--color-surface); }
 .home-asset-grid {
+  width: min(100%, 356px);
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: clamp(6px, 1.5vw, 12px);
+  padding-top: 6px;
 }
-
-.home-asset-grid img {
-  width: 100%;
-  aspect-ratio: 1;
-  object-fit: contain;
-  border-radius: 18px;
-  background: #fff;
-  padding: 20%;
-}
-
-.home-pipeline article {
-  gap: 12px;
-  border: 1px solid var(--color-line);
-  background: #fff;
-}
-
-.home-pipeline span {
-  margin-bottom: 16px;
-}
-
-.home-security-band,
-.home-cta-band {
-  display: grid;
-  justify-items: center;
-  gap: 20px;
-  text-align: center;
-}
-
-.home-security-band {
-  background: var(--color-accent-soft);
-}
-
-.home-faq-section {
-  align-items: start;
-  grid-template-columns: minmax(0, .75fr) minmax(0, 1fr);
-}
-
-.home-faq-list {
-  border-bottom: 1px solid var(--color-line);
-}
-
+.home-asset-grid img { width: 100%; aspect-ratio: 1; object-fit: contain; }
+.home-faq-section { padding: 72px 0; grid-template-columns: .8fr 1.2fr; }
+.home-faq-section img { width: 175px; height: auto; margin-top: 22px; }
+.home-faq-list details { border-bottom: 1px solid var(--color-line); padding-block: 4px; }
 .home-faq-list summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  padding: 18px 0;
-  font-size: 17px;
-  list-style: none;
-  cursor: pointer;
-}
-
-.home-faq-list summary::-webkit-details-marker {
-  display: none;
-}
-
-.home-faq-list summary::after {
-  content: "+";
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: var(--color-surface-strong);
-  color: var(--color-muted);
+  gap: 16px;
+  padding: 16px 12px;
+  border-radius: 12px;
+  color: var(--color-nav);
   font-size: 18px;
+  cursor: pointer;
+  list-style: none;
 }
-
-.home-faq-list details[open] summary::after {
-  background: var(--color-accent-soft);
-  color: var(--color-accent-text);
-}
-
-.home-faq-list summary:hover::after {
+.home-faq-list summary::-webkit-details-marker { display: none; }
+.home-faq-list summary::after { content: "+"; color: var(--color-accent); font-size: 24px; line-height: 1; }
+.home-faq-list details[open] summary::after { content: "−"; }
+.home-faq-list p { padding: 0 12px 18px; }
+.home-cta-band {
   background: var(--color-accent-hover);
-  color: var(--color-accent-text);
+  grid-template-columns: 1.15fr .85fr;
 }
-
-.home-faq-list details[open] summary::after {
-  content: "−";
+.home-cta-band img { justify-self: end; width: min(100%, 360px); height: auto; }
+.home-cta-band .home-actions { margin-top: 26px; }
+@media (max-width: 940px) {
+  .home-hero { padding-block: 12px 48px; }
+  .home-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-story, .home-cta-band { padding: 32px; }
+  .home-flow, .home-faq-section { padding-block: 40px; }
+  .home-lead, .home-story-copy p { font-size: 16px; }
+  .home-button { font-size: 15px; padding-inline: 14px; }
 }
-
-.home-faq-list p {
-  padding: 0 40px 22px 0;
+@media (max-width: 740px) {
+  .home-shell { overflow-wrap: anywhere; max-width: 530px; margin: auto; }
+  .home-hero, .home-story, .home-faq-section, .home-cta-band { grid-template-columns: minmax(0, 1fr); }
+  .home-hero { padding-block: 0 36px; }
+  .home-hero-copy { gap: 14px; }
+  .home-actions { gap: 8px; margin-top: 4px; }
+  .home-hero h1 { font-size: clamp(40px, 10.8vw, 56px); }
+  .home-hero-art { width: min(100%, 420px); justify-self: center; }
+  .home-flow { padding-block: 30px; }
+  .home-steps { gap: 28px 16px; margin-top: 24px; }
+  .home-steps img { width: 94px; height: 74px; }
+  .home-steps h3 { font-size: 18px; margin-top: 12px; }
+  .home-steps p { font-size: 14px; }
+  .home-story, .home-cta-band { padding: 26px 20px; border-radius: 22px; }
+  .home-story-copy { gap: 14px; }
+  .home-story > img { grid-row: 2; width: 220px; }
+  .home-faq-section { gap: 12px; }
+  .home-faq-section > div:first-child { display: flex; justify-content: space-between; align-items: center; }
+  .home-faq-section img { width: 94px; margin: 0; }
+  .home-faq-list summary { padding: 14px 6px; font-size: 17px; }
+  .home-faq-list p { padding-inline: 6px; }
+  .home-cta-band img { justify-self: center; width: 220px; }
 }
-
-.home-actions-center {
-  justify-content: center;
-}
-
-@media (max-width: 1080px) {
-  .home-hero-panel {
-    gap: 28px;
-  }
-
-  .home-device-stage {
-    padding: 20px;
-  }
-
-  .home-device-screen {
-    padding: 14px;
-  }
-
-  .home-device-side .home-device-screen {
-    padding: 12px;
-  }
-
-  .home-strip div,
-  .home-pipeline article {
-    padding: 18px;
-  }
-
-  .home-asset-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 930px) {
-  .home-hero-panel,
-  .home-showcase-grid,
-  .home-assets-band,
-  .home-faq-section {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 32px;
-  }
-
-  .home-hero-panel {
-    padding: 16px 0 36px;
-  }
-
-  .home-hero-copy {
-    text-align: center;
-    justify-items: center;
-  }
-
-  .home-hero h1 {
-    max-width: 14em;
-    font-size: clamp(44px, 7vw, 60px);
-  }
-
-  .home-actions {
-    justify-content: center;
-  }
-
-  .home-device-stage,
-  .home-checkout-preview {
-    width: min(100%, 570px);
-    justify-self: center;
-  }
-
-  .home-device-stage {
-    padding: 28px;
-  }
-
-  .home-device-screen {
-    padding: 20px;
-  }
-
-  .home-strip,
-  .home-pipeline {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .home-asset-grid {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-}
-
 @media (max-width: 560px) {
-  .auth-intro h1 {
-    font-size: clamp(32px, 8.6vw, 42px);
-  }
-
-  .auth-intro p,
-  .home-lead,
-  .home-section-head p,
-  .home-assets-copy p,
-  .home-security-band p {
-    font-size: 16px;
-  }
-
-  .auth-card,
-  .home-checkout-preview {
-    padding: 18px;
-    border-radius: 21px;
-  }
-
-  .auth-option {
-    padding: 12px;
-    gap: 10px;
-  }
-
-  .auth-features > * {
-    padding: 12px;
-    border-radius: 14px;
-  }
-
-  .auth-features span {
-    font-size: 12px;
-  }
-
-  .auth-features:not(.auth-steps) strong {
-    font-size: 20px;
-  }
-
-  .home-hero-panel {
-    padding-top: 8px;
-    gap: 24px;
-  }
-
-  .home-hero-copy {
-    gap: 16px;
-  }
-
-  .home-hero h1 {
-    font-size: clamp(38px, 10.5vw, 48px);
-  }
-
-  .home-actions {
-    gap: 8px;
-    margin-top: 4px;
-  }
-
-  .home-button,
-  .home-docs {
-    padding: 0 12px;
-    font-size: 14px;
-    min-height: 44px;
-  }
-
-  .home-docs {
-    min-height: 36px;
-  }
-
-  .home-device-stage {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    padding: 16px;
-    gap: 10px;
-    border-radius: 24px;
-  }
-
-  .home-device-main {
-    grid-column: 1 / -1;
-    grid-row: 1;
-  }
-
-  .home-device-screen {
-    gap: 10px;
-    padding: 16px;
-  }
-
-  .home-device-side strong {
-    font-size: 19px;
-  }
-
-  .home-device-side .home-device-screen {
-    min-height: 182px;
-  }
-
-  .home-strip,
-  .home-pipeline {
-    gap: 8px;
-  }
-
-  .home-strip div,
-  .home-pipeline article {
-    padding: 14px;
-    border-radius: 16px;
-  }
-
-  .home-strip strong {
-    font-size: 16px;
-  }
-
-  .home-strip span {
-    font-size: 13px;
-  }
-
-  .home-section,
-  .home-faq-section {
-    padding-block: 56px;
-  }
-
-  .home-section-head {
-    margin-bottom: 24px;
-  }
-
-  .home-showcase-grid {
-    gap: 8px;
-  }
-
-  .home-preview-options div,
-  .home-preview-address {
-    padding: 12px;
-    border-radius: 12px;
-    font-size: 14px;
-  }
-
-  .home-preview-options small,
-  .home-preview-address span {
-    font-size: 13px;
-  }
-
-  .home-preview-amount {
-    padding: 20px 0;
-  }
-
-  .home-feature-list article {
-    gap: 6px 12px;
-  }
-
-  .home-assets-band,
-  .home-security-band,
-  .home-cta-band {
-    padding: 30px 20px;
-    border-radius: 22px;
-  }
-
-  .home-asset-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .home-asset-grid img {
-    border-radius: 14px;
-  }
-
-  .home-pipeline {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .home-pipeline article {
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-    gap: 6px 12px;
-    padding: 18px;
-  }
-
-  .home-pipeline span {
-    margin-bottom: 0;
-  }
-
-  .home-pipeline p {
-    grid-column: 2;
-  }
+  .auth-intro h1 { font-size: clamp(32px, 8.6vw, 42px); }
+  .auth-intro p { font-size: 16px; }
+  .auth-card, .auth-card > * { min-width: 0; overflow-wrap: anywhere; }
+  .auth-card { padding: 18px; border-radius: 21px; }
+  .auth-option { padding: 12px; gap: 10px; }
+  .auth-features > * { padding: 12px; border-radius: 14px; }
+  .auth-features span { font-size: 12px; }
+  .auth-features:not(.auth-steps) strong { font-size: 20px; }
 }
-
 @media (max-width: 370px) {
-  .home-actions {
-    display: grid;
-    width: 100%;
-    justify-content: stretch;
-  }
-
-  .home-button {
-    width: 100%;
-  }
-
-  .home-device-stage {
-    padding: 10px;
-  }
-
-  .home-device-side .home-device-screen {
-    padding: 9px;
-  }
-
-  .home-pay-option {
-    gap: 4px;
-  }
-
-  .auth-features {
-    grid-template-columns: 1fr;
-  }
-
-  .auth-features > * {
-    display: flex;
-    align-items: center;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .merchant-auth a:active,
-  .home-shell a:active {
-    scale: none;
-  }
+  .home-hero h1 { font-size: 36px; }
+  .home-actions { width: 100%; }
+  .home-button { width: 100%; }
+  .auth-features { grid-template-columns: 1fr; }
+  .auth-features > * { display: flex; align-items: center; }
 }

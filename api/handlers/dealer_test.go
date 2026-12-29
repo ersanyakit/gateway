@@ -226,6 +226,32 @@ func TestMerchantRefundsRouteDecisionSourceContract(t *testing.T) {
 	}
 }
 
+func TestDealerHomeLanguage(t *testing.T) {
+	app := fiber.New(fiber.Config{Views: fiberhtml.New("../../views", ".html")})
+	app.Get("/", HandleDealerHome())
+	for _, tc := range []struct{ path, cookie, accept, want string }{
+		{"/", "", "tr-TR,tr;q=0.9,en;q=0.8", "Ödeme linki oluştur"},
+		{"/", "tr", "en", "Ödeme linki oluştur"},
+		{"/?lang=en", "tr", "tr", "Create payment link"},
+		{"/?lang=tr", "en", "en", "Ödeme linki oluştur"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		req.Header.Set("Accept-Language", tc.accept)
+		if tc.cookie != "" {
+			req.AddCookie(&http.Cookie{Name: "gateway_lang", Value: tc.cookie})
+		}
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != http.StatusOK || !strings.Contains(string(body), tc.want) {
+			t.Errorf("home %+v got status %d, error %v", tc, resp.StatusCode, err)
+		}
+	}
+}
+
 func TestDealerPublicAuthRoutesRenderLaunchPath(t *testing.T) {
 	app := fiber.New(fiber.Config{Views: fiberhtml.New("../../views", ".html")})
 	app.Get("/", HandleDealerHome())

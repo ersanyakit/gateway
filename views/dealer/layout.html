@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="tr">
+<html lang="{{if and (eq .Active "home") (eq .Language "en")}}en{{else}}tr{{end}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,6 +9,8 @@
   {{if or (eq .Active "home") (eq .Active "login") (eq .Active "register")}}<link rel="stylesheet" href="/assets/home.css">{{end}}
   {{if or .AdminPanel (and .HasSession (ne .Active "home"))}}<link rel="stylesheet" href="/assets/admin.css">{{end}}
   <script src="/assets/dashboard.js" defer></script>
+  <link rel="stylesheet" href="/assets/press.css">
+  <script src="/assets/press.js" defer></script>
 </head>
 <body class="min-h-screen text-ink antialiased {{if .AdminPanel}}admin-vscode-body{{else if eq .Active "home"}}home-public-body{{else if .HasSession}}admin-vscode-body merchant-shell-body{{else if or (eq .Active "login") (eq .Active "register")}}merchant-public-body{{else}}portal-auth{{end}}">
   <div class="{{if or .AdminPanel (and .HasSession (ne .Active "home"))}}admin-vscode-root{{else}}grid min-h-screen grid-rows-[auto_1fr_auto]{{end}}">

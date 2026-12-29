@@ -2171,37 +2171,6 @@
   transition-timing-function: cubic-bezier(.2, 0, .2, 1);
 }
 
-.admin-vscode-body button:not(:disabled):active,
-.admin-vscode-body a[role="button"]:active,
-.admin-vscode-body a.inline-flex:active,
-.admin-vscode-body .admin-rich-trigger:active,
-.admin-vscode-body .admin-sweep-wallet:active {
-  transform: translateY(1px) scale(.985);
-  filter: brightness(.97);
-}
-
-.admin-vscode-body button:disabled {
-  transform: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .admin-vscode-body button,
-  .admin-vscode-body a[role="button"],
-  .admin-vscode-body a.inline-flex,
-  .admin-vscode-body .admin-rich-trigger,
-  .admin-vscode-body .admin-sweep-wallet {
-    transition: none;
-  }
-
-  .admin-vscode-body button:not(:disabled):active,
-  .admin-vscode-body a[role="button"]:active,
-  .admin-vscode-body a.inline-flex:active,
-  .admin-vscode-body .admin-rich-trigger:active,
-  .admin-vscode-body .admin-sweep-wallet:active {
-    transform: none;
-  }
-}
-
 .admin-vscode-root {
   min-height: 100vh;
   display: grid;

@@ -708,54 +708,54 @@ func checkoutPayerState(session models.PaymentSession, now time.Time) checkoutPa
 		state.Mode = "expired"
 		state.Terminal = true
 		state.TitleEN = "Expired"
-		state.TitleTR = "Suresi doldu"
+		state.TitleTR = "Süresi doldu"
 		state.BodyEN = "This checkout can no longer receive a payment."
-		state.BodyTR = "Bu checkout artik odeme alamaz."
+		state.BodyTR = "Bu ödeme bağlantısının süresi doldu."
 	case models.PaymentStatusCanceled:
 		state.Status = checkoutStateCanceled
 		state.Mode = "canceled"
 		state.Terminal = true
 		state.TitleEN = "Canceled"
-		state.TitleTR = "Iptal edildi"
+		state.TitleTR = "İptal edildi"
 		state.BodyEN = "This checkout was canceled."
-		state.BodyTR = "Bu checkout iptal edildi."
+		state.BodyTR = "Bu ödeme oturumu iptal edildi."
 	case models.PaymentStatusFailed:
 		state.Status = checkoutStateFailed
 		state.Mode = "failed"
 		state.Terminal = true
 		state.TitleEN = "Failed"
-		state.TitleTR = "Basarisiz"
+		state.TitleTR = "Başarısız"
 		state.BodyEN = "The payment could not be completed."
-		state.BodyTR = "Odeme tamamlanamadi."
+		state.BodyTR = "Ödeme tamamlanamadı."
 	case models.PaymentStatusUnderpaid:
 		state.Status = checkoutStateUnderpaid
 		state.Mode = "underpaid"
 		state.Terminal = true
 		state.TitleEN = "Underpaid"
-		state.TitleTR = "Eksik odeme"
+		state.TitleTR = "Eksik ödeme"
 		state.BodyEN = "The received amount is below the expected amount."
-		state.BodyTR = "Alinan tutar beklenen tutarin altinda."
+		state.BodyTR = "Alınan tutar beklenen tutarın altında."
 	case models.PaymentStatusOverpaid:
 		state.Status = checkoutStateOverpaid
 		state.Mode = "overpaid"
 		state.Terminal = true
 		state.TitleEN = "Overpaid"
-		state.TitleTR = "Fazla odeme"
+		state.TitleTR = "Fazla ödeme"
 		state.BodyEN = "The received amount exceeds the expected amount."
-		state.BodyTR = "Alinan tutar beklenen tutarin uzerinde."
+		state.BodyTR = "Alınan tutar beklenen tutarın üzerinde."
 	case models.PaymentStatusPartialPaid:
 		state.Status = checkoutStatePartialPaid
 		state.Mode = "partial_paid"
 		state.TitleEN = "Partial payment received"
-		state.TitleTR = "Kismi odeme alindi"
+		state.TitleTR = "Kısmi ödeme alındı"
 		if session.PaymentOutcome == models.PaymentOutcomePartialAggregating {
 			state.Payable = true
 			state.BodyEN = "The received amount is being aggregated toward this checkout."
-			state.BodyTR = "Alinan tutar bu checkout icin birikimli olarak takip ediliyor."
+			state.BodyTR = "Alınan tutar bu siparişin ödemelerine eklendi."
 		} else {
 			state.Terminal = true
 			state.BodyEN = "The received amount partially covers this checkout and needs follow-up."
-			state.BodyTR = "Alinan tutar checkout'u kismen karsiliyor ve takip gerektiriyor."
+			state.BodyTR = "Ödemenin yalnızca bir kısmı alındı. İşlemin incelenmesi gerekiyor."
 		}
 	case models.PaymentStatusAwaitingPayment:
 		if strings.TrimSpace(state.TxHash) != "" || session.ConfirmedAt != nil {
@@ -763,30 +763,30 @@ func checkoutPayerState(session models.PaymentSession, now time.Time) checkoutPa
 			state.Mode = "confirming"
 			state.Payable = true
 			state.TitleEN = "Payment confirming"
-			state.TitleTR = "Odeme onaylaniyor"
+			state.TitleTR = "Ödeme onaylanıyor"
 			state.BodyEN = "A transaction was detected and is waiting for final settlement."
-			state.BodyTR = "Islem algilandi ve final onay bekleniyor."
+			state.BodyTR = "İşlem algılandı. Ağ onayı bekleniyor."
 			return state
 		}
 		state.Status = checkoutStateActive
 		state.Mode = "detecting"
 		state.Payable = true
 		state.TitleEN = "Waiting for payment"
-		state.TitleTR = "Odeme bekleniyor"
+		state.TitleTR = "Ödeme bekleniyor"
 		if models.IsDonationLinkType(session.LinkType) {
 			state.BodyEN = "Choose the amount in your wallet and send it to the address below."
-			state.BodyTR = "Tutari wallet uygulamanda belirleyip asagidaki adrese gonder."
+			state.BodyTR = "Tutarı cüzdanınızda belirleyip aşağıdaki adrese gönderin."
 		} else {
 			state.BodyEN = "Send the exact amount to the address below."
-			state.BodyTR = "Tam tutari asagidaki adrese gonder."
+			state.BodyTR = "Tam tutarı aşağıdaki adrese gönderin."
 		}
 	default:
 		state.Status = checkoutStatePending
 		state.Mode = "detecting"
 		state.TitleEN = "Waiting for asset selection"
-		state.TitleTR = "Asset secimi bekleniyor"
+		state.TitleTR = "Varlık seçimi bekleniyor"
 		state.BodyEN = "Choose an asset and network to continue."
-		state.BodyTR = "Devam etmek icin asset ve network sec."
+		state.BodyTR = "Devam etmek için varlık ve ağ seçin."
 	}
 	return state
 }

@@ -5,7 +5,7 @@
 
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const controls = 'button, a[href], [role="button"], summary';
-  const rows = 'summary, [role="menuitem"], [role="option"], .admin-nav-link, .crypto-network-option, .crypto-lang-option, .auth-option';
+  const rows = 'summary, [role="menuitem"], [role="option"], .admin-nav-link, .dash-tab, .crypto-network-option, .crypto-lang-option, .auth-option';
   const passive = {capture: true, passive: true};
   let press;
 

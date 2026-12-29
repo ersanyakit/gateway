@@ -105,37 +105,6 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   });
 
-  function markPressing(element) {
-    if (!element || element.classList.contains('is-disabled')) {
-      return;
-    }
-    var pressChild = element.querySelector('.crypto-circle, .crypto-network-left img, .crypto-token-icon');
-    element.classList.add('is-pressing');
-    if (pressChild) {
-      pressChild.setAttribute('data-press-style', pressChild.getAttribute('style') || '');
-      pressChild.classList.add('is-pressing-child');
-      pressChild.style.transform = 'scale(.88)';
-      pressChild.style.filter = 'saturate(1.02)';
-      if (pressChild.classList.contains('crypto-circle')) {
-        pressChild.style.background = 'rgba(15, 23, 42, .06)';
-        pressChild.style.boxShadow = 'inset 0 1px 3px rgba(13, 17, 28, .12)';
-      }
-    }
-    window.setTimeout(function () {
-      element.classList.remove('is-pressing');
-      if (pressChild) {
-        pressChild.classList.remove('is-pressing-child');
-        var originalStyle = pressChild.getAttribute('data-press-style');
-        if (originalStyle) {
-          pressChild.setAttribute('style', originalStyle);
-        } else {
-          pressChild.removeAttribute('style');
-        }
-        pressChild.removeAttribute('data-press-style');
-      }
-    }, 180);
-  }
-
   function isPlainNavigation(event, anchor) {
     return event.button === 0 &&
       !event.metaKey &&
@@ -394,9 +363,6 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     tokenButtons.forEach(function (button) {
-      button.addEventListener('pointerdown', function () {
-        markPressing(button);
-      });
       button.addEventListener('click', function () {
         if (tokenSearch) {
           tokenSearch.value = '';
@@ -431,26 +397,10 @@ document.addEventListener('DOMContentLoaded', function () {
 
   setupAssetPicker();
 
-  document.querySelectorAll('.crypto-flow-select .crypto-btn').forEach(function (link) {
-    link.addEventListener('pointerdown', function () {
-      markPressing(link);
-    });
-
-    link.addEventListener('click', function (event) {
-      link.classList.add('is-pressing');
-      navigateWithTransition(event, link, 120);
-    });
-  });
-
   document.querySelectorAll('.crypto-flow-select .crypto-network-option').forEach(function (button) {
-    button.addEventListener('pointerdown', function () {
-      if (!button.disabled) {
-        markPressing(button);
-      }
-    });
-
     button.addEventListener('click', function (event) {
       if (button.disabled || button.dataset.pressSubmit === '1') {
+        event.preventDefault();
         return;
       }
       var form = button.form;
@@ -459,7 +409,6 @@ document.addEventListener('DOMContentLoaded', function () {
       }
       event.preventDefault();
       button.dataset.pressSubmit = '1';
-      button.classList.add('is-pressing');
       document.body.classList.add('checkout-navigating');
       window.setTimeout(function () {
         if (form.requestSubmit) {

@@ -39,10 +39,10 @@
 :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
 button, summary, a {
   touch-action: manipulation;
-  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, scale 150ms ease;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
 }
-button:enabled:active, summary:active { scale: .98; }
 
+body:not(.admin-vscode-body) > .grid { grid-template-columns: minmax(0, 1fr); }
 .portal-header { border-bottom: 1px solid var(--color-line); background: white; }
 .portal-header-inner, .portal-footer-inner {
   max-width: 1180px;
@@ -151,5 +151,4 @@ button:enabled:active, summary:active { scale: .98; }
     transition-duration: .01ms !important;
     scroll-behavior: auto !important;
   }
-  button:enabled:active, summary:active { scale: 1; }
 }

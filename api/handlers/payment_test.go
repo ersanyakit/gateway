@@ -160,16 +160,15 @@ func TestCheckoutLanguageSwitcherMarkupContract(t *testing.T) {
 	}
 	css := string(cssBody)
 	for _, want := range []string{
-		`--pay-font: GoogleSans, "Google Sans", "Google Sans Text"`,
-		`font-family: var(--pay-font);`,
-		`--uni-accent-1: #003153;`,
-		`--pay-accent: #003153;`,
-		`--wallet-blue: #003153;`,
+		`var(--font-sans)`,
+		`var(--color-accent)`,
+		`var(--color-accent-soft)`,
+		`var(--color-accent-pressed)`,
 		`.crypto-lang-trigger`,
 		`.crypto-lang-dialog::backdrop`,
 		`.crypto-lang-options`,
 		`.crypto-lang-flag`,
-		`body.crypto-payment-flow .crypto-lang-dialog .crypto-lang-options`,
+		`.crypto-lang-option.active`,
 		`grid-template-columns: 1fr;`,
 	} {
 		if !strings.Contains(css, want) {
@@ -1375,7 +1374,7 @@ func TestHandleCheckoutRendersTerminalStateWithoutPayLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := string(body)
-	for _, want := range []string{"Iptal edildi", "Gateway Pay", "crypto-flow-select", "crypto-lang-switch", "crypto-result-panel"} {
+	for _, want := range []string{"İptal edildi", "Gateway Pay", "crypto-flow-select", "crypto-lang-switch", "crypto-result-panel"} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("terminal checkout missing %q in:\n%s", want, html)
 		}
@@ -1397,7 +1396,7 @@ func TestHandleCheckoutRendersTerminalStateWithoutPayLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	payHTML := string(payBody)
-	if !strings.Contains(payHTML, "Iptal edildi") || strings.Contains(payHTML, "data-checkout-status") || strings.Contains(payHTML, "status.json") {
+	if !strings.Contains(payHTML, "İptal edildi") || strings.Contains(payHTML, "data-checkout-status") || strings.Contains(payHTML, "status.json") {
 		t.Fatalf("terminal pay rendered polling page:\n%s", payHTML)
 	}
 }
@@ -1821,7 +1820,7 @@ func TestCheckoutSuccessReturnUsesCheckoutResultDesign(t *testing.T) {
 		"İşlem detayları",
 		"/uploads/product-logo.svg",
 		"Dekont yazdır",
-		"Checkout'a dön",
+		"Ödeme sayfasına dön",
 	} {
 		if !strings.Contains(trHTML, want) {
 			t.Fatalf("TR success result page missing %q in:\n%s", want, trHTML)

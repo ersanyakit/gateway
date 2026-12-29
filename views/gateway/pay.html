@@ -7,6 +7,8 @@
   <link rel="stylesheet" href="/assets/theme.css">
   <link rel="stylesheet" href="/assets/style.css">
   <script src="/assets/checkout.js" defer></script>
+  <link rel="stylesheet" href="/assets/press.css">
+  <script src="/assets/press.js" defer></script>
 </head>
 <body class="crypto-page crypto-payment-flow crypto-pay-page">
   <main class="crypto-container">
@@ -149,7 +151,7 @@
             {{end}}
 
             <details class="crypto-uri-details">
-              <summary>Payment URI</summary>
+              <summary>{{if .IsEnglish}}Payment URI{{else}}Ödeme URI’si{{end}}</summary>
               <div class="crypto-copy-header">
                 <span></span>
                 <button class="crypto-copy-btn" type="button" data-copy-value="{{.PaymentURI}}">
@@ -225,7 +227,7 @@
         setPaymentStatus(
           "paid",
           "{{if .IsEnglish}}Payment confirmed{{else}}Ödeme onaylandı{{end}}",
-          "{{if .IsEnglish}}Redirecting to the success page.{{else}}Başarı sayfasına yönlendiriliyorsun.{{end}}",
+          "{{if .IsEnglish}}Redirecting to the success page.{{else}}Ödeme sonucuna yönlendiriliyorsunuz.{{end}}",
           true
         );
         window.location.href = data.success_path || "/checkout/{{.Session.SessionToken}}/return/success";
@@ -235,7 +237,7 @@
         setPaymentStatus(
           "confirming",
           "{{if .IsEnglish}}Payment confirming{{else}}Ödeme onaylanıyor{{end}}",
-          "{{if .IsEnglish}}A transaction was detected and is waiting for final settlement.{{else}}İşlem algılandı ve final onay bekleniyor.{{end}}",
+          "{{if .IsEnglish}}A transaction was detected and is waiting for final settlement.{{else}}İşlem algılandı. Ağ onayı bekleniyor.{{end}}",
           false
         );
         return false;
@@ -272,7 +274,7 @@
           ? "{{if .IsEnglish}}The received amount is above the expected amount. The merchant may need to review it.{{else}}Alınan tutar beklenen tutarın üstünde. Üye işyeri incelemesi gerekebilir.{{end}}"
           : data.status === "partial_paid"
           ? "{{if .IsEnglish}}Only part of the expected amount was received.{{else}}Beklenen tutarın yalnızca bir kısmı alındı.{{end}}"
-          : "{{if .IsEnglish}}This checkout can no longer receive a payment.{{else}}Bu checkout artık ödeme alamaz.{{end}}";
+          : "{{if .IsEnglish}}This checkout can no longer receive a payment.{{else}}Bu ödeme oturumu kapandı.{{end}}";
         setPaymentStatus(
           data.status,
           terminalTitle,

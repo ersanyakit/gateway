@@ -1056,6 +1056,15 @@ func normalizeStringList(values []string) []string {
 func HandleDealerHome() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		data := dealerPageData("Crypto payment gateway", "home")
+		data.Language = c.Query("lang", c.Cookies("gateway_lang"))
+		if data.Language == "" {
+			data.Language = c.AcceptsLanguages("en", "tr")
+		}
+		if data.Language == "tr" {
+			data.Title = "Kripto ödeme sistemi"
+		} else {
+			data.Language = "en"
+		}
 		if _, ok := requireDealerSession(c); ok {
 			data.HasSession = true
 		}

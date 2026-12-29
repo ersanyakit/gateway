@@ -84,13 +84,60 @@ func TestCheckoutAssetsKeepCopyFallbackAndReadableStatuses(t *testing.T) {
 	for _, expected := range []string{
 		".crypto-status-box.overpaid",
 		".crypto-status-box.partial_paid",
-		"--uni-accent-1: #003153",
+		"var(--color-accent-text)",
 		".crypto-lang-dialog::backdrop",
 		"overflow-wrap: anywhere",
 		"white-space: normal",
 	} {
 		if !strings.Contains(string(styleCSS), expected) {
 			t.Fatalf("style.css missing checkout status rule %q", expected)
+		}
+	}
+}
+
+func TestGatewaySharedTheme(t *testing.T) {
+	for _, name := range []string{"dealer/layout", "gateway/checkout", "gateway/pay", "gateway/payment_result", "invoice"} {
+		body, err := os.ReadFile("views/" + name + ".html")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, asset := range []string{"theme.css", "press.css", "press.js"} {
+			if !bytes.Contains(body, []byte("/assets/"+asset)) {
+				t.Errorf("%s missing shared asset %s", name, asset)
+			}
+		}
+	}
+	theme, err := os.ReadFile("views/assets/theme.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{"Basel Grotesk", "--color-accent: #0088ff", "--color-accent-soft: #e0f1ff", "--color-accent-pressed: #007deb"} {
+		if !bytes.Contains(theme, []byte(expected)) {
+			t.Errorf("theme.css missing %q", expected)
+		}
+	}
+	for _, font := range []string{"Book", "Medium"} {
+		filename := "/assets/fonts/Basel-Grotesk-" + font + ".woff2"
+		data, err := os.ReadFile("views" + filename)
+		if err != nil || !bytes.HasPrefix(data, []byte("wOF2")) || !bytes.Contains(theme, []byte(filename)) {
+			t.Errorf("invalid or unreferenced font %s", filename)
+		}
+	}
+}
+
+func TestHomeIllustrations(t *testing.T) {
+	body, err := os.ReadFile("views/dealer/home.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"crypto-checkout", "payment-link", "wallet", "confirmations", "webhook", "scan", "networks", "vault", "support", "get-started"} {
+		filename := "/assets/illustrations/" + name + ".avif"
+		if !bytes.Contains(body, []byte(filename)) {
+			t.Errorf("home missing illustration %s", name)
+		}
+		data, err := os.ReadFile("views" + filename)
+		if err != nil || len(data) < 12 || string(data[4:12]) != "ftypavif" {
+			t.Errorf("missing or invalid AVIF %s", filename)
 		}
 	}
 }

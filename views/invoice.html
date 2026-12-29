@@ -228,7 +228,7 @@
       cursor: pointer;
       font: 550 14px/1.25 var(--font-sans);
       touch-action: manipulation;
-      transition: background-color 150ms ease, scale 150ms ease;
+      transition: background-color 150ms ease, box-shadow 150ms ease;
     }
     .invoice-button:hover { background: var(--color-accent-hover); }
     .invoice-button.primary {
@@ -242,11 +242,6 @@
     }
     .invoice-button.primary:hover,
     .invoice-button.primary:active { background: var(--color-accent-pressed); }
-    .invoice-button:active { scale: .98; }
-    @media (prefers-reduced-motion: reduce) {
-      .invoice-button { transition: none; }
-      .invoice-button:active { scale: 1; }
-    }
     @media screen and (max-width: 370px) {
       .invoice-header { gap: 8px; }
       .invoice-brand-title { font-size: 17px; }
@@ -274,6 +269,8 @@
       .invoice-coin-mark { box-shadow: none; }
     }
   </style>
+  <link rel="stylesheet" href="/assets/press.css">
+  <script src="/assets/press.js" defer></script>
 </head>
 <body>
   <main class="invoice-shell">
@@ -311,7 +308,7 @@
           <div class="invoice-amount-copy">
             <p class="invoice-label">Toplam tutar</p>
             <strong class="invoice-amount">{{if .AmountDisplay}}{{.AmountDisplay}}{{else}}{{.Amount}} {{.Currency}}{{end}}</strong>
-            {{if .Symbol}}<p class="invoice-muted">Ödenen asset {{.Symbol}}{{if .ChainName}} · {{.ChainName}}{{end}}</p>{{end}}
+            {{if .Symbol}}<p class="invoice-muted">{{if .IsPaid}}Ödenen varlık{{else}}Seçilen varlık{{end}} {{.Symbol}}{{if .ChainName}} · {{.ChainName}}{{end}}</p>{{end}}
           </div>
           {{if .Symbol}}
           <div class="invoice-coin-mark">
@@ -336,7 +333,7 @@
 
         {{if .TxHash}}
         <div class="invoice-full">
-          <p class="invoice-label">Zincir işlem hash</p>
+          <p class="invoice-label">Zincir işlem kimliği</p>
           <code class="invoice-code">{{.TxHash}}</code>
         </div>
         {{end}}

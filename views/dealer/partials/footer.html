@@ -14,12 +14,13 @@
   <span>Oturum etkin</span>
 </footer>
 {{else}}
+{{$en := and (eq .Active "home") (eq .Language "en")}}
 <footer>
   <div class="portal-footer-inner">
-    <span>Gateway Üye İşyeri Portalı</span>
+    <span>Gateway {{if $en}}Merchant Portal{{else}}Üye İşyeri Portalı{{end}}</span>
     <div class="portal-footer-links">
-      <a href="/swagger/index.html">API Docs</a>
-      <a href="{{.LoginURL}}">OIDC Giriş</a>
+      <a href="/swagger/index.html">{{if $en}}API docs{{else}}API belgeleri{{end}}</a>
+      <a href="{{.LoginURL}}">{{if $en}}Log in{{else}}Giriş{{end}}</a>
     </div>
   </div>
 </footer>
