@@ -72,7 +72,7 @@ func (r *ReconciliationRepo) CreateScopedOpenIfMissing(ctx context.Context, scop
 
 		var existing models.ReconciliationJob
 		err := tx.WithContext(ctx).
-			Where("scope_key = ? AND status IN ?", prepared.ScopeKey, activeReconciliationStatuses()).
+			Where(clause.And(eq("scope_key", prepared.ScopeKey), in("status", activeReconciliationStatuses()))).
 			First(&existing).Error
 		if err == nil {
 			job = &existing
@@ -83,8 +83,8 @@ func (r *ReconciliationRepo) CreateScopedOpenIfMissing(ctx context.Context, scop
 		}
 		if strings.TrimSpace(scope.ScopeKey) == "" {
 			err = tx.WithContext(ctx).
-				Where("chain_id = ? AND from_block = ? AND to_block = ? AND reason = ? AND status IN ?", prepared.ChainID, prepared.FromBlock, prepared.ToBlock, prepared.Reason, activeReconciliationStatuses()).
-				Order("created_at ASC").
+				Where(clause.And(eq("chain_id", prepared.ChainID), eq("from_block", prepared.FromBlock), eq("to_block", prepared.ToBlock), eq("reason", prepared.Reason), in("status", activeReconciliationStatuses()))).
+				Order(asc("created_at")).
 				First(&existing).Error
 			if err == nil {
 				job = &existing
@@ -129,7 +129,7 @@ func lockReconciliationScope(ctx context.Context, tx *gorm.DB, scopeKey string) 
 	if tx == nil || tx.Dialector == nil || tx.Dialector.Name() != "postgres" {
 		return nil
 	}
-	return tx.WithContext(ctx).Exec("SELECT pg_advisory_xact_lock(hashtext(?)::bigint)", scopeKey).Error
+	return lockTransactionKey(ctx, tx, scopeKey)
 }
 
 func (r *ReconciliationRepo) OpenWebhookDeliveryDrift(ctx context.Context, delivery models.WebhookDelivery, reason string) (*models.ReconciliationJob, bool, error) {
@@ -365,8 +365,8 @@ func (r *ReconciliationRepo) ClaimOpen(ctx context.Context, limit int) ([]models
 	var jobs []models.ReconciliationJob
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
-			Where("(status = ? OR (status = ? AND (next_run_at IS NULL OR next_run_at <= ?)))", models.ReconciliationStatusOpen, models.ReconciliationStatusRetryScheduled, now).
-			Order("created_at ASC").
+			Where(clause.Or(eq("status", models.ReconciliationStatusOpen), clause.And(eq("status", models.ReconciliationStatusRetryScheduled), clause.Or(eq("next_run_at", nil), lte("next_run_at", now))))).
+			Order(asc("created_at")).
 			Limit(limit).
 			Find(&jobs).Error; err != nil {
 			return err
@@ -379,12 +379,12 @@ func (r *ReconciliationRepo) ClaimOpen(ctx context.Context, limit int) ([]models
 			ids = append(ids, job.ID)
 		}
 		return tx.Model(&models.ReconciliationJob{}).
-			Where("id IN ?", ids).
+			Where(in("id", ids)).
 			Updates(map[string]any{
 				"status":      models.ReconciliationStatusProcessing,
 				"started_at":  &now,
 				"next_run_at": nil,
-				"attempts":    gorm.Expr("attempts + 1"),
+				"attempts":    increment("attempts"),
 				"updated_at":  now,
 			}).Error
 	})
@@ -402,7 +402,7 @@ func (r *ReconciliationRepo) RecordEvidence(ctx context.Context, id uuid.UUID, e
 	}
 	return r.db.WithContext(ctx).
 		Model(&models.ReconciliationJob{}).
-		Where("id = ?", id).
+		Where(eq("id", id)).
 		Updates(map[string]any{
 			"evidence_json": evidenceJSON,
 			"updated_at":    time.Now(),
@@ -426,7 +426,7 @@ func (r *ReconciliationRepo) MarkResolvedWithEvidence(ctx context.Context, id uu
 		}
 		updates["evidence_json"] = evidenceJSON
 	}
-	return r.db.WithContext(ctx).Model(&models.ReconciliationJob{}).Where("id = ?", id).Updates(updates).Error
+	return r.db.WithContext(ctx).Model(&models.ReconciliationJob{}).Where(eq("id", id)).Updates(updates).Error
 }
 
 func (r *ReconciliationRepo) MarkNeedsOperatorAction(ctx context.Context, id uuid.UUID, evidence any, outcome string) error {
@@ -462,7 +462,7 @@ func (r *ReconciliationRepo) markEvidenceStatus(ctx context.Context, id uuid.UUI
 	}
 	return r.db.WithContext(ctx).
 		Model(&models.ReconciliationJob{}).
-		Where("id = ?", id).
+		Where(eq("id", id)).
 		Updates(updates).Error
 }
 
@@ -480,8 +480,8 @@ func (r *ReconciliationRepo) CountByStatus(ctx context.Context, statuses ...stri
 	}
 	err := r.db.WithContext(ctx).
 		Model(&models.ReconciliationJob{}).
-		Select("status, COUNT(*) AS count").
-		Where("status IN ?", statuses).
+		Clauses(project(field("status"), rowCount("count"))).
+		Where(in("status", statuses)).
 		Group("status").
 		Scan(&rows).Error
 	if err != nil {
@@ -508,14 +508,14 @@ func (r *ReconciliationRepo) ListPage(ctx context.Context, page, limit int, stat
 	}
 	query := r.db.WithContext(ctx).Model(&models.ReconciliationJob{})
 	if status = strings.TrimSpace(status); status != "" {
-		query = query.Where("status = ?", status)
+		query = query.Where(eq("status", status))
 	}
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	var rows []models.ReconciliationJob
-	err := query.Order("created_at DESC, id DESC").
+	err := query.Order(desc("created_at")).Order(desc("id")).
 		Limit(limit).
 		Offset((page - 1) * limit).
 		Find(&rows).Error

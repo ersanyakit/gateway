@@ -48,6 +48,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/joho/godotenv"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func ptrValue(value *string) string {
@@ -1752,6 +1753,17 @@ func bridgePendingPaymentWebhookDeliveries(ctx context.Context) {
 }
 
 func bootstrapAdminAccount(ctx context.Context) {
+	created, err := ensureBootstrapAccount(ctx, coreApplication.CORE.Router.AdminRepo, ".bootstrap_admin_password")
+	if err != nil {
+		log.Printf("Bootstrap admin error: %v\n", err)
+		return
+	}
+	if created != nil {
+		log.Printf("Bootstrap admin ready: %s role=%s\n", created.Email, models.EffectiveAdminRole(created.Role))
+	}
+}
+
+func ensureBootstrapAccount(ctx context.Context, repo *repositories.AdminRepo, passwordFile string) (*models.Admin, error) {
 	email := strings.TrimSpace(os.Getenv("ADMIN_EMAIL"))
 	password := os.Getenv("ADMIN_PASSWORD")
 	name := strings.TrimSpace(os.Getenv("ADMIN_NAME"))
@@ -1761,34 +1773,39 @@ func bootstrapAdminAccount(ctx context.Context) {
 	if name == "" {
 		name = "Admin"
 	}
-	if password == "" {
+	var setup func() error
+	wrotePassword := false
+	if strings.TrimSpace(password) == "" {
 		if appEnvIsProduction() {
-			log.Printf("[BOOTSTRAP] ADMIN_PASSWORD is required in production; bootstrap admin was not created.\n")
-			return
+			return nil, errors.New("ADMIN_PASSWORD is required in production")
 		}
-		// No hardcoded default — generate a strong one-time random password.
 		rnd, err := coreHelpers.GenerateBcryptSafeSecret()
 		if err != nil {
-			log.Printf("Bootstrap admin: failed to generate random password: %v\n", err)
-			return
+			return nil, fmt.Errorf("generate bootstrap password: %w", err)
 		}
 		password = rnd
-		passwordFile := ".bootstrap_admin_password"
-		if err := os.WriteFile(passwordFile, []byte(password+"\n"), 0600); err != nil {
-			log.Printf("[BOOTSTRAP] ADMIN_PASSWORD not set and generated password file could not be written: %v\n", err)
-			return
+		setup = func() error {
+			// Never overwrite an existing credential or follow a symlink.
+			file, err := os.OpenFile(passwordFile, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+			if err != nil {
+				return fmt.Errorf("create first-run password file or set ADMIN_PASSWORD: %w", err)
+			}
+			_, err = file.WriteString(password + "\n")
+			if err == nil {
+				err = file.Sync()
+			}
+			if err = errors.Join(err, file.Close()); err != nil {
+				return fmt.Errorf("save first-run password file: %w", errors.Join(err, os.Remove(passwordFile)))
+			}
+			wrotePassword = true
+			return nil
 		}
-		log.Printf("[BOOTSTRAP] ADMIN_PASSWORD not set in .env; generated first-run password file: %s\n", passwordFile)
-		log.Printf("[BOOTSTRAP] Set ADMIN_PASSWORD in .env before restarting to use a fixed password.\n")
 	}
-	created, err := coreApplication.CORE.Router.AdminRepo.EnsureBootstrapAdmin(ctx, email, name, password)
-	if err != nil {
-		log.Printf("Bootstrap admin error: %v\n", err)
-		return
+	created, err := repo.EnsureBootstrapAdminWithSetup(ctx, email, name, password, setup)
+	if err == nil && wrotePassword {
+		log.Printf("[BOOTSTRAP] Generated first-run password file: %s\n", passwordFile)
 	}
-	if created != nil {
-		log.Printf("Bootstrap admin ready: %s role=%s\n", created.Email, models.EffectiveAdminRole(created.Role))
-	}
+	return created, err
 }
 
 func backfillMissingAddresses(ctx context.Context) error {
@@ -1804,7 +1821,7 @@ func backfillMissingAddresses(ctx context.Context) error {
 	var wallets []models.Wallet
 	if err := walletRepo.DB().WithContext(ctx).
 		Select("id").
-		Order("id ASC").
+		Order(clause.OrderByColumn{Column: clause.Column{Name: "id"}}).
 		FindInBatches(&wallets, 200, func(_ *gorm.DB, _ int) error {
 			for _, wallet := range wallets {
 				if err := walletRepo.EnsureAllAddresses(ctx, wallet.ID, coreApplication.CORE.Router.Blockchains()); err != nil {

@@ -2,18 +2,15 @@ package addressindex
 
 import (
 	"context"
-	"net/url"
 	"os"
-	"strings"
 	"testing"
 
 	"core/constants"
 	"core/models"
 
+	"core/services/dbmigrations/testdb"
 	"github.com/google/uuid"
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 func TestAddressIndexLoadMergesSourcesAndSkipsTerminalPoolRows(t *testing.T) {
@@ -203,53 +200,5 @@ func openAddressIndexPostgresTestDB(t *testing.T) *gorm.DB {
 		t.Skip("set OUTBOX_TEST_DATABASE_URL to run address index Postgres tests")
 	}
 
-	adminDB, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatalf("connect test postgres: %v", err)
-	}
-	if err := adminDB.Exec(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`).Error; err != nil {
-		t.Fatalf("enable uuid extension: %v", err)
-	}
-	schemaName := "address_index_test_" + strings.ReplaceAll(uuid.NewString(), "-", "_")
-	quotedSchema := quoteAddressIndexPostgresIdentifier(schemaName)
-	if err := adminDB.Exec("CREATE SCHEMA " + quotedSchema).Error; err != nil {
-		t.Fatalf("create test schema: %v", err)
-	}
-
-	db, err := gorm.Open(postgres.Open(addressIndexPostgresDSNWithSearchPath(dsn, schemaName)), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatalf("connect schema-scoped test postgres: %v", err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatalf("get test sql db: %v", err)
-	}
-	sqlDB.SetMaxOpenConns(1)
-
-	t.Cleanup(func() {
-		_ = sqlDB.Close()
-		_ = adminDB.Exec("DROP SCHEMA IF EXISTS " + quotedSchema + " CASCADE").Error
-		if adminSQL, err := adminDB.DB(); err == nil {
-			_ = adminSQL.Close()
-		}
-	})
-	return db
-}
-
-func addressIndexPostgresDSNWithSearchPath(dsn, schemaName string) string {
-	searchPath := schemaName + ",public"
-	if strings.Contains(dsn, "://") {
-		parsed, err := url.Parse(dsn)
-		if err == nil {
-			query := parsed.Query()
-			query.Set("search_path", searchPath)
-			parsed.RawQuery = query.Encode()
-			return parsed.String()
-		}
-	}
-	return strings.TrimSpace(dsn) + " search_path=" + searchPath
-}
-
-func quoteAddressIndexPostgresIdentifier(identifier string) string {
-	return `"` + strings.ReplaceAll(identifier, `"`, `""`) + `"`
+	return testdb.Open(t, dsn)
 }

@@ -31,7 +31,7 @@ func (r *ActivityLogRepo) List(ctx context.Context, limit int) ([]models.Activit
 	}
 	var logs []models.ActivityLog
 	err := r.db.WithContext(ctx).
-		Order("created_at DESC").
+		Order(desc("created_at")).
 		Limit(limit).
 		Find(&logs).Error
 	return logs, err
@@ -46,7 +46,7 @@ func (r *ActivityLogRepo) ListPage(ctx context.Context, page, limit int, merchan
 	}
 	q := r.db.WithContext(ctx).Model(&models.ActivityLog{})
 	if merchantID != nil {
-		q = q.Where("merchant_id = ?", *merchantID)
+		q = q.Where(eq("merchant_id", *merchantID))
 	}
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
@@ -54,10 +54,10 @@ func (r *ActivityLogRepo) ListPage(ctx context.Context, page, limit int, merchan
 	}
 	q2 := r.db.WithContext(ctx).Model(&models.ActivityLog{})
 	if merchantID != nil {
-		q2 = q2.Where("merchant_id = ?", *merchantID)
+		q2 = q2.Where(eq("merchant_id", *merchantID))
 	}
 	var logs []models.ActivityLog
-	err := q2.Order("created_at DESC").
+	err := q2.Order(desc("created_at")).
 		Limit(limit).Offset((page - 1) * limit).
 		Find(&logs).Error
 	return logs, total, err
@@ -69,8 +69,8 @@ func (r *ActivityLogRepo) ListByMerchant(ctx context.Context, merchantID uuid.UU
 	}
 	var logs []models.ActivityLog
 	err := r.db.WithContext(ctx).
-		Where("merchant_id = ?", merchantID).
-		Order("created_at DESC").
+		Where(eq("merchant_id", merchantID)).
+		Order(desc("created_at")).
 		Limit(limit).
 		Find(&logs).Error
 	return logs, err

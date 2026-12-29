@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"core/asset"
 	"core/constants"
 	"core/models"
 
@@ -317,5 +318,5 @@ func assetKey(job models.SweepJob) string {
 	if job.Token == nil || strings.TrimSpace(*job.Token) == "" {
 		return NativeAsset
 	}
-	return strings.ToLower(strings.TrimSpace(*job.Token))
+	return asset.NormalizeIdentifier(job.ChainID, *job.Token)
 }

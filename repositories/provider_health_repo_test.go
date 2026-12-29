@@ -149,3 +149,28 @@ func TestProviderHealthRepoCountsReachableUnhealthySnapshots(t *testing.T) {
 		t.Fatalf("consecutive failures after recovery = %d, want 0", rows[0].ConsecutiveFailures)
 	}
 }
+
+func TestProviderHealthIgnoresOutOfOrderProbe(t *testing.T) {
+	db := openMoneyEventOutboxPostgresTestDB(t)
+	if err := db.AutoMigrate(&models.ProviderHealthSnapshot{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	repo := NewProviderHealthRepo(db)
+	failed := models.ProviderHealthSnapshot{
+		ChainID: constants.Ethereum, ProviderURLHash: "rpc-1",
+		Status: models.ProviderHealthStatusUnhealthy, CheckedAt: time.Now().UTC(),
+	}
+	older := failed
+	older.CheckedAt = older.CheckedAt.Add(-time.Minute)
+	older.Status = models.ProviderHealthStatusHealthy
+	for _, sample := range []models.ProviderHealthSnapshot{failed, older} {
+		if err := repo.UpsertLatest(ctx, []models.ProviderHealthSnapshot{sample}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := repo.ListLatest(ctx)
+	if err != nil || len(rows) != 1 || rows[0].Status != failed.Status || rows[0].ConsecutiveFailures != 1 {
+		t.Fatalf("newer failure overwritten: %#v, %v", rows, err)
+	}
+}

@@ -4,6 +4,8 @@ import (
 	"strings"
 	"time"
 
+	"core/constants"
+
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -46,16 +48,20 @@ type OutboundAddressWhitelist struct {
 	Chain      string     `gorm:"size:40;not null;default:'';index" json:"chain,omitempty"`
 	Token      *string    `gorm:"type:varchar(128);index" json:"token,omitempty"`
 	Address    string     `gorm:"size:180;not null;index" json:"address"`
-	Label      string     `gorm:"size:160" json:"label,omitempty"`
-	IsActive   bool       `gorm:"not null;default:true;index" json:"is_active"`
-	CreatedBy  string     `gorm:"size:255" json:"created_by,omitempty"`
-	UpdatedBy  string     `gorm:"size:255" json:"updated_by,omitempty"`
-	CreatedAt  time.Time  `gorm:"index" json:"created_at"`
-	UpdatedAt  time.Time  `json:"updated_at"`
+	// Legacy rows lost the original case of both address and token. Toggling
+	// their active status cannot recover it, so only explicit entry sets this.
+	CasePreserved bool      `gorm:"not null;default:false" json:"-"`
+	Label         string    `gorm:"size:160" json:"label,omitempty"`
+	IsActive      bool      `gorm:"not null;default:true;index" json:"is_active"`
+	CreatedBy     string    `gorm:"size:255" json:"created_by,omitempty"`
+	UpdatedBy     string    `gorm:"size:255" json:"updated_by,omitempty"`
+	CreatedAt     time.Time `gorm:"index" json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 func (w *OutboundAddressWhitelist) BeforeCreate(tx *gorm.DB) error {
 	normalizeOutboundWhitelist(w)
+	w.CasePreserved = true
 	return nil
 }
 
@@ -69,7 +75,9 @@ func normalizeOutboundPolicySetting(p *OutboundPolicySetting) {
 		return
 	}
 	p.Chain = strings.ToLower(strings.TrimSpace(p.Chain))
-	normalizeTokenPointer(&p.Token)
+	// Keep restrictive settings and velocity budgets keyed as before, even
+	// when the existing token identifier has already lost its original case.
+	normalizeTokenPointer(&p.Token, true)
 	p.MaxAmountRaw = strings.TrimSpace(p.MaxAmountRaw)
 	p.VelocityLimitRaw = strings.TrimSpace(p.VelocityLimitRaw)
 	if p.VelocityWindowSecs <= 0 {
@@ -84,21 +92,50 @@ func normalizeOutboundWhitelist(w *OutboundAddressWhitelist) {
 		return
 	}
 	w.Chain = strings.ToLower(strings.TrimSpace(w.Chain))
-	normalizeTokenPointer(&w.Token)
-	w.Address = strings.ToLower(strings.TrimSpace(w.Address))
+	normalizeTokenPointer(&w.Token, OutboundAddressCaseInsensitive(w.Chain))
+	w.Address = NormalizeOutboundAddress(w.Chain, w.Address)
 	w.Label = strings.TrimSpace(w.Label)
 	w.CreatedBy = strings.TrimSpace(w.CreatedBy)
 	w.UpdatedBy = strings.TrimSpace(w.UpdatedBy)
 }
 
-func normalizeTokenPointer(token **string) {
+// OutboundAddressCaseInsensitive only accepts known EVM networks. A wildcard
+// entry may later be used on a case-sensitive network, so preserve its case.
+func OutboundAddressCaseInsensitive(chain string) bool {
+	switch strings.ToLower(strings.TrimSpace(chain)) {
+	case constants.ChainName(constants.Ethereum), "eth",
+		constants.ChainName(constants.Base),
+		constants.ChainName(constants.Arbitrum), "arb", "arbitrum-one",
+		constants.ChainName(constants.Binance), "bnb chain", "bsc", "binance", "bnb",
+		constants.ChainName(constants.Unichain), "uni",
+		constants.ChainName(constants.Avalanche), "avax",
+		constants.ChainName(constants.Chiliz), "chz",
+		constants.ChainName(constants.ChilizSpicy), "chiliz spicy", "spicy":
+		return true
+	default:
+		return false
+	}
+}
+
+func NormalizeOutboundAddress(chain, address string) string {
+	address = strings.TrimSpace(address)
+	if OutboundAddressCaseInsensitive(chain) {
+		return strings.ToLower(address)
+	}
+	return address
+}
+
+func normalizeTokenPointer(token **string, foldCase bool) {
 	if token == nil || *token == nil {
 		return
 	}
-	value := strings.ToLower(strings.TrimSpace(**token))
+	value := strings.TrimSpace(**token)
 	if value == "" {
 		*token = nil
 		return
+	}
+	if foldCase {
+		value = strings.ToLower(value)
 	}
 	*token = &value
 }

@@ -119,3 +119,26 @@ func TestChainStateUpdateAllowsContinuityRollbackRewind(t *testing.T) {
 		t.Fatalf("continuity evidence = %q/%q, want rollback evidence", state.ContinuityStatus, state.ContinuityReason)
 	}
 }
+
+func TestChainStateRepoBitcoinZeroIDIsDistinctFromEthereum(t *testing.T) {
+	db := openMoneyEventOutboxPostgresTestDB(t)
+	if err := db.AutoMigrate(&models.ChainState{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	repo := NewChainStateRepo(db)
+	for _, chain := range []constants.ChainID{constants.Bitcoin, constants.Ethereum} {
+		row, err := repo.Get(ctx, chain)
+		if err != nil || row.ChainID != chain {
+			t.Fatalf("initial checkpoint %d = %#v, %v", chain, row, err)
+		}
+		row.LastProcessedBlock = 100 + int64(chain)
+		if err := repo.Update(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	btc, err := repo.Get(ctx, constants.Bitcoin)
+	if err != nil || btc.LastProcessedBlock != 100 {
+		t.Fatalf("bitcoin checkpoint = %#v, %v", btc, err)
+	}
+}

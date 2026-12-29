@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math/big"
 	"strconv"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func TestChainFactReappearanceRequiresExactCanonicalBlockAndEconomicIdentity(t *testing.T) {
@@ -115,7 +117,7 @@ func TestChainFactReappearanceRequiresExactCanonicalBlockAndEconomicIdentity(t *
 	} else if created || got.Status != models.ChainFactStatusReorged {
 		t.Fatalf("payload mismatch revived fact: created=%v fact=%#v", created, got)
 	}
-	requireTransactionRepoCount(t, db, &models.ReconciliationJob{}, "resource_type = ? AND resource_id = ? AND reason = ?", []any{"chain_fact", eventID, "chain_fact_reappearance_payload_mismatch"}, 1)
+	requireTransactionRepoCount(t, db, &models.ReconciliationJob{}, 1, clause.And(eq("resource_type", "chain_fact"), eq("resource_id", eventID), eq("reason", "chain_fact_reappearance_payload_mismatch")))
 
 	reappeared := stale
 	reappeared.BlockNumber = 101
@@ -131,7 +133,7 @@ func TestChainFactReappearanceRequiresExactCanonicalBlockAndEconomicIdentity(t *
 		t.Fatalf("revived fact = created:%v %#v", created, got)
 	}
 	var reset models.MoneyEventInbox
-	if err := db.First(&reset, "id = ?", inbox.ID).Error; err != nil {
+	if err := db.First(&reset, eq("id", inbox.ID)).Error; err != nil {
 		t.Fatalf("load reset inbox: %v", err)
 	}
 	if reset.Status != models.MoneyEventInboxStatusReceived || reset.Attempts != 0 || reset.ProcessedAt != nil || reset.LockedUntil != nil {
@@ -167,7 +169,7 @@ func TestChainFactRecordWaitsForCanonicalObserverAndQuarantinesStaleInsert(t *te
 		t.Fatalf("lock canonical observer: %v", err)
 	}
 	reorgedAt := time.Now().UTC().Truncate(time.Microsecond)
-	if err := observerTx.Model(&models.Block{}).Where("chain_id = ? AND number = ?", constants.Ethereum, 100).Updates(map[string]any{
+	if err := observerTx.Model(&models.Block{}).Where(clause.And(eq("chain_id", constants.Ethereum), eq("number", 100))).Updates(map[string]any{
 		"canonical": false, "status": models.BlockStatusReorged, "reorged_at": &reorgedAt,
 	}).Error; err != nil {
 		t.Fatal(err)
@@ -181,8 +183,8 @@ func TestChainFactRecordWaitsForCanonicalObserverAndQuarantinesStaleInsert(t *te
 
 	attemptedCanonicalLock := make(chan struct{}, 1)
 	callbackName := "test:chain-fact-canonical-lock:" + uuid.NewString()
-	if err := db.Callback().Raw().Before("gorm:raw").Register(callbackName, func(tx *gorm.DB) {
-		if tx.Statement != nil && strings.Contains(tx.Statement.SQL.String(), "pg_advisory_xact_lock") {
+	if err := db.Callback().Query().Before("gorm:query").Register(callbackName, func(tx *gorm.DB) {
+		if _, locking := tx.Get("gateway:transaction-lock"); locking {
 			select {
 			case attemptedCanonicalLock <- struct{}{}:
 			default:
@@ -191,7 +193,7 @@ func TestChainFactRecordWaitsForCanonicalObserverAndQuarantinesStaleInsert(t *te
 	}); err != nil {
 		t.Fatalf("register canonical observer callback: %v", err)
 	}
-	defer db.Callback().Raw().Remove(callbackName)
+	defer db.Callback().Query().Remove(callbackName)
 
 	fact := models.ChainFact{
 		ID: uuid.New(), EventID: ChainFactEventID(constants.Ethereum, "0xrace", "tx:0"), ChainID: constants.Ethereum,
@@ -318,11 +320,11 @@ func TestCanonicalTransactionReappearanceRestoresLedgerAcrossRepeatedReorgCycles
 	}
 	assertTransactionLedgerBalance(t, db, txModel.UniqueHash, models.LedgerAccountMerchantAvailable, "100")
 	assertMerchantProjectedBalance(t, db, merchantID, models.LedgerAccountMerchantAvailable, "100")
-	requireTransactionRepoCount(t, db, &models.LedgerEntry{}, "transaction_unique_hash = ? AND description LIKE ?", []any{txModel.UniqueHash, "Canonical reappearance restoration%"}, 2)
+	requireTransactionRepoCount(t, db, &models.LedgerEntry{}, 2, clause.And(eq("transaction_unique_hash", txModel.UniqueHash), clause.Like{Column: column("description"), Value: "Canonical reappearance restoration%"}))
 	if _, err := repo.MarkFinality(ctx, txModel.UniqueHash, 13, 12, true); err != nil {
 		t.Fatalf("repeat first finality: %v", err)
 	}
-	requireTransactionRepoCount(t, db, &models.LedgerEntry{}, "transaction_unique_hash = ? AND description LIKE ?", []any{txModel.UniqueHash, "Canonical reappearance restoration%"}, 2)
+	requireTransactionRepoCount(t, db, &models.LedgerEntry{}, 2, clause.And(eq("transaction_unique_hash", txModel.UniqueHash), clause.Like{Column: column("description"), Value: "Canonical reappearance restoration%"}))
 
 	secondReorgedAt := now.Add(time.Minute)
 	if err := db.Transaction(func(tx *gorm.DB) error {
@@ -341,8 +343,8 @@ func TestCanonicalTransactionReappearanceRestoresLedgerAcrossRepeatedReorgCycles
 	}
 	assertTransactionLedgerBalance(t, db, txModel.UniqueHash, models.LedgerAccountMerchantAvailable, "0")
 	assertMerchantProjectedBalance(t, db, merchantID, models.LedgerAccountMerchantAvailable, "0")
-	requireTransactionRepoCount(t, db, &models.MoneyEventOutbox{}, "aggregate_type = ? AND aggregate_id = ? AND event_type = ?", []any{"transaction", txModel.ID.String(), "transaction.reorged.v1"}, 1)
-	if err := db.Model(&models.Block{}).Where("chain_id = ? AND hash = ?", constants.Ethereum, "0xnew-block-1").Updates(map[string]any{"canonical": false, "status": models.BlockStatusReorged, "reorged_at": &secondReorgedAt}).Error; err != nil {
+	requireTransactionRepoCount(t, db, &models.MoneyEventOutbox{}, 1, clause.And(eq("aggregate_type", "transaction"), eq("aggregate_id", txModel.ID.String()), eq("event_type", "transaction.reorged.v1")))
+	if err := db.Model(&models.Block{}).Where(clause.And(eq("chain_id", constants.Ethereum), eq("hash", "0xnew-block-1"))).Updates(map[string]any{"canonical": false, "status": models.BlockStatusReorged, "reorged_at": &secondReorgedAt}).Error; err != nil {
 		t.Fatalf("mark first replacement noncanonical: %v", err)
 	}
 	if err := db.Create(&models.Block{ID: uuid.New(), ChainID: constants.Ethereum, Number: 102, Hash: "0xnew-block-2", Canonical: true, Status: models.BlockStatusCanonical, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
@@ -360,10 +362,10 @@ func TestCanonicalTransactionReappearanceRestoresLedgerAcrossRepeatedReorgCycles
 	assertMerchantProjectedBalance(t, db, merchantID, models.LedgerAccountMerchantAvailable, "100")
 	// The mutable transaction is confirmed again, but the immutable correction
 	// must remain available for the outbox relay.
-	requireTransactionRepoCount(t, db, &models.MoneyEventOutbox{}, "aggregate_type = ? AND aggregate_id = ? AND event_type = ?", []any{"transaction", txModel.ID.String(), "transaction.reorged.v1"}, 1)
-	requireTransactionRepoCount(t, db, &models.MoneyEventOutbox{}, "aggregate_type = ? AND aggregate_id = ? AND event_type = ?", []any{"transaction", txModel.ID.String(), constants.WebhookEventTransactionRestored}, 2)
+	requireTransactionRepoCount(t, db, &models.MoneyEventOutbox{}, 1, clause.And(eq("aggregate_type", "transaction"), eq("aggregate_id", txModel.ID.String()), eq("event_type", "transaction.reorged.v1")))
+	requireTransactionRepoCount(t, db, &models.MoneyEventOutbox{}, 2, clause.And(eq("aggregate_type", "transaction"), eq("aggregate_id", txModel.ID.String()), eq("event_type", constants.WebhookEventTransactionRestored)))
 	var transactionEvents []models.MoneyEventOutbox
-	if err := db.Where("aggregate_type = ? AND aggregate_id = ?", "transaction", txModel.ID.String()).Order("created_at ASC").Find(&transactionEvents).Error; err != nil {
+	if err := db.Where(clause.And(eq("aggregate_type", "transaction"), eq("aggregate_id", txModel.ID.String()))).Order(asc("created_at")).Find(&transactionEvents).Error; err != nil {
 		t.Fatalf("load transaction correction/restoration history: %v", err)
 	}
 	if len(transactionEvents) != 3 ||
@@ -381,11 +383,11 @@ func TestCanonicalTransactionReappearanceRestoresLedgerAcrossRepeatedReorgCycles
 	if transactionRestorationPayload["reorg_event_id"] != transactionEvents[1].EventID || transactionRestorationPayload["canonical_block_hash"] != "0xnew-block-2" {
 		t.Fatalf("transaction restoration payload = %#v", transactionRestorationPayload)
 	}
-	requireTransactionRepoCount(t, db, &models.LedgerEntry{}, "transaction_unique_hash = ? AND description LIKE ?", []any{txModel.UniqueHash, "Canonical reappearance restoration%"}, 4)
+	requireTransactionRepoCount(t, db, &models.LedgerEntry{}, 4, clause.And(eq("transaction_unique_hash", txModel.UniqueHash), clause.Like{Column: column("description"), Value: "Canonical reappearance restoration%"}))
 	if _, err := repo.MarkFinality(ctx, txModel.UniqueHash, 13, 12, true); err != nil {
 		t.Fatalf("repeat second finality: %v", err)
 	}
-	requireTransactionRepoCount(t, db, &models.LedgerEntry{}, "transaction_unique_hash = ? AND description LIKE ?", []any{txModel.UniqueHash, "Canonical reappearance restoration%"}, 4)
+	requireTransactionRepoCount(t, db, &models.LedgerEntry{}, 4, clause.And(eq("transaction_unique_hash", txModel.UniqueHash), clause.Like{Column: column("description"), Value: "Canonical reappearance restoration%"}))
 }
 
 func TestTransactionReorgSerializesWithWithdrawalAndRefreshesProjection(t *testing.T) {
@@ -501,7 +503,7 @@ func TestTransactionReorgSerializesWithWithdrawalAndRefreshesProjection(t *testi
 		t.Fatal("timed out waiting for serialized withdrawal")
 	}
 
-	requireTransactionRepoCount(t, db, &models.LedgerEntry{}, "withdrawal_id = ?", []any{withdrawal.ID}, 0)
+	requireTransactionRepoCount(t, db, &models.LedgerEntry{}, 0, eq("withdrawal_id", withdrawal.ID))
 	assertTransactionLedgerBalance(t, db, txModel.UniqueHash, models.LedgerAccountMerchantAvailable, "0")
 	assertMerchantProjectedBalance(t, db, merchantID, models.LedgerAccountMerchantAvailable, "0")
 }
@@ -524,7 +526,7 @@ func TestReorgedPaymentAllocationRestoresOncePerCanonicalGeneration(t *testing.T
 	ctx := context.Background()
 	merchantID, domainID, walletID := seedPaymentMatchScope(t, ctx, db, "canonical-reappearance")
 	var wallet models.Wallet
-	if err := db.First(&wallet, "id = ?", walletID).Error; err != nil {
+	if err := db.First(&wallet, eq("id", walletID)).Error; err != nil {
 		t.Fatalf("load wallet: %v", err)
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -589,14 +591,14 @@ func TestReorgedPaymentAllocationRestoresOncePerCanonicalGeneration(t *testing.T
 		t.Fatalf("payment restoration result = %#v", result)
 	}
 	var restoredAllocation models.PaymentDepositAllocation
-	if err := db.First(&restoredAllocation, "id = ?", allocation.ID).Error; err != nil {
+	if err := db.First(&restoredAllocation, eq("id", allocation.ID)).Error; err != nil {
 		t.Fatalf("load restored allocation: %v", err)
 	}
 	if restoredAllocation.Status != models.PaymentDepositAllocationStatusApplied || restoredAllocation.ReorgedAt != nil || restoredAllocation.Outcome != models.PaymentOutcomeExact {
 		t.Fatalf("restored allocation = %#v", restoredAllocation)
 	}
 	var events []models.MoneyEventOutbox
-	if err := db.Where("aggregate_id = ?", session.ID.String()).Order("created_at ASC").Find(&events).Error; err != nil {
+	if err := db.Where(eq("aggregate_id", session.ID.String())).Order(asc("created_at")).Find(&events).Error; err != nil {
 		t.Fatalf("load payment restoration events: %v", err)
 	}
 	if len(events) != 1 || !strings.Contains(events[0].EventID, allocation.ID.String()) || !strings.Contains(events[0].EventID, strconv.FormatInt(moneyEventGenerationUnixNano(reorgedAt), 10)) {
@@ -612,7 +614,7 @@ func TestReorgedPaymentAllocationRestoresOncePerCanonicalGeneration(t *testing.T
 	if _, err := repo.MatchFinalizedDeposit(ctx, txModel, &deposit); err != nil {
 		t.Fatalf("repeat restored allocation match: %v", err)
 	}
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, "aggregate_id = ?", session.ID.String(), 1)
+	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("aggregate_id", session.ID.String()), 1)
 
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		return NewPaymentRepo(tx).MarkReorgedByTransactionWithDB(ctx, tx, txUniqueHash)
@@ -620,10 +622,10 @@ func TestReorgedPaymentAllocationRestoresOncePerCanonicalGeneration(t *testing.T
 		t.Fatalf("mark restored payment reorged again: %v", err)
 	}
 	secondReorgedAt := time.Now().UTC().Add(time.Minute)
-	if err := db.Model(&models.PaymentDepositAllocation{}).Where("id = ?", allocation.ID).Update("reorged_at", &secondReorgedAt).Error; err != nil {
+	if err := db.Model(&models.PaymentDepositAllocation{}).Where(eq("id", allocation.ID)).Update("reorged_at", &secondReorgedAt).Error; err != nil {
 		t.Fatalf("set second allocation generation: %v", err)
 	}
-	if err := db.Model(&models.Block{}).Where("chain_id = ? AND hash = ?", chainID, "0xpayment-canonical-1").Updates(map[string]any{"canonical": false, "status": models.BlockStatusReorged, "reorged_at": &secondReorgedAt}).Error; err != nil {
+	if err := db.Model(&models.Block{}).Where(clause.And(eq("chain_id", chainID), eq("hash", "0xpayment-canonical-1"))).Updates(map[string]any{"canonical": false, "status": models.BlockStatusReorged, "reorged_at": &secondReorgedAt}).Error; err != nil {
 		t.Fatalf("mark first payment block noncanonical: %v", err)
 	}
 	txModel.BlockNumber = "202"
@@ -637,7 +639,7 @@ func TestReorgedPaymentAllocationRestoresOncePerCanonicalGeneration(t *testing.T
 	if _, err := repo.MatchFinalizedDeposit(ctx, txModel, &deposit); err != nil {
 		t.Fatalf("restore second payment generation: %v", err)
 	}
-	if err := db.Where("aggregate_id = ?", session.ID.String()).Order("created_at ASC").Find(&events).Error; err != nil {
+	if err := db.Where(eq("aggregate_id", session.ID.String())).Order(asc("created_at")).Find(&events).Error; err != nil {
 		t.Fatalf("load both restoration events: %v", err)
 	}
 	if len(events) != 3 ||
@@ -657,7 +659,7 @@ func TestReorgedPaymentAllocationRestoresOncePerCanonicalGeneration(t *testing.T
 		t.Fatalf("payment correction payload = %#v", correctionPayload)
 	}
 	var currentSession models.PaymentSession
-	if err := db.First(&currentSession, "id = ?", session.ID).Error; err != nil {
+	if err := db.First(&currentSession, eq("id", session.ID)).Error; err != nil {
 		t.Fatalf("load immediately restored payment session: %v", err)
 	}
 	if currentSession.Status != models.PaymentStatusPaid || currentSession.PaymentOutcome != models.PaymentOutcomeExact {
@@ -721,7 +723,7 @@ func TestAggregatePaymentReorgRecomputesFromRemainingAppliedAllocations(t *testi
 		t.Fatalf("mark one aggregate allocation reorged: %v", err)
 	}
 	var updated models.PaymentSession
-	if err := db.First(&updated, "id = ?", session.ID).Error; err != nil {
+	if err := db.First(&updated, eq("id", session.ID)).Error; err != nil {
 		t.Fatalf("load recomputed aggregate session: %v", err)
 	}
 	if updated.Status != models.PaymentStatusPartialPaid ||
@@ -737,10 +739,10 @@ func TestAggregatePaymentReorgRecomputesFromRemainingAppliedAllocations(t *testi
 		t.Fatalf("aggregate session was not recomputed from remaining allocation: %#v", updated)
 	}
 	var target, remaining models.PaymentDepositAllocation
-	if err := db.First(&target, "id = ?", allocations[0].ID).Error; err != nil {
+	if err := db.First(&target, eq("id", allocations[0].ID)).Error; err != nil {
 		t.Fatalf("load target allocation: %v", err)
 	}
-	if err := db.First(&remaining, "id = ?", allocations[1].ID).Error; err != nil {
+	if err := db.First(&remaining, eq("id", allocations[1].ID)).Error; err != nil {
 		t.Fatalf("load remaining allocation: %v", err)
 	}
 	if target.Status != models.PaymentDepositAllocationStatusReorged || target.ReorgedAt == nil || remaining.Status != models.PaymentDepositAllocationStatusApplied {
@@ -764,13 +766,26 @@ func canonicalReappearanceParams(ctx context.Context, txModel models.Transaction
 
 func assertTransactionLedgerBalance(t *testing.T, db *gorm.DB, uniqueHash, account, want string) {
 	t.Helper()
-	var raw string
+	var rows []models.LedgerEntry
 	if err := db.Model(&models.LedgerEntry{}).
-		Select("COALESCE(SUM(CASE WHEN direction = 'credit' THEN amount_raw::numeric ELSE -amount_raw::numeric END), 0)::text").
-		Where("transaction_unique_hash = ? AND account = ? AND status IN ?", uniqueHash, account, []string{models.LedgerStatusPending, models.LedgerStatusPosted}).
-		Scan(&raw).Error; err != nil {
+		Select("direction", "amount_raw").
+		Where(clause.And(eq("transaction_unique_hash", uniqueHash), eq("account", account), in("status", []string{models.LedgerStatusPending, models.LedgerStatusPosted}))).
+		Find(&rows).Error; err != nil {
 		t.Fatalf("sum ledger balance: %v", err)
 	}
+	balance := new(big.Int)
+	for _, entry := range rows {
+		amount, ok := new(big.Int).SetString(entry.AmountRaw, 10)
+		if !ok {
+			t.Fatalf("invalid ledger amount %q", entry.AmountRaw)
+		}
+		if entry.Direction == models.LedgerDirectionCredit {
+			balance.Add(balance, amount)
+		} else {
+			balance.Sub(balance, amount)
+		}
+	}
+	raw := balance.String()
 	if raw != want {
 		t.Fatalf("ledger balance transaction=%s account=%s = %s, want %s", uniqueHash, account, raw, want)
 	}

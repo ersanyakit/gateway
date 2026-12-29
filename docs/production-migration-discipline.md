@@ -24,6 +24,7 @@ Current artifacts:
 - `202607130012_wallet_chiliz_spicy_partial_unique`: `models.Wallet`.
 - `202607130013_network_operational_states`: `models.NetworkOperationalState`.
 - `202607180014_canonical_block_money_event_sequence_invariants`: `models.Block`, `models.MoneyEventOutbox`, `models.WebhookDelivery`; preflight owner `services/dbmigrations.Prepare`.
+- `202612290015_outbound_whitelist_address_case` adds `OutboundAddressWhitelist.CasePreserved` with a false default.
 
 Verification owner for all artifacts is `services/database.VerifySchema`.
 
@@ -37,6 +38,26 @@ Production readiness also requires:
 - `services/database.VerifySchema` passes.
 - The migration artifact registry validates through `dbmigrations.Validate()`.
 - Repository tests for the changed tables pass.
+
+## Standalone maintenance command
+
+Use a controlled job with the target `DATABASE_URL`, `APP_ENV=production` and a verified backup. Drain API and worker writers first. Review unknown chain IDs before migration. Production rejects unsupported IDs and leaves their records for investigation. The command starts no network listeners, signers or background workers.
+
+```sh
+go run ./cmd/gateway-db migrate
+go run ./cmd/gateway-db verify
+go run ./cmd/gateway-db rebuild-balances
+```
+
+The first operation reconciles GORM models and schema guards and may require permission to enable `uuid-ossp`. The second verifies the installed schema without applying changes. The last requires a valid schema and rebuilds balance projections from the journal. If the database already has the current schema, run verification and the rebuild during this upgrade.
+
+Before enabling payouts and refunds, obtain the original verified addresses for Solana, TRON and Bitcoin. Re-enter them through the administrator whitelist form with their original capitalization. Check global entries too. Historical entries lost case information and no longer authorize non-EVM transfers. Toggling their active flag cannot recover the original address. Keep affected withdrawals disabled if the original cannot be verified.
+
+After verification and backfills, record `GATEWAY_DB_MIGRATION_VERSION=202612290015_outbound_whitelist_address_case` for this release. The command prints the verified version. It does not edit deployment configuration.
+
+Retire all previous writers before the rebuild. In particular, older versions folded case-sensitive token identifiers. New versions preserve exact Base58 identities, and reads fall back to the journal when legacy rows are present. Compare the resulting wallet, domain and merchant balances against the journal before reopening traffic. Rebuilding is repeatable. Avoid a mixed-version rollback that writes the old keys again.
+
+The application uses GORM models, clauses and the migrator. The PostgreSQL dialect extension in `services/dbmigrations/postgres` owns DDL for extensions, triggers, schema isolation, table locks and the supported-chain check. The fixed PL/pgSQL ledger guard preserves append-only enforcement for database writers. Keep PostgreSQL-specific grammar inside the dialect extension. Run `go test -run TestGORMQueryPolicy .` to check for reintroduced raw query APIs and SQL fragments in application code.
 
 ## GORM Apply Path
 

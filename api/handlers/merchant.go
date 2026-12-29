@@ -1,11 +1,16 @@
 package handlers
 
 import (
-	services "core/services/system"
-	"core/types"
+	"errors"
 	"strings"
 
+	"core/repositories"
+	services "core/services/system"
+	"core/types"
+
 	"github.com/gofiber/fiber/v3"
+	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 )
 
 type MerchantHandler struct {
@@ -25,6 +30,7 @@ func NewMerchantHandler(service *services.MerchantService) *MerchantHandler {
 // @Param payload body types.MerchantParams true "Merchant create payload"
 // @Success 201 {object} types.MerchantCreateResponse
 // @Failure 400 {object} types.ErrorResponse
+// @Failure 409 {object} types.ErrorResponse
 // @Failure 500 {object} types.ErrorResponse
 // @Router /merchant.create [post]
 func HandleMerchantCreate(s *services.MerchantService) fiber.Handler {
@@ -38,38 +44,21 @@ func HandleMerchantCreate(s *services.MerchantService) fiber.Handler {
 		}
 		params.Context = c.Context()
 
-		if params.Name != nil {
-			name := strings.ToLower(*params.Name)
-			params.Name = &name
-		}
-		if params.Email != nil {
-			email := strings.ToLower(*params.Email)
-			params.Email = &email
-		}
-		if params.EmailRepeat != nil {
-			emailRepeat := strings.ToLower(*params.EmailRepeat)
-			params.EmailRepeat = &emailRepeat
-		}
-		if params.Password != nil {
-			password := strings.ToLower(*params.Password)
-			params.Password = &password
-		}
-		if params.PasswordRepeat != nil {
-			passwordRepeat := strings.ToLower(*params.PasswordRepeat)
-			params.PasswordRepeat = &passwordRepeat
-		}
-
-		if err := params.Validate(); err != nil {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-				"success": false,
-				"errors":  err,
-			})
-		}
-
+		// The repository normalizes the email fields before validating the request.
 		merchant, err := s.Create(params)
 		if err != nil {
+			var validationErrors types.ValidationErrors
+			switch {
+			case errors.As(err, &validationErrors):
+				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "errors": validationErrors})
+			case errors.Is(err, bcrypt.ErrPasswordTooLong):
+				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "error": "Password must be at most 72 bytes"})
+			case errors.Is(err, repositories.ErrMerchantEmailExists):
+				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"success": false, "error": "Email already exists"})
+			}
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-				"error": "Failed to create merchant: " + err.Error(),
+				"success": false,
+				"error":   "Failed to create merchant",
 			})
 		}
 
@@ -91,18 +80,16 @@ func HandleMerchantFindById(s *services.MerchantService) fiber.Handler {
 		if err := params.ValidateID(); err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 				"success": false,
-				"errors":  err,
+				"error":   err.Error(),
 			})
 		}
 
-		merchant, err := s.FindByEmail(params)
+		merchant, err := s.FindByID(params)
 		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-				"error": "Failed to find merchant by email: " + err.Error(),
-			})
+			return merchantLookupError(c, err)
 		}
 
-		return c.Status(fiber.StatusCreated).JSON(merchant)
+		return c.JSON(merchant)
 	}
 }
 
@@ -117,21 +104,34 @@ func HandleMerchantFindByEmail(s *services.MerchantService) fiber.Handler {
 		}
 
 		params.Context = c.Context()
+		if params.Email != nil {
+			email := strings.TrimSpace(*params.Email)
+			params.Email = &email
+		}
 		if err := params.ValidateEmail(); err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 				"success": false,
-				"errors":  err,
+				"error":   err.Error(),
 			})
 		}
 
-		merchant, err := s.FindByID(params)
+		merchant, err := s.FindByEmail(params)
 		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-				"error": "Failed to find merchant by id: " + err.Error(),
-			})
+			return merchantLookupError(c, err)
 		}
 
-		return c.Status(fiber.StatusCreated).JSON(merchant)
+		return c.JSON(merchant)
+	}
+}
+
+func merchantLookupError(c fiber.Ctx, err error) error {
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"success": false, "error": "Merchant not found"})
+	case errors.Is(err, gorm.ErrDuplicatedKey):
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"success": false, "error": "Ambiguous merchant email"})
+	default:
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"success": false, "error": "Failed to find merchant"})
 	}
 }
 
@@ -217,7 +217,7 @@ func HandleMerchantFetch(s *services.MerchantService) fiber.Handler {
 		}
 
 		return c.Status(fiber.StatusOK).JSON(fiber.Map{
-			"success":   false,
+			"success":   true,
 			"merchants": merchants,
 			"cursor":    cursor,
 		})

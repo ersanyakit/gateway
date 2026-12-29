@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"reflect"
 	"strings"
@@ -23,11 +22,10 @@ import (
 	depositsvc "core/services/deposits"
 	"core/types"
 
+	"core/services/dbmigrations/testdb"
 	"github.com/google/uuid"
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
-	"gorm.io/gorm/logger"
 )
 
 func TestBitcoinGetAnnotatesEndpoint(t *testing.T) {
@@ -1351,7 +1349,7 @@ func TestReplayHistoricalRangeRecordsFactsIdempotently(t *testing.T) {
 		t.Fatalf("events = %d/%d, want replay attempt counted once each run", first.Events, second.Events)
 	}
 	var count int64
-	if err := db.Model(&models.ChainFact{}).Where("event_id = ?", repositories.ChainFactEventID(constants.Ethereum, hash, logIndex)).Count(&count).Error; err != nil {
+	if err := db.Model(&models.ChainFact{}).Where(clause.Eq{Column: "event_id", Value: repositories.ChainFactEventID(constants.Ethereum, hash, logIndex)}).Count(&count).Error; err != nil {
 		t.Fatalf("count chain facts: %v", err)
 	}
 	if count != 1 {
@@ -1399,14 +1397,14 @@ func TestDepositSettlementReloadsLockedChainFactAfterConcurrentReorg(t *testing.
 		t.Fatalf("lock canonical height for correction: %v", err)
 	}
 	var locked models.ChainFact
-	if err := correctionTx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&locked, "event_id = ?", fact.EventID).Error; err != nil {
+	if err := correctionTx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&locked, clause.Eq{Column: "event_id", Value: fact.EventID}).Error; err != nil {
 		t.Fatalf("lock fact for correction: %v", err)
 	}
 
 	attemptedCanonicalLock := make(chan struct{}, 1)
 	callbackName := "test:stale-canonical-lock:" + uuid.NewString()
-	if err := db.Callback().Raw().Before("gorm:raw").Register(callbackName, func(tx *gorm.DB) {
-		if tx.Statement != nil && strings.Contains(tx.Statement.SQL.String(), "pg_advisory_xact_lock") {
+	if err := db.Callback().Query().Before("gorm:query").Register(callbackName, func(tx *gorm.DB) {
+		if _, locking := tx.Get("gateway:transaction-lock"); locking {
 			select {
 			case attemptedCanonicalLock <- struct{}{}:
 			default:
@@ -1415,7 +1413,7 @@ func TestDepositSettlementReloadsLockedChainFactAfterConcurrentReorg(t *testing.
 	}); err != nil {
 		t.Fatalf("register canonical-lock callback: %v", err)
 	}
-	defer db.Callback().Raw().Remove(callbackName)
+	defer db.Callback().Query().Remove(callbackName)
 
 	processor := depositsvc.New(depositsvc.Dependencies{
 		ChainFactRepo:       repositories.NewChainFactRepo(db),
@@ -1437,7 +1435,7 @@ func TestDepositSettlementReloadsLockedChainFactAfterConcurrentReorg(t *testing.
 		t.Fatal("settlement did not wait on the canonical correction lock")
 	}
 	reorgedAt := time.Now().UTC().Truncate(time.Microsecond)
-	if err := correctionTx.Model(&models.ChainFact{}).Where("event_id = ?", fact.EventID).Updates(map[string]any{
+	if err := correctionTx.Model(&models.ChainFact{}).Where(clause.Eq{Column: "event_id", Value: fact.EventID}).Updates(map[string]any{
 		"status": models.ChainFactStatusReorged, "reorged_at": &reorgedAt, "correction_reason": "concurrent canonical correction",
 	}).Error; err != nil {
 		t.Fatalf("apply concurrent correction: %v", err)
@@ -1558,14 +1556,14 @@ func TestPendingDepositSettlementWaitsForCanonicalCorrectionBeforeFactLock(t *te
 		t.Fatalf("lock pending canonical height: %v", err)
 	}
 	var lockedFact models.ChainFact
-	if err := correctionTx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&lockedFact, "id = ?", fact.ID).Error; err != nil {
+	if err := correctionTx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&lockedFact, clause.Eq{Column: "id", Value: fact.ID}).Error; err != nil {
 		t.Fatalf("lock pending fact: %v", err)
 	}
 
 	attemptedCanonicalLock := make(chan struct{}, 1)
 	callbackName := "test:pending-canonical-lock:" + uuid.NewString()
-	if err := db.Callback().Raw().Before("gorm:raw").Register(callbackName, func(tx *gorm.DB) {
-		if tx.Statement != nil && strings.Contains(tx.Statement.SQL.String(), "pg_advisory_xact_lock") {
+	if err := db.Callback().Query().Before("gorm:query").Register(callbackName, func(tx *gorm.DB) {
+		if _, locking := tx.Get("gateway:transaction-lock"); locking {
 			select {
 			case attemptedCanonicalLock <- struct{}{}:
 			default:
@@ -1574,7 +1572,7 @@ func TestPendingDepositSettlementWaitsForCanonicalCorrectionBeforeFactLock(t *te
 	}); err != nil {
 		t.Fatalf("register pending canonical-lock callback: %v", err)
 	}
-	defer db.Callback().Raw().Remove(callbackName)
+	defer db.Callback().Query().Remove(callbackName)
 
 	processor := depositsvc.New(depositsvc.Dependencies{
 		ChainFactRepo: repositories.NewChainFactRepo(db),
@@ -1595,13 +1593,13 @@ func TestPendingDepositSettlementWaitsForCanonicalCorrectionBeforeFactLock(t *te
 		t.Fatal("pending settlement did not wait on canonical correction")
 	}
 	reorgedAt := time.Now().UTC().Truncate(time.Microsecond)
-	if err := correctionTx.Model(&models.ChainFact{}).Where("id = ?", fact.ID).Updates(map[string]any{"status": models.ChainFactStatusReorged, "reorged_at": &reorgedAt}).Error; err != nil {
+	if err := correctionTx.Model(&models.ChainFact{}).Where(clause.Eq{Column: "id", Value: fact.ID}).Updates(map[string]any{"status": models.ChainFactStatusReorged, "reorged_at": &reorgedAt}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := correctionTx.Model(&models.Deposit{}).Where("id = ?", deposit.ID).Updates(map[string]any{"status": models.DepositStatusReorged, "reorged_at": &reorgedAt}).Error; err != nil {
+	if err := correctionTx.Model(&models.Deposit{}).Where(clause.Eq{Column: "id", Value: deposit.ID}).Updates(map[string]any{"status": models.DepositStatusReorged, "reorged_at": &reorgedAt}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := correctionTx.Model(&models.Block{}).Where("chain_id = ? AND number = ?", fact.ChainID, fact.BlockNumber).Updates(map[string]any{"canonical": false, "status": models.BlockStatusReorged, "reorged_at": &reorgedAt}).Error; err != nil {
+	if err := correctionTx.Model(&models.Block{}).Where(clause.And(clause.Eq{Column: "chain_id", Value: fact.ChainID}, clause.Eq{Column: "number", Value: fact.BlockNumber})).Updates(map[string]any{"canonical": false, "status": models.BlockStatusReorged, "reorged_at": &reorgedAt}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := correctionTx.Commit().Error; err != nil {
@@ -1957,57 +1955,5 @@ func openTxRescanPostgresTestDB(t *testing.T) *gorm.DB {
 		t.Skip("set TXRESCAN_TEST_DATABASE_URL to run txrescan Postgres tests")
 	}
 
-	adminDB, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatalf("connect test postgres: %v", err)
-	}
-	if err := adminDB.Exec(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`).Error; err != nil {
-		t.Fatalf("enable uuid extension: %v", err)
-	}
-	schemaName := "txrescan_test_" + strings.ReplaceAll(uuid.NewString(), "-", "_")
-	quotedSchema := quoteTxRescanPostgresIdentifier(schemaName)
-	if err := adminDB.Exec("CREATE SCHEMA " + quotedSchema).Error; err != nil {
-		t.Fatalf("create test schema: %v", err)
-	}
-	if err := adminDB.Exec(
-		"CREATE FUNCTION " + quotedSchema + ".uuid_generate_v4() RETURNS uuid LANGUAGE SQL VOLATILE PARALLEL SAFE AS 'SELECT public.uuid_generate_v4()'",
-	).Error; err != nil {
-		t.Fatalf("create schema-local uuid function: %v", err)
-	}
-
-	db, err := gorm.Open(postgres.Open(txRescanPostgresDSNWithSearchPath(dsn, schemaName)), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatalf("connect schema-scoped test postgres: %v", err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatalf("get test sql db: %v", err)
-	}
-	sqlDB.SetMaxOpenConns(1)
-	t.Cleanup(func() {
-		_ = sqlDB.Close()
-		_ = adminDB.Exec("DROP SCHEMA IF EXISTS " + quotedSchema + " CASCADE").Error
-		if adminSQL, err := adminDB.DB(); err == nil {
-			_ = adminSQL.Close()
-		}
-	})
-	return db
-}
-
-func txRescanPostgresDSNWithSearchPath(dsn string, schemaName string) string {
-	searchPath := schemaName
-	if strings.Contains(dsn, "://") {
-		parsed, err := url.Parse(dsn)
-		if err == nil {
-			query := parsed.Query()
-			query.Set("search_path", searchPath)
-			parsed.RawQuery = query.Encode()
-			return parsed.String()
-		}
-	}
-	return strings.TrimSpace(dsn) + " search_path=" + searchPath
-}
-
-func quoteTxRescanPostgresIdentifier(identifier string) string {
-	return `"` + strings.ReplaceAll(identifier, `"`, `""`) + `"`
+	return testdb.Open(t, dsn)
 }

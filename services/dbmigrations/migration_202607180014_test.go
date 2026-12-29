@@ -1,145 +1,120 @@
 package dbmigrations
 
 import (
-	"fmt"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	pgmigrate "core/services/dbmigrations/postgres"
+	"core/services/dbmigrations/testdb"
+
 	"github.com/google/uuid"
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
+	"gorm.io/gorm/clause"
 )
+
+// Use the old shapes rather than current models. In particular the legacy
+// schema has text IDs and lacks the indexes and columns being migrated.
+type oldBlock struct {
+	ID                   string `gorm:"primaryKey"`
+	ChainID, Number      int64  `gorm:"not null"`
+	Hash, ParentHash     string `gorm:"size:128;not null"`
+	Processed, Canonical bool   `gorm:"not null"`
+	Status               string `gorm:"size:32;not null"`
+	ReorgedAt            *time.Time
+	SupersededByHash     string `gorm:"size:128;not null"`
+	CorrectionReason     string `gorm:"size:256;not null"`
+	CreatedAt, UpdatedAt time.Time
+}
+
+type oldCheckpoint struct {
+	ChainID                                    int64  `gorm:"primaryKey;autoIncrement:false"`
+	LastProcessedBlock, LastConfirmedBlock     int64  `gorm:"not null"`
+	LastProcessedHash, LastProcessedParentHash string `gorm:"size:128;not null"`
+	ContinuityStatus                           string `gorm:"size:32;not null"`
+	ContinuityReason                           string `gorm:"size:256;not null"`
+	UpdatedAt                                  time.Time
+}
+
+type oldFact struct {
+	ID                   string `gorm:"primaryKey"`
+	EventID              string `gorm:"size:256;not null"`
+	ChainID, BlockNumber int64  `gorm:"not null"`
+	BlockHash            string `gorm:"size:128;not null"`
+	Status               string `gorm:"size:32;not null"`
+	Finalized            bool   `gorm:"not null"`
+	ReorgedAt            *time.Time
+	CorrectionReason     string `gorm:"size:256;not null"`
+	UpdatedAt            time.Time
+}
+
+type oldInbox struct {
+	ID                  string `gorm:"primaryKey"`
+	EventID, ResourceID string `gorm:"size:256;not null"`
+	ConsumerName        string `gorm:"size:120;not null"`
+	Status              string `gorm:"size:32;not null"`
+	LockedUntil         *time.Time
+	LastError           string `gorm:"not null"`
+	FailureCategory     string `gorm:"size:80;not null"`
+	UpdatedAt           time.Time
+}
+
+type oldEvent struct {
+	ID                   string    `gorm:"primaryKey"`
+	MerchantID, DomainID string    `gorm:"not null"`
+	AggregateType        string    `gorm:"size:64;not null"`
+	AggregateID          string    `gorm:"size:256;not null"`
+	CreatedAt            time.Time `gorm:"not null"`
+}
+
+type oldDelivery struct {
+	ID        string    `gorm:"primaryKey"`
+	DomainID  string    `gorm:"not null"`
+	TargetURL string    `gorm:"size:500;not null"`
+	CreatedAt time.Time `gorm:"not null"`
+}
+
+type oldDomain struct {
+	ID               string `gorm:"primaryKey"`
+	NotificationMode string `gorm:"size:16;not null"`
+	NatsSubject      string `gorm:"size:255;not null"`
+}
+
+func seedLegacy[T any](t *testing.T, db *gorm.DB, table string, rows ...T) {
+	t.Helper()
+	if err := db.Table(table).Migrator().CreateTable(new(T)); err != nil {
+		t.Fatalf("create legacy %s: %v", table, err)
+	}
+	if len(rows) > 0 {
+		if err := db.Table(table).Create(&rows).Error; err != nil {
+			t.Fatalf("seed legacy %s: %v", table, err)
+		}
+	}
+}
+
+func legacyDay(day int) time.Time { return time.Date(2026, 1, day, 0, 0, 0, 0, time.UTC) }
+func legacyBlock(id string, number int64, processed bool, day int) oldBlock {
+	return oldBlock{ID: id, ChainID: 1, Number: number, Hash: "0x" + id, Processed: processed, Canonical: true, Status: "canonical", CreatedAt: legacyDay(day), UpdatedAt: legacyDay(day)}
+}
+
+func legacyEvent(id, merchant string, day int) oldEvent {
+	return oldEvent{ID: id, MerchantID: merchant, DomainID: "domain-a", AggregateType: "transaction", AggregateID: "aggregate-a", CreatedAt: legacyDay(day)}
+}
 
 func TestCanonicalBlockMoneyEventSequencePreflightUpgradesLegacyPostgres(t *testing.T) {
 	db := openDBMigrationPostgresTestDB(t)
-
-	legacySchema := []string{
-		`CREATE TABLE blocks (
-			id text PRIMARY KEY,
-			chain_id bigint NOT NULL,
-			number bigint NOT NULL,
-			hash varchar(128) NOT NULL,
-			parent_hash varchar(128) NOT NULL DEFAULT '',
-			processed boolean NOT NULL DEFAULT false,
-			canonical boolean NOT NULL DEFAULT true,
-			status varchar(32) NOT NULL DEFAULT 'canonical',
-			reorged_at timestamptz,
-			superseded_by_hash varchar(128) NOT NULL DEFAULT '',
-			correction_reason varchar(256) NOT NULL DEFAULT '',
-			created_at timestamptz,
-			updated_at timestamptz
-		)`,
-		`CREATE TABLE chain_states (
-			chain_id bigint PRIMARY KEY,
-			last_processed_block bigint NOT NULL DEFAULT 0,
-			last_processed_hash varchar(128) NOT NULL DEFAULT '',
-			last_processed_parent_hash varchar(128) NOT NULL DEFAULT '',
-			last_confirmed_block bigint NOT NULL DEFAULT 0,
-			continuity_status varchar(32) NOT NULL DEFAULT '',
-			continuity_reason varchar(256) NOT NULL DEFAULT '',
-			updated_at timestamptz
-		)`,
-		`CREATE TABLE chain_facts (
-			id text PRIMARY KEY,
-			event_id varchar(256) NOT NULL,
-			chain_id bigint NOT NULL,
-			block_number bigint NOT NULL,
-			block_hash varchar(128) NOT NULL,
-			status varchar(32) NOT NULL DEFAULT 'observed',
-			finalized boolean NOT NULL DEFAULT false,
-			reorged_at timestamptz,
-			correction_reason varchar(256) NOT NULL DEFAULT '',
-			updated_at timestamptz
-		)`,
-		`CREATE TABLE money_event_inboxes (
-			id text PRIMARY KEY,
-			event_id varchar(256) NOT NULL,
-			consumer_name varchar(120) NOT NULL,
-			resource_id varchar(256) NOT NULL DEFAULT '',
-			status varchar(32) NOT NULL,
-			locked_until timestamptz,
-			last_error text NOT NULL DEFAULT '',
-			failure_category varchar(80) NOT NULL DEFAULT '',
-			updated_at timestamptz
-		)`,
-		`CREATE TABLE money_event_outboxes (
-			id text PRIMARY KEY,
-			merchant_id text NOT NULL,
-			domain_id text NOT NULL,
-			aggregate_type varchar(64) NOT NULL,
-			aggregate_id varchar(256) NOT NULL,
-			created_at timestamptz NOT NULL
-		)`,
-		`CREATE TABLE webhook_deliveries (
-			id text PRIMARY KEY,
-			domain_id text NOT NULL,
-			target_url varchar(500) NOT NULL,
-			created_at timestamptz NOT NULL
-		)`,
-		`CREATE TABLE domains (
-			id text PRIMARY KEY,
-			notification_mode varchar(16) NOT NULL DEFAULT 'webhook',
-			nats_subject varchar(255) NOT NULL DEFAULT ''
-		)`,
-	}
-	for _, statement := range legacySchema {
-		if err := db.Exec(statement).Error; err != nil {
-			t.Fatalf("create legacy schema: %v", err)
-		}
-	}
-
-	if err := db.Exec(`INSERT INTO blocks
-		(id, chain_id, number, hash, processed, canonical, status, created_at, updated_at)
-		VALUES
-		('older', 1, 100, '0xolder', true, true, 'canonical', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
-		('winner', 1, 100, '0xwinner', true, true, 'canonical', '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z'),
-		('single', 1, 101, '0xsingle', true, true, 'canonical', '2026-01-03T00:00:00Z', '2026-01-03T00:00:00Z'),
-		('older-two', 1, 102, '0xolder-two', false, true, 'canonical', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
-		('winner-two', 1, 102, '0xwinner-two', true, true, 'canonical', '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z')`).Error; err != nil {
-		t.Fatalf("seed duplicate canonical blocks: %v", err)
-	}
-	if err := db.Exec(`INSERT INTO chain_states
-		(chain_id, last_processed_block, last_processed_hash, last_processed_parent_hash,
-		 last_confirmed_block, continuity_status, continuity_reason, updated_at)
-		VALUES (1, 150, '0xtip', '0xparent', 145, 'ok', '', CURRENT_TIMESTAMP)`).Error; err != nil {
-		t.Fatalf("seed chain checkpoint: %v", err)
-	}
-	if err := db.Exec(`INSERT INTO chain_facts
-		(id, event_id, chain_id, block_number, block_hash, status, finalized, updated_at)
-		VALUES
-		('loser-fact', 'loser-event', 1, 100, '0xolder', 'observed', true, CURRENT_TIMESTAMP),
-		('winner-fact', 'winner-event', 1, 100, '0xwinner', 'observed', true, CURRENT_TIMESTAMP)`).Error; err != nil {
-		t.Fatalf("seed branch chain facts: %v", err)
-	}
-	if err := db.Exec(`INSERT INTO money_event_inboxes
-		(id, event_id, consumer_name, resource_id, status, updated_at)
-		VALUES
-		('loser-inbox', 'loser-event', 'deposit_fact_processor', 'loser-fact', 'received', CURRENT_TIMESTAMP),
-		('winner-inbox', 'winner-event', 'deposit_fact_processor', 'winner-fact', 'received', CURRENT_TIMESTAMP)`).Error; err != nil {
-		t.Fatalf("seed branch deposit inbox: %v", err)
-	}
-	if err := db.Exec(`INSERT INTO money_event_outboxes
-		(id, merchant_id, domain_id, aggregate_type, aggregate_id, created_at)
-		VALUES
-		('second', 'merchant-a', 'domain-a', 'transaction', 'aggregate-a', '2026-01-02T00:00:00Z'),
-		('first', 'merchant-a', 'domain-a', 'transaction', 'aggregate-a', '2026-01-01T00:00:00Z'),
-		('other-scope', 'merchant-b', 'domain-a', 'transaction', 'aggregate-a', '2026-01-03T00:00:00Z')`).Error; err != nil {
-		t.Fatalf("seed legacy outbox: %v", err)
-	}
-	if err := db.Exec(`INSERT INTO domains (id, notification_mode, nats_subject)
-		VALUES ('legacy-domain', 'nats', 'merchant.current.events')`).Error; err != nil {
-		t.Fatalf("seed legacy domain: %v", err)
-	}
-	if err := db.Exec(`INSERT INTO webhook_deliveries (id, domain_id, target_url, created_at)
-		VALUES
-		('legacy-delivery', 'legacy-domain', 'https://original.example/webhook', CURRENT_TIMESTAMP),
-		('legacy-nats-delivery', 'legacy-domain', 'tls://original-nats.example:4222', CURRENT_TIMESTAMP)`).Error; err != nil {
-		t.Fatalf("seed legacy webhook delivery: %v", err)
-	}
-
+	seedLegacy(t, db, "blocks", legacyBlock("older", 100, true, 1), legacyBlock("winner", 100, true, 2), legacyBlock("single", 101, true, 3), legacyBlock("older-two", 102, false, 1), legacyBlock("winner-two", 102, true, 2))
+	seedLegacy(t, db, "chain_states", oldCheckpoint{ChainID: 1, LastProcessedBlock: 150, LastProcessedHash: "0xtip", LastProcessedParentHash: "0xparent", LastConfirmedBlock: 145, ContinuityStatus: "ok"})
+	seedLegacy(t, db, "chain_facts",
+		oldFact{ID: "loser-fact", EventID: "loser-event", ChainID: 1, BlockNumber: 100, BlockHash: "0xolder", Status: "observed", Finalized: true},
+		oldFact{ID: "winner-fact", EventID: "winner-event", ChainID: 1, BlockNumber: 100, BlockHash: "0xwinner", Status: "observed", Finalized: true})
+	seedLegacy(t, db, "money_event_inboxes",
+		oldInbox{ID: "loser-inbox", EventID: "loser-event", ConsumerName: "deposit_fact_processor", ResourceID: "loser-fact", Status: "received"},
+		oldInbox{ID: "winner-inbox", EventID: "winner-event", ConsumerName: "deposit_fact_processor", ResourceID: "winner-fact", Status: "received"})
+	seedLegacy(t, db, "money_event_outboxes", legacyEvent("second", "merchant-a", 2), legacyEvent("first", "merchant-a", 1), legacyEvent("other-scope", "merchant-b", 3))
+	seedLegacy(t, db, "domains", oldDomain{ID: "legacy-domain", NotificationMode: "nats", NatsSubject: "merchant.current.events"})
+	seedLegacy(t, db, "webhook_deliveries", oldDelivery{ID: "legacy-delivery", DomainID: "legacy-domain", TargetURL: "https://original.example/webhook"}, oldDelivery{ID: "legacy-nats-delivery", DomainID: "legacy-domain", TargetURL: "tls://original-nats.example:4222"})
 	if err := Prepare(t.Context(), db); err != nil {
 		t.Fatalf("prepare migration: %v", err)
 	}
@@ -157,8 +132,7 @@ func TestCanonicalBlockMoneyEventSequencePreflightUpgradesLegacyPostgres(t *test
 		CorrectionReason string
 	}
 	var blocks []blockState
-	if err := db.Raw(`SELECT id, canonical, status, superseded_by_hash, correction_reason
-		FROM blocks WHERE chain_id = 1 AND number = 100 ORDER BY id`).Scan(&blocks).Error; err != nil {
+	if err := db.Table("blocks").Where(map[string]any{"chain_id": 1, "number": 100}).Order(clause.OrderByColumn{Column: clause.Column{Name: "id"}}).Scan(&blocks).Error; err != nil {
 		t.Fatalf("load reconciled blocks: %v", err)
 	}
 	if len(blocks) != 2 {
@@ -180,7 +154,7 @@ func TestCanonicalBlockMoneyEventSequencePreflightUpgradesLegacyPostgres(t *test
 		Status           string
 		CorrectionReason string
 	}
-	if err := db.Raw(`SELECT id, status, correction_reason FROM chain_facts ORDER BY id`).Scan(&facts).Error; err != nil {
+	if err := db.Table("chain_facts").Order(clause.OrderByColumn{Column: clause.Column{Name: "id"}}).Scan(&facts).Error; err != nil {
 		t.Fatalf("load reconciled chain facts: %v", err)
 	}
 	factsByID := make(map[string]struct {
@@ -202,7 +176,7 @@ func TestCanonicalBlockMoneyEventSequencePreflightUpgradesLegacyPostgres(t *test
 		Status          string
 		FailureCategory string
 	}
-	if err := db.Raw(`SELECT id, status, failure_category FROM money_event_inboxes ORDER BY id`).Scan(&inboxes).Error; err != nil {
+	if err := db.Table("money_event_inboxes").Order(clause.OrderByColumn{Column: clause.Column{Name: "id"}}).Scan(&inboxes).Error; err != nil {
 		t.Fatalf("load reconciled deposit inbox: %v", err)
 	}
 	inboxByID := make(map[string]struct {
@@ -228,9 +202,7 @@ func TestCanonicalBlockMoneyEventSequencePreflightUpgradesLegacyPostgres(t *test
 		ContinuityStatus        string
 		ContinuityReason        string
 	}
-	if err := db.Raw(`SELECT last_processed_block, last_processed_hash,
-		last_processed_parent_hash, last_confirmed_block, continuity_status, continuity_reason
-		FROM chain_states WHERE chain_id = 1`).Scan(&chainState).Error; err != nil {
+	if err := db.Table("chain_states").Where(clause.Eq{Column: "chain_id", Value: 1}).Scan(&chainState).Error; err != nil {
 		t.Fatalf("load rewound chain state: %v", err)
 	}
 	if chainState.LastProcessedBlock != 36 || chainState.LastConfirmedBlock != 36 || chainState.LastProcessedHash != "" || chainState.LastProcessedParentHash != "" || chainState.ContinuityStatus != "rollback_required" || !strings.Contains(chainState.ContinuityReason, "duplicate canonical height 100") {
@@ -246,8 +218,7 @@ func TestCanonicalBlockMoneyEventSequencePreflightUpgradesLegacyPostgres(t *test
 		CreatedAt time.Time
 		UpdatedAt time.Time
 	}
-	if err := db.Raw(`SELECT id::text AS id, chain_id, mode, reason, updated_by, created_at, updated_at
-		FROM network_operational_states WHERE chain_id = 1`).Scan(&operationalGate).Error; err != nil {
+	if err := db.Table("network_operational_states").Where(clause.Eq{Column: "chain_id", Value: 1}).Scan(&operationalGate).Error; err != nil {
 		t.Fatalf("load migration maintenance gate: %v", err)
 	}
 	if operationalGate.ID == "" || operationalGate.ChainID != 1 || operationalGate.Mode != "maintenance" ||
@@ -263,7 +234,7 @@ func TestCanonicalBlockMoneyEventSequencePreflightUpgradesLegacyPostgres(t *test
 		ID       string
 		Sequence int64
 	}
-	if err := db.Raw(`SELECT id, sequence FROM money_event_outboxes ORDER BY id`).Scan(&sequences).Error; err != nil {
+	if err := db.Table("money_event_outboxes").Order(clause.OrderByColumn{Column: clause.Column{Name: "id"}}).Scan(&sequences).Error; err != nil {
 		t.Fatalf("load outbox sequences: %v", err)
 	}
 	wantSequences := map[string]int64{"first": 1, "second": 2, "other-scope": 1}
@@ -278,11 +249,7 @@ func TestCanonicalBlockMoneyEventSequencePreflightUpgradesLegacyPostgres(t *test
 		IsNullable    string
 		ColumnDefault *string
 	}
-	if err := db.Raw(`SELECT data_type, is_nullable, column_default
-		FROM information_schema.columns
-		WHERE table_schema = current_schema()
-		  AND table_name = 'money_event_outboxes'
-		  AND column_name = 'sequence'`).Scan(&sequenceColumn).Error; err != nil {
+	if err := db.Table("information_schema.columns").Where(map[string]any{"table_schema": pgmigrate.CurrentSchema(), "table_name": "money_event_outboxes", "column_name": "sequence"}).Take(&sequenceColumn).Error; err != nil {
 		t.Fatalf("inspect sequence column: %v", err)
 	}
 	if sequenceColumn.DataType != "bigint" || sequenceColumn.IsNullable != "NO" || sequenceColumn.ColumnDefault == nil || !strings.Contains(*sequenceColumn.ColumnDefault, "0") {
@@ -292,11 +259,7 @@ func TestCanonicalBlockMoneyEventSequencePreflightUpgradesLegacyPostgres(t *test
 		DataType   string
 		IsNullable string
 	}
-	if err := db.Raw(`SELECT data_type, is_nullable
-		FROM information_schema.columns
-		WHERE table_schema = current_schema()
-		  AND table_name = 'money_event_outboxes'
-		  AND column_name = 'lease_token'`).Scan(&moneyEventLeaseTokenColumn).Error; err != nil {
+	if err := db.Table("information_schema.columns").Where(map[string]any{"table_schema": pgmigrate.CurrentSchema(), "table_name": "money_event_outboxes", "column_name": "lease_token"}).Take(&moneyEventLeaseTokenColumn).Error; err != nil {
 		t.Fatalf("inspect money-event lease token: %v", err)
 	}
 	if moneyEventLeaseTokenColumn.DataType != "uuid" || moneyEventLeaseTokenColumn.IsNullable != "YES" {
@@ -308,11 +271,7 @@ func TestCanonicalBlockMoneyEventSequencePreflightUpgradesLegacyPostgres(t *test
 		DataType   string
 		IsNullable string
 	}
-	if err := db.Raw(`SELECT data_type, is_nullable
-		FROM information_schema.columns
-		WHERE table_schema = current_schema()
-		  AND table_name = 'webhook_deliveries'
-		  AND column_name = 'lease_token'`).Scan(&leaseTokenColumn).Error; err != nil {
+	if err := db.Table("information_schema.columns").Where(map[string]any{"table_schema": pgmigrate.CurrentSchema(), "table_name": "webhook_deliveries", "column_name": "lease_token"}).Take(&leaseTokenColumn).Error; err != nil {
 		t.Fatalf("inspect webhook lease token: %v", err)
 	}
 	if leaseTokenColumn.DataType != "uuid" || leaseTokenColumn.IsNullable != "YES" {
@@ -322,15 +281,13 @@ func TestCanonicalBlockMoneyEventSequencePreflightUpgradesLegacyPostgres(t *test
 		NotificationMode string
 		TargetSubject    string
 	}
-	if err := db.Raw(`SELECT notification_mode, target_subject
-		FROM webhook_deliveries WHERE id = 'legacy-delivery'`).Scan(&targetSnapshot).Error; err != nil {
+	if err := db.Table("webhook_deliveries").Where(clause.Eq{Column: "id", Value: "legacy-delivery"}).Scan(&targetSnapshot).Error; err != nil {
 		t.Fatalf("load legacy delivery target snapshot: %v", err)
 	}
 	if targetSnapshot.NotificationMode != "webhook" || targetSnapshot.TargetSubject != "" {
 		t.Fatalf("legacy delivery target snapshot = %#v", targetSnapshot)
 	}
-	if err := db.Raw(`SELECT notification_mode, target_subject
-		FROM webhook_deliveries WHERE id = 'legacy-nats-delivery'`).Scan(&targetSnapshot).Error; err != nil {
+	if err := db.Table("webhook_deliveries").Where(clause.Eq{Column: "id", Value: "legacy-nats-delivery"}).Scan(&targetSnapshot).Error; err != nil {
 		t.Fatalf("load legacy NATS delivery target snapshot: %v", err)
 	}
 	if targetSnapshot.NotificationMode != "nats" || targetSnapshot.TargetSubject != "merchant.current.events" {
@@ -340,15 +297,13 @@ func TestCanonicalBlockMoneyEventSequencePreflightUpgradesLegacyPostgres(t *test
 	assertMigrationIndex(t, db, "idx_money_event_outbox_aggregate_sequence", false, "merchant_id", "domain_id", "aggregate_type", "aggregate_id", "sequence")
 	assertMigrationIndex(t, db, "ux_money_event_outbox_aggregate_sequence", true, "merchant_id", "domain_id", "aggregate_type", "aggregate_id", "sequence", "sequence > 0")
 	assertMigrationIndex(t, db, "ux_blocks_one_canonical_height", true, "chain_id", "number", "canonical")
-	if err := db.Exec(`INSERT INTO money_event_outboxes
-		(id, merchant_id, domain_id, aggregate_type, aggregate_id, sequence, created_at)
-		VALUES ('duplicate-sequence', 'merchant-a', 'domain-a', 'transaction', 'aggregate-a', 1, CURRENT_TIMESTAMP)`).Error; err == nil {
+	if err := db.Table("money_event_outboxes").Create(map[string]any{
+		"id": "duplicate-sequence", "merchant_id": "merchant-a", "domain_id": "domain-a", "aggregate_type": "transaction", "aggregate_id": "aggregate-a", "sequence": 1, "created_at": time.Now(),
+	}).Error; err == nil {
 		t.Fatal("aggregate sequence unique index accepted a duplicate positive sequence")
 	}
-
-	if err := db.Exec(`INSERT INTO blocks
-		(id, chain_id, number, hash, processed, canonical, status, created_at, updated_at)
-		VALUES ('forbidden', 1, 100, '0xforbidden', true, true, 'canonical', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`).Error; err == nil {
+	forbidden := legacyBlock("forbidden", 100, true, 1)
+	if err := db.Table("blocks").Create(&forbidden).Error; err == nil {
 		t.Fatal("partial unique index accepted a second canonical block at one height")
 	}
 
@@ -356,16 +311,14 @@ func TestCanonicalBlockMoneyEventSequencePreflightUpgradesLegacyPostgres(t *test
 	// has reviewed replay/reconciliation evidence and explicitly reactivates the
 	// network, a later idempotent prepare with no ambiguity must preserve that
 	// human decision rather than silently changing operational mode either way.
-	if err := db.Exec(`UPDATE network_operational_states
-		SET mode = 'active', reason = '', updated_by = 'operator@example.com', updated_at = CURRENT_TIMESTAMP
-		WHERE chain_id = 1`).Error; err != nil {
+	if err := db.Table("network_operational_states").Where(clause.Eq{Column: "chain_id", Value: 1}).
+		UpdateColumns(map[string]any{"mode": "active", "reason": "", "updated_by": "operator@example.com", "updated_at": time.Now()}).Error; err != nil {
 		t.Fatalf("simulate privileged operator reactivation: %v", err)
 	}
 	if err := Prepare(t.Context(), db); err != nil {
 		t.Fatalf("prepare after explicit operator reactivation: %v", err)
 	}
-	if err := db.Raw(`SELECT id::text AS id, chain_id, mode, reason, updated_by, created_at, updated_at
-		FROM network_operational_states WHERE chain_id = 1`).Scan(&operationalGate).Error; err != nil {
+	if err := db.Table("network_operational_states").Where(clause.Eq{Column: "chain_id", Value: 1}).Scan(&operationalGate).Error; err != nil {
 		t.Fatalf("reload operator-reactivated state: %v", err)
 	}
 	if operationalGate.Mode != "active" || operationalGate.Reason != "" || operationalGate.UpdatedBy != "operator@example.com" {
@@ -375,42 +328,19 @@ func TestCanonicalBlockMoneyEventSequencePreflightUpgradesLegacyPostgres(t *test
 
 func TestCanonicalBlockMigrationFailsClosedForIncompatiblePartialGateSchema(t *testing.T) {
 	db := openDBMigrationPostgresTestDB(t)
-	for _, statement := range []string{
-		`CREATE TABLE blocks (
-			id text PRIMARY KEY,
-			chain_id bigint NOT NULL,
-			number bigint NOT NULL,
-			hash varchar(128) NOT NULL,
-			processed boolean NOT NULL DEFAULT false,
-			canonical boolean NOT NULL DEFAULT true,
-			status varchar(32) NOT NULL DEFAULT 'canonical',
-			reorged_at timestamptz,
-			superseded_by_hash varchar(128) NOT NULL DEFAULT '',
-			correction_reason varchar(256) NOT NULL DEFAULT '',
-			created_at timestamptz,
-			updated_at timestamptz
-		)`,
-		// Deliberately incompatible partial artifact: Prepare must error instead
-		// of reconciling blocks without a usable operational safety gate.
-		`CREATE TABLE network_operational_states (
-			id uuid PRIMARY KEY,
-			chain_id bigint NOT NULL
-		)`,
-		`INSERT INTO blocks (id, chain_id, number, hash, canonical, status)
-		 VALUES ('a', 1, 10, '0xa', true, 'canonical'),
-		        ('b', 1, 10, '0xb', true, 'canonical')`,
-	} {
-		if err := db.Exec(statement).Error; err != nil {
-			t.Fatalf("seed incompatible partial schema: %v", err)
-		}
+	seedLegacy(t, db, "blocks", legacyBlock("a", 10, false, 1), legacyBlock("b", 10, false, 1))
+	type partialGate struct {
+		ID      uuid.UUID `gorm:"type:uuid;primaryKey"`
+		ChainID int64     `gorm:"not null"`
 	}
+	seedLegacy[partialGate](t, db, "network_operational_states")
 
 	err := Prepare(t.Context(), db)
 	if err == nil || !strings.Contains(err.Error(), "ensure_network_operational_state_gate_schema") {
 		t.Fatalf("prepare error = %v, want explicit gate-schema failure", err)
 	}
 	var canonicalCount int64
-	if err := db.Raw(`SELECT COUNT(*) FROM blocks WHERE chain_id = 1 AND number = 10 AND canonical IS TRUE`).Scan(&canonicalCount).Error; err != nil {
+	if err := db.Table("blocks").Where(map[string]any{"chain_id": 1, "number": 10, "canonical": true}).Count(&canonicalCount).Error; err != nil {
 		t.Fatalf("count canonical rows after failed migration: %v", err)
 	}
 	if canonicalCount != 2 {
@@ -421,44 +351,16 @@ func TestCanonicalBlockMigrationFailsClosedForIncompatiblePartialGateSchema(t *t
 func TestCanonicalBlockMigrationGatesExistingOperationalStateIncrementalPostgres(t *testing.T) {
 	db := openDBMigrationPostgresTestDB(t)
 	existingID := uuid.New()
-	statements := []string{
-		`CREATE TABLE blocks (
-			id text PRIMARY KEY,
-			chain_id bigint NOT NULL,
-			number bigint NOT NULL,
-			hash varchar(128) NOT NULL,
-			processed boolean NOT NULL DEFAULT false,
-			canonical boolean NOT NULL DEFAULT true,
-			status varchar(32) NOT NULL DEFAULT 'canonical',
-			reorged_at timestamptz,
-			superseded_by_hash varchar(128) NOT NULL DEFAULT '',
-			correction_reason varchar(256) NOT NULL DEFAULT '',
-			created_at timestamptz,
-			updated_at timestamptz
-		)`,
-		`CREATE TABLE network_operational_states (
-			id uuid PRIMARY KEY,
-			chain_id bigint NOT NULL,
-			mode varchar(32) NOT NULL DEFAULT 'active',
-			reason varchar(500) NOT NULL DEFAULT '',
-			updated_by varchar(255) NOT NULL DEFAULT '',
-			created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			updated_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
-		)`,
-		`INSERT INTO blocks (id, chain_id, number, hash, processed, canonical, status, created_at, updated_at)
-		 VALUES ('old', 1, 44, '0xold', false, true, 'canonical', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
-		        ('new', 1, 44, '0xnew', true, true, 'canonical', '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z')`,
+	seedLegacy(t, db, "blocks", legacyBlock("old", 44, false, 1), legacyBlock("new", 44, true, 2))
+	type oldGate struct {
+		ID                   uuid.UUID `gorm:"type:uuid;primaryKey"`
+		ChainID              int64     `gorm:"not null"`
+		Mode                 string    `gorm:"size:32;not null;default:'active'"`
+		Reason               string    `gorm:"size:500;not null;default:''"`
+		UpdatedBy            string    `gorm:"size:255;not null;default:''"`
+		CreatedAt, UpdatedAt time.Time `gorm:"not null;default:CURRENT_TIMESTAMP"`
 	}
-	for _, statement := range statements {
-		if err := db.Exec(statement).Error; err != nil {
-			t.Fatalf("seed existing incremental schema: %v", err)
-		}
-	}
-	if err := db.Exec(`INSERT INTO network_operational_states
-		(id, chain_id, mode, reason, updated_by, created_at, updated_at)
-		VALUES (?, 1, 'active', '', 'operator-before-migration', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`, existingID).Error; err != nil {
-		t.Fatalf("seed existing active operational row: %v", err)
-	}
+	seedLegacy(t, db, "network_operational_states", oldGate{ID: existingID, ChainID: 1, Mode: "active", UpdatedBy: "operator-before-migration", CreatedAt: legacyDay(1), UpdatedAt: legacyDay(1)})
 
 	if err := Prepare(t.Context(), db); err != nil {
 		t.Fatalf("prepare existing incremental schema: %v", err)
@@ -470,8 +372,7 @@ func TestCanonicalBlockMigrationGatesExistingOperationalStateIncrementalPostgres
 		UpdatedBy string
 		CreatedAt time.Time
 	}
-	if err := db.Raw(`SELECT id, mode, reason, updated_by, created_at
-		FROM network_operational_states WHERE chain_id = 1`).Scan(&gate).Error; err != nil {
+	if err := db.Table("network_operational_states").Where(clause.Eq{Column: "chain_id", Value: 1}).Scan(&gate).Error; err != nil {
 		t.Fatalf("load upgraded existing gate: %v", err)
 	}
 	if gate.ID != existingID || gate.Mode != "maintenance" || gate.Reason != canonicalBlockMaintenanceReason ||
@@ -480,7 +381,7 @@ func TestCanonicalBlockMigrationGatesExistingOperationalStateIncrementalPostgres
 		t.Fatalf("upgraded existing operational gate = %#v", gate)
 	}
 	var canonicalCount int64
-	if err := db.Raw(`SELECT COUNT(*) FROM blocks WHERE chain_id = 1 AND number = 44 AND canonical IS TRUE`).Scan(&canonicalCount).Error; err != nil {
+	if err := db.Table("blocks").Where(map[string]any{"chain_id": 1, "number": 44, "canonical": true}).Count(&canonicalCount).Error; err != nil {
 		t.Fatalf("count reconciled existing-schema blocks: %v", err)
 	}
 	if canonicalCount != 1 {
@@ -491,7 +392,7 @@ func TestCanonicalBlockMigrationGatesExistingOperationalStateIncrementalPostgres
 		t.Fatalf("prepare existing incremental schema idempotently: %v", err)
 	}
 	var mode string
-	if err := db.Raw(`SELECT mode FROM network_operational_states WHERE chain_id = 1`).Scan(&mode).Error; err != nil {
+	if err := db.Table("network_operational_states").Where(clause.Eq{Column: "chain_id", Value: 1}).Select("mode").Scan(&mode).Error; err != nil {
 		t.Fatalf("reload idempotent existing gate: %v", err)
 	}
 	if mode != "maintenance" {
@@ -507,11 +408,7 @@ func assertMigrationColumn(t *testing.T, db *gorm.DB, table, name, dataType stri
 		CharacterMaximumLength *int64
 		ColumnDefault          *string
 	}
-	if err := db.Raw(`SELECT data_type, is_nullable, character_maximum_length, column_default
-		FROM information_schema.columns
-		WHERE table_schema = current_schema()
-		  AND table_name = ?
-		  AND column_name = ?`, table, name).Scan(&column).Error; err != nil {
+	if err := db.Table("information_schema.columns").Where(map[string]any{"table_schema": pgmigrate.CurrentSchema(), "table_name": table, "column_name": name}).Take(&column).Error; err != nil {
 		t.Fatalf("inspect %s.%s: %v", table, name, err)
 	}
 	if column.DataType != dataType || column.IsNullable != "NO" || column.CharacterMaximumLength == nil || *column.CharacterMaximumLength != maxLength || column.ColumnDefault == nil || !strings.Contains(*column.ColumnDefault, defaultFragment) {
@@ -521,21 +418,16 @@ func assertMigrationColumn(t *testing.T, db *gorm.DB, table, name, dataType stri
 
 func assertMigrationIndex(t *testing.T, db *gorm.DB, name string, wantUnique bool, fragments ...string) {
 	t.Helper()
-	var index struct {
-		Definition string
-		Predicate  string
-		Unique     bool
+	table := "network_operational_states"
+	if strings.Contains(name, "money_event_outbox") {
+		table = "money_event_outboxes"
 	}
-	if err := db.Raw(`SELECT pg_get_indexdef(i.indexrelid) AS definition,
-		COALESCE(pg_get_expr(i.indpred, i.indrelid), '') AS predicate,
-		i.indisunique AS unique
-		FROM pg_class table_class
-		JOIN pg_namespace namespace ON namespace.oid = table_class.relnamespace
-		JOIN pg_index i ON i.indrelid = table_class.oid
-		JOIN pg_class index_class ON index_class.oid = i.indexrelid
-		WHERE namespace.nspname = current_schema()
-		  AND index_class.relname = ?`, name).Scan(&index).Error; err != nil {
-		t.Fatalf("inspect index %s: %v", name, err)
+	if strings.Contains(name, "blocks") {
+		table = "blocks"
+	}
+	index, found, err := pgmigrate.LookupIndex(db, table, name)
+	if err != nil || !found {
+		t.Fatalf("inspect index %s: found=%v err=%v", name, found, err)
 	}
 	if index.Definition == "" || index.Unique != wantUnique {
 		t.Fatalf("index %s metadata = %#v, want unique=%t", name, index, wantUnique)
@@ -561,30 +453,66 @@ func openDBMigrationPostgresTestDB(t *testing.T) *gorm.DB {
 		t.Skip("set OUTBOX_TEST_DATABASE_URL to run dbmigration PostgreSQL tests")
 	}
 
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatalf("connect test PostgreSQL: %v", err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatalf("get SQL database: %v", err)
-	}
-	sqlDB.SetMaxOpenConns(1)
-	sqlDB.SetMaxIdleConns(1)
-	sqlDB.SetConnMaxLifetime(time.Minute)
+	return testdb.Open(t, dsn)
+}
 
-	schema := "dbmigrations_test_" + strings.ReplaceAll(uuid.NewString(), "-", "_")
-	quotedSchema := fmt.Sprintf(`"%s"`, schema)
-	if err := db.Exec("CREATE SCHEMA " + quotedSchema).Error; err != nil {
-		t.Fatalf("create test schema: %v", err)
+func TestSequenceMigrationPreservesPublishedNumbersAfterRetention(t *testing.T) {
+	db := openDBMigrationPostgresTestDB(t)
+	const table = "money_event_outboxes"
+	seedLegacy(t, db, table, legacyEvent("first", "merchant", 1), legacyEvent("second", "merchant", 2))
+	if err := Prepare(t.Context(), db); err != nil {
+		t.Fatal(err)
 	}
-	if err := db.Exec("SET search_path TO " + quotedSchema).Error; err != nil {
-		t.Fatalf("select test schema: %v", err)
+	if err := db.Table(table).Where(clause.Eq{Column: "id", Value: "first"}).Delete(&oldEvent{}).Error; err != nil {
+		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = db.Exec(`SET search_path TO public`).Error
-		_ = db.Exec("DROP SCHEMA IF EXISTS " + quotedSchema + " CASCADE").Error
-		_ = sqlDB.Close()
-	})
-	return db
+	// The imported event predates the retained one. Its assigned sequence
+	// must not move an already published event back to sequence one.
+	events := []oldEvent{legacyEvent("imported", "merchant", 1), legacyEvent("later", "merchant", 3)}
+	if err := db.Table(table).Create(&events).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := Prepare(t.Context(), db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertSequences(t, db, map[string]int64{"second": 2, "imported": 3, "later": 4})
+}
+
+func assertSequences(t *testing.T, db *gorm.DB, expected map[string]int64) {
+	t.Helper()
+	var events []struct {
+		ID       string
+		Sequence int64
+	}
+	if err := db.Table("money_event_outboxes").Select("id", "sequence").Find(&events).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != len(expected) {
+		t.Fatalf("unexpected sequences %+v", events)
+	}
+	for _, event := range events {
+		if want, ok := expected[event.ID]; !ok || event.Sequence != want {
+			t.Errorf("sequence for %s = %d, want %d", event.ID, event.Sequence, want)
+		}
+	}
+}
+
+func TestSequenceMigrationOnlyRepairsCollidingRows(t *testing.T) {
+	db := openDBMigrationPostgresTestDB(t)
+	type partialEvent struct {
+		Event    oldEvent `gorm:"embedded"`
+		Sequence *int64
+	}
+	seven, fortyTwo := int64(7), int64(42)
+	seedLegacy(t, db, "money_event_outboxes",
+		partialEvent{Event: legacyEvent("retained", "merchant-a", 1), Sequence: &seven},
+		partialEvent{Event: legacyEvent("duplicate", "merchant-a", 2), Sequence: &seven},
+		partialEvent{Event: legacyEvent("missing", "merchant-a", 3)},
+		partialEvent{Event: legacyEvent("other", "merchant-b", 1), Sequence: &fortyTwo})
+	if err := Prepare(t.Context(), db); err != nil {
+		t.Fatal(err)
+	}
+	assertSequences(t, db, map[string]int64{"retained": 7, "duplicate": 8, "missing": 9, "other": 42})
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type WalletAddressRepo struct {
@@ -228,19 +229,14 @@ func (r *WalletAddressRepo) lockReservationScope(ctx context.Context, tx *gorm.D
 		return nil
 	}
 	key := fmt.Sprintf("wallet-address-reservation:%s:%s:%d", req.MerchantID, req.DomainID, req.HDAccountID)
-	return tx.WithContext(ctx).Exec("SELECT pg_advisory_xact_lock(hashtext(?))", key).Error
+	return lockTransactionKey(ctx, tx, key)
 }
 
 func (r *WalletAddressRepo) findReservationByOwner(ctx context.Context, tx *gorm.DB, req WalletAddressReservationRequest) (*models.WalletAddressReservation, bool, error) {
 	var reservation models.WalletAddressReservation
 	err := tx.WithContext(ctx).
 		Where(
-			"merchant_id = ? AND domain_id = ? AND product_id = ? AND user_id = ? AND purpose = ?",
-			req.MerchantID,
-			req.DomainID,
-			req.ProductID,
-			req.UserID,
-			req.Purpose,
+			clause.And(eq("merchant_id", req.MerchantID), eq("domain_id", req.DomainID), eq("product_id", req.ProductID), eq("user_id", req.UserID), eq("purpose", req.Purpose)),
 		).
 		First(&reservation).Error
 	if err == nil {
@@ -266,20 +262,12 @@ func (r *WalletAddressRepo) findReservationByOwner(ctx context.Context, tx *gorm
 
 func (r *WalletAddressRepo) nextHDIndexFromPool(ctx context.Context, tx *gorm.DB, merchantID, domainID uuid.UUID, hdAccountID uint32) (uint32, error) {
 	maxIndex := uint32(0)
-	for _, scan := range []struct {
-		model any
-		where string
-		args  []any
-	}{
-		{model: &models.WalletAddressReservation{}, where: "merchant_id = ? AND domain_id = ?", args: []any{merchantID, domainID}},
-		{model: &models.WalletAddress{}, where: "merchant_id = ? AND domain_id = ?", args: []any{merchantID, domainID}},
-		{model: &models.Wallet{}, where: "merchant_id = ? AND domain_id = ?", args: []any{merchantID, domainID}},
-	} {
+	for _, model := range []any{&models.WalletAddressReservation{}, &models.WalletAddress{}, &models.Wallet{}} {
 		var candidate uint32
 		if err := tx.WithContext(ctx).
-			Model(scan.model).
-			Where(scan.where, scan.args...).
-			Select("COALESCE(MAX(hd_address_id), 0)").
+			Model(model).
+			Where(clause.And(eq("merchant_id", merchantID), eq("domain_id", domainID))).
+			Clauses(project(orZero(maxColumn("hd_address_id", "")))).
 			Scan(&candidate).Error; err != nil {
 			return 0, err
 		}
@@ -291,8 +279,8 @@ func (r *WalletAddressRepo) nextHDIndexFromPool(ctx context.Context, tx *gorm.DB
 		var candidate uint32
 		if err := tx.WithContext(ctx).
 			Model(&models.WalletAddressGapScanCursor{}).
-			Where("hd_account_id = ?", hdAccountID).
-			Select("COALESCE(MAX(highest_used_index), 0)").
+			Where(eq("hd_account_id", hdAccountID)).
+			Clauses(project(orZero(maxColumn("highest_used_index", "")))).
 			Scan(&candidate).Error; err != nil {
 			return 0, err
 		}
@@ -345,7 +333,7 @@ func (r *WalletAddressRepo) AttachWalletToReservationTx(ctx context.Context, tx 
 	now := time.Now().UTC()
 	return tx.WithContext(ctx).
 		Model(&models.WalletAddressReservation{}).
-		Where("id = ?", reservationID).
+		Where(eq("id", reservationID)).
 		Updates(map[string]any{
 			"wallet_id":        walletID,
 			"lifecycle_status": models.WalletAddressStatusAssigned,
@@ -386,7 +374,7 @@ func (r *WalletAddressRepo) upsertReservationForWalletTx(ctx context.Context, tx
 
 	var existingByHD models.WalletAddressReservation
 	err := tx.WithContext(ctx).
-		Where("hd_account_id = ? AND hd_address_id = ?", wallet.HDAccountID, wallet.HDAddressId).
+		Where(clause.And(eq("hd_account_id", wallet.HDAccountID), eq("hd_address_id", wallet.HDAddressId))).
 		First(&existingByHD).Error
 	if err == nil {
 		walletID := wallet.ID
@@ -439,7 +427,7 @@ func (r *WalletAddressRepo) upsertReservationForWalletTx(ctx context.Context, tx
 			}
 			var existingByHD models.WalletAddressReservation
 			findErr := tx.WithContext(ctx).
-				Where("hd_account_id = ? AND hd_address_id = ?", wallet.HDAccountID, wallet.HDAddressId).
+				Where(clause.And(eq("hd_account_id", wallet.HDAccountID), eq("hd_address_id", wallet.HDAddressId))).
 				First(&existingByHD).Error
 			if findErr == nil {
 				walletID := wallet.ID
@@ -473,12 +461,7 @@ func (r *WalletAddressRepo) findAnyReservationByOwner(ctx context.Context, tx *g
 	var reservation models.WalletAddressReservation
 	err := tx.WithContext(ctx).
 		Where(
-			"merchant_id = ? AND domain_id = ? AND product_id = ? AND user_id = ? AND purpose = ?",
-			req.MerchantID,
-			req.DomainID,
-			req.ProductID,
-			req.UserID,
-			req.Purpose,
+			clause.And(eq("merchant_id", req.MerchantID), eq("domain_id", req.DomainID), eq("product_id", req.ProductID), eq("user_id", req.UserID), eq("purpose", req.Purpose)),
 		).
 		First(&reservation).Error
 	if err == nil {
@@ -570,7 +553,7 @@ func upsertWalletAddressRow(tx *gorm.DB, row models.WalletAddress) error {
 	}
 
 	var existing models.WalletAddress
-	err := tx.Where("chain_id = ? AND normalized_address = ?", row.ChainID, row.NormalizedAddress).
+	err := tx.Where(clause.And(eq("chain_id", row.ChainID), eq("normalized_address", row.NormalizedAddress))).
 		First(&existing).Error
 	if err == nil {
 		return updateExistingWalletAddressRow(tx, existing, row, now)
@@ -593,8 +576,8 @@ func upsertWalletAddressRowAfterUniqueConflict(tx *gorm.DB, row models.WalletAdd
 	now := time.Now().UTC()
 	var existing models.WalletAddress
 	err := tx.
-		Where("chain_id = ? AND normalized_address = ?", row.ChainID, row.NormalizedAddress).
-		Or("hd_account_id = ? AND hd_address_id = ? AND chain_id = ?", row.HDAccountID, row.HDAddressID, row.ChainID).
+		Where(clause.And(eq("chain_id", row.ChainID), eq("normalized_address", row.NormalizedAddress))).
+		Or(clause.And(eq("hd_account_id", row.HDAccountID), eq("hd_address_id", row.HDAddressID), eq("chain_id", row.ChainID))).
 		First(&existing).Error
 	if err != nil {
 		return err
@@ -683,7 +666,7 @@ func (r *WalletAddressRepo) backfillLookupRows(ctx context.Context, batchSize in
 		batchDB := r.db.WithContext(ctx).Session(&gorm.Session{NewDB: true})
 		for _, lookup := range lookups {
 			var wallet models.Wallet
-			if err := batchDB.WithContext(ctx).First(&wallet, "id = ?", lookup.WalletID).Error; err != nil {
+			if err := batchDB.WithContext(ctx).First(&wallet, eq("id", lookup.WalletID)).Error; err != nil {
 				return err
 			}
 			purpose := WalletAddressPurposeForWallet(wallet)
@@ -732,15 +715,15 @@ func (r *WalletAddressRepo) FindWallet(ctx context.Context, chainID constants.Ch
 	}
 	var row models.WalletAddress
 	if err := r.db.WithContext(ctx).
-		Where("chain_id = ? AND normalized_address = ?", chainID, normalized).
-		Where("lifecycle_status NOT IN ?", walletAddressTerminalStatuses()).
+		Where(clause.And(eq("chain_id", chainID), eq("normalized_address", normalized))).
+		Where(clause.Not(in("lifecycle_status", walletAddressTerminalStatuses()))).
 		First(&row).Error; err != nil {
 		return nil, err
 	}
 	var wallet models.Wallet
 	if err := r.db.WithContext(ctx).
 		Preload("Domain").
-		First(&wallet, "id = ?", row.WalletID).Error; err != nil {
+		First(&wallet, eq("id", row.WalletID)).Error; err != nil {
 		return nil, err
 	}
 	return &wallet, nil
@@ -757,8 +740,8 @@ func (r *WalletAddressRepo) HasTerminalAddress(ctx context.Context, chainID cons
 	var count int64
 	err := r.db.WithContext(ctx).
 		Model(&models.WalletAddress{}).
-		Where("chain_id = ? AND normalized_address = ?", chainID, normalized).
-		Where("lifecycle_status IN ?", walletAddressTerminalStatuses()).
+		Where(clause.And(eq("chain_id", chainID), eq("normalized_address", normalized))).
+		Where(in("lifecycle_status", walletAddressTerminalStatuses())).
 		Count(&count).Error
 	return count > 0, err
 }
@@ -776,7 +759,7 @@ func (r *WalletAddressRepo) ValidateLookupParity(ctx context.Context) error {
 			normalized := NormalizeWalletLookupAddress(lookup.ChainID, lookup.NormalizedAddress)
 			var row models.WalletAddress
 			err := tx.WithContext(ctx).
-				Where("chain_id = ? AND normalized_address = ?", lookup.ChainID, normalized).
+				Where(clause.And(eq("chain_id", lookup.ChainID), eq("normalized_address", normalized))).
 				First(&row).Error
 			if err != nil {
 				return fmt.Errorf("wallet address lookup parity missing chain=%s address=%s: %w", constants.ChainName(lookup.ChainID), normalized, err)
@@ -822,7 +805,7 @@ func (r *WalletAddressRepo) TransitionLifecycle(ctx context.Context, chainID con
 	}
 	var row models.WalletAddress
 	if err := r.db.WithContext(ctx).
-		Where("chain_id = ? AND normalized_address = ?", chainID, normalized).
+		Where(clause.And(eq("chain_id", chainID), eq("normalized_address", normalized))).
 		First(&row).Error; err != nil {
 		return err
 	}
@@ -851,7 +834,7 @@ func (r *WalletAddressRepo) TransitionLifecycle(ctx context.Context, chainID con
 			reservationUpdates["retired_at"] = at
 		}
 		return tx.Model(&models.WalletAddressReservation{}).
-			Where("id = ?", *row.ReservationID).
+			Where(eq("id", *row.ReservationID)).
 			Updates(reservationUpdates).Error
 	})
 }
@@ -891,7 +874,7 @@ func (r *WalletAddressRepo) PersistGapScanResult(ctx context.Context, result Wal
 			}
 			update := tx.WithContext(ctx).
 				Model(&models.WalletAddress{}).
-				Where("chain_id = ? AND hd_account_id = ? AND hd_address_id = ?", result.ChainID, result.HDAccountID, index).
+				Where(clause.And(eq("chain_id", result.ChainID), eq("hd_account_id", result.HDAccountID), eq("hd_address_id", index))).
 				Updates(map[string]any{
 					"lifecycle_status": models.WalletAddressStatusUsed,
 					"used_at":          result.ScannedAt,
@@ -1026,7 +1009,7 @@ func (r *WalletAddressRepo) upsertGapScanCursorTx(ctx context.Context, tx *gorm.
 	now := time.Now().UTC()
 	var existing models.WalletAddressGapScanCursor
 	err := tx.WithContext(ctx).
-		Where("chain_id = ? AND hd_account_id = ? AND purpose = ?", result.ChainID, result.HDAccountID, result.Purpose).
+		Where(clause.And(eq("chain_id", result.ChainID), eq("hd_account_id", result.HDAccountID), eq("purpose", result.Purpose))).
 		First(&existing).Error
 	if err == nil {
 		if highestUsed < existing.HighestUsedIndex {
@@ -1075,7 +1058,7 @@ func (r *WalletAddressRepo) mergeGapScanUsedIndexes(ctx context.Context, tx *gor
 	merged := make(map[uint32]struct{}, len(result.UsedIndexes))
 	var existing models.WalletAddressGapScanCursor
 	err := tx.WithContext(ctx).
-		Where("chain_id = ? AND hd_account_id = ? AND purpose = ?", result.ChainID, result.HDAccountID, result.Purpose).
+		Where(clause.And(eq("chain_id", result.ChainID), eq("hd_account_id", result.HDAccountID), eq("purpose", result.Purpose))).
 		First(&existing).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return merged, nil

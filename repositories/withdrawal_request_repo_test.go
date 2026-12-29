@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func TestWithdrawalWalletChainLockKeyNormalizesChain(t *testing.T) {
@@ -96,8 +97,8 @@ func TestWithdrawalRequestRepoCreateRecoverWithHoldReleasesSweepLockedBalance(t 
 	if err := NewWithdrawalRequestRepo(db).CreateRecoverWithHold(ctx, request, ledgerRepo); err != nil {
 		t.Fatalf("create recover withdrawal with hold: %v", err)
 	}
-	requireLedgerCount(t, db, 2, "sweep_job_id = ? AND entry_type = ? AND idempotency_key = ?", sweepJob.ID, models.LedgerEntryTypeSweepRelease, sweepHoldReleaseKey(sweepJob.ID))
-	requireLedgerCount(t, db, 2, "withdrawal_id = ? AND entry_type = ? AND status = ?", request.ID, models.LedgerEntryTypeWithdrawalHold, models.LedgerStatusPending)
+	requireLedgerCount(t, db, 2, clause.And(eq("sweep_job_id", sweepJob.ID), eq("entry_type", models.LedgerEntryTypeSweepRelease), eq("idempotency_key", sweepHoldReleaseKey(sweepJob.ID))))
+	requireLedgerCount(t, db, 2, clause.And(eq("withdrawal_id", request.ID), eq("entry_type", models.LedgerEntryTypeWithdrawalHold), eq("status", models.LedgerStatusPending)))
 
 	rows, err := ledgerRepo.DomainBalances(ctx, merchantID, domainID)
 	if err != nil {
@@ -174,7 +175,7 @@ func TestWithdrawalRequestRepoApproveRequiresExistingHoldBeforeTransfer(t *testi
 		t.Fatal("transfer callback ran without an existing ledger hold")
 	}
 	var after models.WithdrawalRequest
-	if err := db.WithContext(ctx).First(&after, "id = ?", request.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&after, eq("id", request.ID)).Error; err != nil {
 		t.Fatal(err)
 	}
 	if after.Status != models.WithdrawalStatusPending || after.TxHash != "" {
@@ -211,7 +212,7 @@ func TestWithdrawalRequestRepoApproveTransferFailureReleasesPreBroadcastHold(t *
 	if err := repo.CreateWithHold(ctx, request, ledgerRepo); err != nil {
 		t.Fatalf("create withdrawal with hold: %v", err)
 	}
-	requireLedgerCount(t, db, 2, "withdrawal_id = ? AND entry_type = ? AND status = ?", request.ID, models.LedgerEntryTypeWithdrawalHold, models.LedgerStatusPending)
+	requireLedgerCount(t, db, 2, clause.And(eq("withdrawal_id", request.ID), eq("entry_type", models.LedgerEntryTypeWithdrawalHold), eq("status", models.LedgerStatusPending)))
 
 	transferErr := fmt.Errorf("signer unavailable")
 	after, err := repo.ApproveWithTransfer(ctx, request.ID, "admin@example.com", ledgerRepo, func(*models.WithdrawalRequest) (string, error) {
@@ -223,13 +224,13 @@ func TestWithdrawalRequestRepoApproveTransferFailureReleasesPreBroadcastHold(t *
 	if after == nil || after.Status != models.WithdrawalStatusFailed || after.TxHash != "" {
 		t.Fatalf("failed withdrawal state = %#v", after)
 	}
-	requireLedgerCount(t, db, 2, "withdrawal_id = ? AND entry_type = ? AND status = ?", request.ID, models.LedgerEntryTypeWithdrawalHold, models.LedgerStatusPending)
-	requireLedgerCount(t, db, 0, "withdrawal_id = ? AND entry_type = ? AND status = ?", request.ID, models.LedgerEntryTypeWithdrawalHold, models.LedgerStatusVoided)
-	requireLedgerCount(t, db, 2, "withdrawal_id = ? AND entry_type = ? AND idempotency_key = ?", request.ID, models.LedgerEntryTypeWithdrawalRelease, withdrawalReleaseKey(request.ID))
+	requireLedgerCount(t, db, 2, clause.And(eq("withdrawal_id", request.ID), eq("entry_type", models.LedgerEntryTypeWithdrawalHold), eq("status", models.LedgerStatusPending)))
+	requireLedgerCount(t, db, 0, clause.And(eq("withdrawal_id", request.ID), eq("entry_type", models.LedgerEntryTypeWithdrawalHold), eq("status", models.LedgerStatusVoided)))
+	requireLedgerCount(t, db, 2, clause.And(eq("withdrawal_id", request.ID), eq("entry_type", models.LedgerEntryTypeWithdrawalRelease), eq("idempotency_key", withdrawalReleaseKey(request.ID))))
 	if err := ledgerRepo.VoidWithdrawalHold(ctx, request.ID); err != nil {
 		t.Fatalf("duplicate void withdrawal hold: %v", err)
 	}
-	requireLedgerCount(t, db, 2, "withdrawal_id = ? AND entry_type = ? AND idempotency_key = ?", request.ID, models.LedgerEntryTypeWithdrawalRelease, withdrawalReleaseKey(request.ID))
+	requireLedgerCount(t, db, 2, clause.And(eq("withdrawal_id", request.ID), eq("entry_type", models.LedgerEntryTypeWithdrawalRelease), eq("idempotency_key", withdrawalReleaseKey(request.ID))))
 }
 
 func TestWithdrawalRequestRepoApproveBroadcastUncertainPreservesProcessingHold(t *testing.T) {
@@ -273,13 +274,13 @@ func TestWithdrawalRequestRepoApproveBroadcastUncertainPreservesProcessingHold(t
 		t.Fatalf("uncertain withdrawal state = %#v", after)
 	}
 	var stored models.WithdrawalRequest
-	if err := db.WithContext(ctx).First(&stored, "id = ?", request.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&stored, eq("id", request.ID)).Error; err != nil {
 		t.Fatal(err)
 	}
 	if stored.Status != models.WithdrawalStatusProcessing || !strings.Contains(stored.Error, "broadcast outcome uncertain") {
 		t.Fatalf("stored uncertain withdrawal state = %#v", stored)
 	}
-	requireLedgerCount(t, db, 2, "withdrawal_id = ? AND entry_type = ? AND status = ?", request.ID, models.LedgerEntryTypeWithdrawalHold, models.LedgerStatusPending)
+	requireLedgerCount(t, db, 2, clause.And(eq("withdrawal_id", request.ID), eq("entry_type", models.LedgerEntryTypeWithdrawalHold), eq("status", models.LedgerStatusPending)))
 }
 
 func TestOutboundTransferFailureBroadcastUncertainClassifier(t *testing.T) {
@@ -322,7 +323,7 @@ func TestWithdrawalRequestRepoRecordBroadcastRequiresHashAndKeepsProcessing(t *t
 		t.Fatalf("record broadcast: %v", err)
 	}
 	var after models.WithdrawalRequest
-	if err := db.WithContext(ctx).First(&after, "id = ?", request.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&after, eq("id", request.ID)).Error; err != nil {
 		t.Fatal(err)
 	}
 	if after.Status != models.WithdrawalStatusProcessing || after.TxHash != "0xtx" || after.BroadcastedAt == nil || after.FinalizedAt != nil {
@@ -371,23 +372,23 @@ func TestWithdrawalRequestRepoApproveStopsAtBroadcastAndFinalizesLater(t *testin
 	if after == nil || after.Status != models.WithdrawalStatusProcessing || after.TxHash != "0xbroadcast" || after.BroadcastedAt == nil || after.FinalizedAt != nil {
 		t.Fatalf("approved broadcast state = %#v", after)
 	}
-	requireLedgerCount(t, db, 0, "withdrawal_id = ? AND entry_type = ?", request.ID, models.LedgerEntryTypeWithdrawalDebit)
+	requireLedgerCount(t, db, 0, clause.And(eq("withdrawal_id", request.ID), eq("entry_type", models.LedgerEntryTypeWithdrawalDebit)))
 
 	if err := repo.FinalizeProcessingWithLedger(ctx, request.ID, ledgerRepo); err != nil {
 		t.Fatalf("finalize withdrawal: %v", err)
 	}
 	var finalized models.WithdrawalRequest
-	if err := db.WithContext(ctx).First(&finalized, "id = ?", request.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&finalized, eq("id", request.ID)).Error; err != nil {
 		t.Fatal(err)
 	}
 	if finalized.Status != models.WithdrawalStatusFinalized || finalized.FinalizedAt == nil || finalized.TxHash != "0xbroadcast" {
 		t.Fatalf("finalized state = status:%s tx:%q finalized:%v", finalized.Status, finalized.TxHash, finalized.FinalizedAt)
 	}
-	requireLedgerCount(t, db, 2, "withdrawal_id = ? AND entry_type = ?", request.ID, models.LedgerEntryTypeWithdrawalDebit)
+	requireLedgerCount(t, db, 2, clause.And(eq("withdrawal_id", request.ID), eq("entry_type", models.LedgerEntryTypeWithdrawalDebit)))
 	if err := repo.FinalizeProcessingWithLedger(ctx, request.ID, ledgerRepo); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("duplicate finalize err = %v, want gorm.ErrRecordNotFound", err)
 	}
-	requireLedgerCount(t, db, 2, "withdrawal_id = ? AND entry_type = ?", request.ID, models.LedgerEntryTypeWithdrawalDebit)
+	requireLedgerCount(t, db, 2, clause.And(eq("withdrawal_id", request.ID), eq("entry_type", models.LedgerEntryTypeWithdrawalDebit)))
 }
 
 func TestWithdrawalRequestRepoMarkFailedPreservesHoldAfterBroadcast(t *testing.T) {
@@ -428,7 +429,7 @@ func TestWithdrawalRequestRepoMarkFailedPreservesHoldAfterBroadcast(t *testing.T
 	if err := NewWithdrawalRequestRepo(db).MarkFailed(ctx, request.ID, "admin@example.com", "post-broadcast failure"); err != nil {
 		t.Fatalf("mark failed: %v", err)
 	}
-	requireLedgerCount(t, db, 2, "withdrawal_id = ? AND entry_type = ? AND status = ?", request.ID, models.LedgerEntryTypeWithdrawalHold, models.LedgerStatusPending)
+	requireLedgerCount(t, db, 2, clause.And(eq("withdrawal_id", request.ID), eq("entry_type", models.LedgerEntryTypeWithdrawalHold), eq("status", models.LedgerStatusPending)))
 }
 
 func TestWithdrawalRequestRepoRecordBroadcastRequiresTxHashAndStoresTimestamp(t *testing.T) {
@@ -461,7 +462,7 @@ func TestWithdrawalRequestRepoRecordBroadcastRequiresTxHashAndStoresTimestamp(t 
 		t.Fatalf("record broadcast: %v", err)
 	}
 	var after models.WithdrawalRequest
-	if err := db.WithContext(ctx).First(&after, "id = ?", request.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&after, eq("id", request.ID)).Error; err != nil {
 		t.Fatal(err)
 	}
 	if after.TxHash != "0xbroadcast" || after.BroadcastedAt == nil {
@@ -501,7 +502,7 @@ func TestWithdrawalLifecycleTransitionsRecordAtomicOutboxEvents(t *testing.T) {
 	if err := repo.Create(ctx, &request); err != nil {
 		t.Fatalf("create payout: %v", err)
 	}
-	if err := db.WithContext(ctx).Model(&models.WithdrawalRequest{}).Where("id = ?", request.ID).Update("status", models.WithdrawalStatusProcessing).Error; err != nil {
+	if err := db.WithContext(ctx).Model(&models.WithdrawalRequest{}).Where(eq("id", request.ID)).Update("status", models.WithdrawalStatusProcessing).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.RecordBroadcast(ctx, request.ID, "admin@example.com", "0xbroadcast"); err != nil {
@@ -527,7 +528,7 @@ func TestWithdrawalLifecycleTransitionsRecordAtomicOutboxEvents(t *testing.T) {
 	}
 
 	var rows []models.MoneyEventOutbox
-	if err := db.WithContext(ctx).Where("aggregate_id = ?", request.ID.String()).Order("sequence ASC").Find(&rows).Error; err != nil {
+	if err := db.WithContext(ctx).Where(eq("aggregate_id", request.ID.String())).Order(asc("sequence")).Find(&rows).Error; err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
@@ -550,8 +551,8 @@ func TestWithdrawalLifecycleTransitionsRecordAtomicOutboxEvents(t *testing.T) {
 	if finalizedPayload["status"] != models.WithdrawalStatusFinalized || finalizedPayload["tx_hash"] != "0xbroadcast" {
 		t.Fatalf("finalized payout payload = %#v", finalizedPayload)
 	}
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, "event_id = ?", rejected.ID.String()+":"+constants.WebhookEventPayoutRejectedV1, 1)
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, "event_id = ?", failed.ID.String()+":"+constants.WebhookEventPayoutFailedV1, 1)
+	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", rejected.ID.String()+":"+constants.WebhookEventPayoutRejectedV1), 1)
+	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", failed.ID.String()+":"+constants.WebhookEventPayoutFailedV1), 1)
 }
 
 func TestWithdrawalBroadcastRollsBackWhenLifecycleOutboxInsertFails(t *testing.T) {
@@ -568,7 +569,7 @@ func TestWithdrawalBroadcastRollsBackWhenLifecycleOutboxInsertFails(t *testing.T
 	if err := db.WithContext(ctx).Create(&request).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec(`ALTER TABLE money_event_outboxes ADD CONSTRAINT reject_payout_broadcast CHECK (event_type <> 'payout.broadcast.v1')`).Error; err != nil {
+	if err := db.Migrator().CreateConstraint(&rejectPayoutBroadcast{}, "reject_event"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -577,13 +578,13 @@ func TestWithdrawalBroadcastRollsBackWhenLifecycleOutboxInsertFails(t *testing.T
 		t.Fatal("broadcast transition succeeded despite rejected lifecycle insert")
 	}
 	var after models.WithdrawalRequest
-	if err := db.WithContext(ctx).First(&after, "id = ?", request.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&after, eq("id", request.ID)).Error; err != nil {
 		t.Fatal(err)
 	}
 	if after.TxHash != "" || after.BroadcastedAt != nil || after.ReviewedAt != nil || after.Status != models.WithdrawalStatusProcessing {
 		t.Fatalf("payout transition did not roll back: %#v", after)
 	}
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, "aggregate_id = ?", request.ID.String(), 0)
+	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("aggregate_id", request.ID.String()), 0)
 }
 
 func seedWithdrawalOwner(t *testing.T, db *gorm.DB) (uuid.UUID, uuid.UUID, uuid.UUID) {
@@ -627,3 +628,10 @@ func seedWithdrawalOwner(t *testing.T, db *gorm.DB) (uuid.UUID, uuid.UUID, uuid.
 	}
 	return merchantID, domainID, walletID
 }
+
+// Inject a database rejection to verify that outbox and state updates roll back together.
+type rejectPayoutBroadcast struct {
+	EventType string `gorm:"check:reject_event,event_type <> 'payout.broadcast.v1'"`
+}
+
+func (rejectPayoutBroadcast) TableName() string { return "money_event_outboxes" }

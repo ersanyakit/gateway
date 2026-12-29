@@ -38,7 +38,7 @@ func (r *DepositRepo) FindByIDForUpdate(ctx context.Context, id uuid.UUID) (*mod
 		return nil, gorm.ErrInvalidDB
 	}
 	var deposit models.Deposit
-	if err := r.db.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).First(&deposit, "id = ?", id).Error; err != nil {
+	if err := r.db.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).First(&deposit, eq("id", id)).Error; err != nil {
 		return nil, err
 	}
 	return &deposit, nil
@@ -53,9 +53,9 @@ func (r *DepositRepo) ListPendingFinality(ctx context.Context, limit int) ([]mod
 	}
 	var deposits []models.Deposit
 	err := r.db.WithContext(ctx).
-		Where("wallet_id IS NOT NULL").
-		Where("status IN ?", []string{models.DepositStatusPending, models.DepositStatusConfirming}).
-		Order("created_at ASC").
+		Where(ne("wallet_id", nil)).
+		Where(in("status", []string{models.DepositStatusPending, models.DepositStatusConfirming})).
+		Order(asc("created_at")).
 		Limit(limit).
 		Find(&deposits).Error
 	return deposits, err
@@ -68,8 +68,8 @@ func (r *DepositRepo) MarkReorgedByTransactionWithDB(ctx context.Context, tx *go
 	now := time.Now()
 	return tx.WithContext(ctx).
 		Model(&models.Deposit{}).
-		Where("transaction_unique_hash = ?", txModel.UniqueHash).
-		Where("status NOT IN ?", []string{models.DepositStatusReorged, models.DepositStatusSuperseded}).
+		Where(eq("transaction_unique_hash", txModel.UniqueHash)).
+		Where(clause.Not(in("status", []string{models.DepositStatusReorged, models.DepositStatusSuperseded}))).
 		Updates(map[string]any{
 			"status":            models.DepositStatusReorged,
 			"reorged_at":        &now,
@@ -109,7 +109,7 @@ func (r *DepositRepo) ConsumeChainFact(ctx context.Context, fact models.ChainFac
 		var current models.Deposit
 		if err := tx.WithContext(ctx).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&current, "chain_fact_event_id = ?", prepared.ChainFactEventID).Error; err != nil {
+			First(&current, eq("chain_fact_event_id", prepared.ChainFactEventID)).Error; err != nil {
 			return err
 		}
 		reviving := current.Status == models.DepositStatusReorged

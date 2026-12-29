@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func TestMoneyEventInboxProcessWithDBSuppressesDuplicateSuccess(t *testing.T) {
@@ -93,7 +94,7 @@ func TestMoneyEventInboxFailureCommitsDeadLetterAndRedacts(t *testing.T) {
 	}
 
 	var persisted models.MoneyEventInbox
-	if err := db.WithContext(ctx).First(&persisted, "event_id = ?", "chain-fact-dead-letter").Error; err != nil {
+	if err := db.WithContext(ctx).First(&persisted, eq("event_id", "chain-fact-dead-letter")).Error; err != nil {
 		t.Fatalf("reload inbox row: %v", err)
 	}
 	if persisted.Status != models.MoneyEventInboxStatusDeadLetter {
@@ -155,8 +156,8 @@ func TestMoneyEventInboxFailureRollsBackPartialBusinessWrites(t *testing.T) {
 	if row == nil || row.Status != models.MoneyEventInboxStatusDeadLetter {
 		t.Fatalf("inbox row = %#v, want committed dead letter", row)
 	}
-	requirePostgresCount(t, db, &moneyOutboxTestState{}, "id = ?", stateID, 0)
-	requirePostgresCount(t, db, &models.MoneyEventInbox{}, "event_id = ? AND status = 'dead_letter'", "chain-fact-rollback", 1)
+	requirePostgresCount(t, db, &moneyOutboxTestState{}, eq("id", stateID), 0)
+	requirePostgresCount(t, db, &models.MoneyEventInbox{}, clause.And(eq("event_id", "chain-fact-rollback"), eq("status", "dead_letter")), 1)
 }
 
 func TestMoneyEventInboxContainsHandlerPanicAndRollsBack(t *testing.T) {
@@ -190,5 +191,5 @@ func TestMoneyEventInboxContainsHandlerPanicAndRollsBack(t *testing.T) {
 	if row == nil || row.Status != models.MoneyEventInboxStatusDeadLetter {
 		t.Fatalf("inbox row = %#v, want committed dead letter", row)
 	}
-	requirePostgresCount(t, db, &moneyOutboxTestState{}, "id = ?", stateID, 0)
+	requirePostgresCount(t, db, &moneyOutboxTestState{}, eq("id", stateID), 0)
 }

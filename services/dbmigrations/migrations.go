@@ -14,7 +14,7 @@ import (
 type Artifact struct {
 	ID                string
 	Models            []any
-	PreAutoMigrate    []SQLStep
+	PreAutoMigrate    []GORMStep
 	Summary           string
 	ForwardPlan       string
 	LockImpact        string
@@ -24,15 +24,14 @@ type Artifact struct {
 	Verify            string
 }
 
-// SQLStep is reserved for invariants that GORM cannot establish safely by
-// itself. In particular, a unique index cannot be created until legacy
-// duplicates have been reconciled. Steps are executed transactionally before
-// any artifact model is passed to AutoMigrate.
-type SQLStep struct {
+// GORMStep runs in the artifact transaction before AutoMigrate creates
+// indexes. The action receives the same GORM transaction for locks, data
+// repair and schema changes.
+type GORMStep struct {
 	Name           string
 	Dialect        string
 	RequiredTables []string
-	Statements     []string
+	Apply          func(*gorm.DB) error `json:"-"`
 }
 
 func Artifacts() []Artifact {
@@ -237,6 +236,17 @@ func Artifacts() []Artifact {
 			VerificationQuery: "Verify every chain marked rollback_required has network_operational_states.mode = maintenance, updated_by = migration, and the migration replay/reconciliation/operator-acknowledgement reason; verify money_event_outboxes.sequence and lease_token, webhook delivery target snapshots and lease_token, no duplicate canonical height, no observed fact on a discarded branch, and all required safety indexes.",
 			Verify:            "Run database.VerifySchema, services/dbmigrations incremental and idempotency tests, admin network-state visibility tests, money-event outbox ordering tests, canonical block concurrency tests, and an authoritative scanner replay plus money-state reconciliation for every chain marked rollback_required before a privileged operator explicitly reactivates it.",
 		},
+		{
+			ID:                "202612290015_outbound_whitelist_address_case",
+			Models:            []any{&models.OutboundAddressWhitelist{}},
+			Summary:           "Distinguish explicitly verified destination addresses from historical case-folded entries.",
+			ForwardPlan:       "Use the GORM whitelist model to add the non-null case_preserved flag with a false default.",
+			LockImpact:        "Drain outbound writers for the brief schema lock on outbound_address_whitelists.",
+			Backfill:          "Do not infer address case. Keep historical rows unverified and explicitly re-enter non-EVM destinations from trusted originals.",
+			Rollback:          "Keep the additional column and leave withdrawals disabled on affected chains until case-sensitive matching is restored.",
+			VerificationQuery: "database.VerifySchema checks the CasePreserved field. Historical rows must remain false until re-entered.",
+			Verify:            "Run go test -count=1 ./services/dbmigrations ./services/database ./repositories with TEST_DATABASE_URL set.",
+		},
 	}
 }
 
@@ -294,13 +304,8 @@ func ValidateArtifacts(artifacts []Artifact) error {
 					return fmt.Errorf("migration artifact %s pre-auto-migrate step %s has a blank required table", artifact.ID, step.Name)
 				}
 			}
-			if len(step.Statements) == 0 {
-				return fmt.Errorf("migration artifact %s pre-auto-migrate step %s has no statements", artifact.ID, step.Name)
-			}
-			for _, statement := range step.Statements {
-				if strings.TrimSpace(statement) == "" {
-					return fmt.Errorf("migration artifact %s pre-auto-migrate step %s has a blank statement", artifact.ID, step.Name)
-				}
+			if step.Apply == nil {
+				return fmt.Errorf("migration artifact %s pre-auto-migrate step %s has no GORM action", artifact.ID, step.Name)
 			}
 		}
 	}
@@ -369,10 +374,8 @@ func prepareArtifacts(ctx context.Context, db *gorm.DB, artifacts []Artifact) er
 				if !ready {
 					continue
 				}
-				for _, statement := range step.Statements {
-					if err := tx.Exec(statement).Error; err != nil {
-						return fmt.Errorf("step %s: %w", step.Name, err)
-					}
+				if err := step.Apply(tx); err != nil {
+					return fmt.Errorf("step %s: %w", step.Name, err)
 				}
 			}
 			return nil

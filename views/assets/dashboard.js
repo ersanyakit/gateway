@@ -2420,7 +2420,10 @@ function normalizeIntegerString(value) {
 }
 
 function normalizeAssetKey(value) {
-  return compactText(value).toLocaleLowerCase('tr-TR');
+  // Server keys are canonical. Only fold hexadecimal contracts when a
+  // checksummed option value is used in place of the server key.
+  var key = compactText(value);
+  return /^\d+\|0x/i.test(key) ? key.toLowerCase() : key;
 }
 
 function isPositiveIntegerString(value) {

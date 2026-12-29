@@ -65,7 +65,7 @@ func (r *MoneyEventOutboxRepo) FindByEventID(ctx context.Context, eventID string
 		ctx = context.Background()
 	}
 	var event models.MoneyEventOutbox
-	if err := r.db.WithContext(ctx).First(&event, "event_id = ?", eventID).Error; err != nil {
+	if err := r.db.WithContext(ctx).First(&event, eq("event_id", eventID)).Error; err != nil {
 		return nil, err
 	}
 	return &event, nil
@@ -89,8 +89,8 @@ func (r *MoneyEventOutboxRepo) CountByStatus(ctx context.Context, statuses ...st
 	var rows []row
 	if err := r.db.WithContext(ctx).
 		Model(&models.MoneyEventOutbox{}).
-		Select("status, COUNT(*) AS count").
-		Where("status IN ?", statuses).
+		Clauses(project(field("status"), rowCount("count"))).
+		Where(in("status", statuses)).
 		Group("status").
 		Find(&rows).Error; err != nil {
 		return counts, err
@@ -120,7 +120,7 @@ func (r *MoneyEventOutboxRepo) HasAggregateEvent(ctx context.Context, aggregateT
 	var rows []models.MoneyEventOutbox
 	if err := r.db.WithContext(ctx).
 		Select("event_type").
-		Where("aggregate_type = ? AND aggregate_id = ?", aggregateType, aggregateID).
+		Where(clause.And(eq("aggregate_type", aggregateType), eq("aggregate_id", aggregateID))).
 		Find(&rows).Error; err != nil {
 		return false, err
 	}
@@ -152,7 +152,7 @@ func (r *MoneyEventOutboxRepo) HasAggregate(ctx context.Context, aggregateType, 
 	var count int64
 	if err := r.db.WithContext(ctx).
 		Model(&models.MoneyEventOutbox{}).
-		Where("aggregate_type = ? AND aggregate_id = ?", aggregateType, aggregateID).
+		Where(clause.And(eq("aggregate_type", aggregateType), eq("aggregate_id", aggregateID))).
 		Limit(1).
 		Count(&count).Error; err != nil {
 		return false, err
@@ -181,30 +181,25 @@ func (r *MoneyEventOutboxRepo) ClaimDueForNotifications(ctx context.Context, lim
 	lockUntil := now.Add(lockFor)
 	rows := make([]models.MoneyEventOutbox, 0, limit)
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		predecessor := aliasedTable(tx.Model(&models.MoneyEventOutbox{}), "money_event_outboxes", "predecessor").
+			Where(eq("predecessor.merchant_id", column("money_event_outboxes.merchant_id"))).
+			Where(eq("predecessor.domain_id", column("money_event_outboxes.domain_id"))).
+			Where(eq("predecessor.aggregate_type", column("money_event_outboxes.aggregate_type"))).
+			Where(eq("predecessor.aggregate_id", column("money_event_outboxes.aggregate_id"))).
+			Where(gt("predecessor.sequence", 0)).
+			Where(lt("predecessor.sequence", column("money_event_outboxes.sequence"))).
+			Where(ne("predecessor.status", models.MoneyEventOutboxStatusDelivered))
 		query := tx.
 			Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
 			Model(&models.MoneyEventOutbox{}).
-			Where("money_event_outboxes.status IN ?", []string{
+			Where(in("money_event_outboxes.status", []string{
 				models.MoneyEventOutboxStatusPending,
 				models.MoneyEventOutboxStatusFailed,
 				models.MoneyEventOutboxStatusProcessing,
-			}).
-			Where("money_event_outboxes.locked_until IS NULL OR money_event_outboxes.locked_until <= ?", now).
-			Where(`(
-				money_event_outboxes.sequence <= 0
-				OR NOT EXISTS (
-					SELECT 1
-					FROM money_event_outboxes predecessor
-					WHERE predecessor.merchant_id = money_event_outboxes.merchant_id
-					  AND predecessor.domain_id = money_event_outboxes.domain_id
-					  AND predecessor.aggregate_type = money_event_outboxes.aggregate_type
-					  AND predecessor.aggregate_id = money_event_outboxes.aggregate_id
-					  AND predecessor.sequence > 0
-					  AND predecessor.sequence < money_event_outboxes.sequence
-					  AND predecessor.status <> ?
-				)
-			)`, models.MoneyEventOutboxStatusDelivered).
-			Order("money_event_outboxes.created_at ASC, money_event_outboxes.id ASC").
+			})).
+			Where(clause.Or(eq("money_event_outboxes.locked_until", nil), lte("money_event_outboxes.locked_until", now))).
+			Where(clause.Or(lte("money_event_outboxes.sequence", 0), clause.Not(existsQuery(predecessor)))).
+			Order(asc("money_event_outboxes.created_at")).Order(asc("money_event_outboxes.id")).
 			Limit(limit)
 		if err := query.Find(&rows).Error; err != nil {
 			return err
@@ -219,7 +214,7 @@ func (r *MoneyEventOutboxRepo) ClaimDueForNotifications(ctx context.Context, lim
 			rows[i].LockedUntil = &lockUntil
 			rows[i].LeaseToken = &leaseToken
 			if err := tx.Model(&models.MoneyEventOutbox{}).
-				Where("id = ?", rows[i].ID).
+				Where(eq("id", rows[i].ID)).
 				Updates(map[string]any{
 					"status":       models.MoneyEventOutboxStatusProcessing,
 					"locked_until": &lockUntil,
@@ -253,7 +248,7 @@ func (r *MoneyEventOutboxRepo) MarkRelayAttempt(ctx context.Context, id, leaseTo
 	var current models.MoneyEventOutbox
 	if err := r.db.WithContext(ctx).
 		Select("id", "status", "attempts", "lease_token").
-		First(&current, "id = ?", id).Error; err != nil {
+		First(&current, eq("id", id)).Error; err != nil {
 		return err
 	}
 	if current.Status != models.MoneyEventOutboxStatusProcessing ||
@@ -265,7 +260,7 @@ func (r *MoneyEventOutboxRepo) MarkRelayAttempt(ctx context.Context, id, leaseTo
 	now := time.Now()
 	attempts := current.Attempts + 1
 	updates := map[string]any{
-		"attempts":     gorm.Expr("attempts + 1"),
+		"attempts":     increment("attempts"),
 		"locked_until": nil,
 		"lease_token":  nil,
 		"updated_at":   now,
@@ -285,7 +280,7 @@ func (r *MoneyEventOutboxRepo) MarkRelayAttempt(ctx context.Context, id, leaseTo
 	}
 	result := r.db.WithContext(ctx).
 		Model(&models.MoneyEventOutbox{}).
-		Where("id = ? AND status = ? AND lease_token = ?", id, models.MoneyEventOutboxStatusProcessing, leaseToken).
+		Where(clause.And(eq("id", id), eq("status", models.MoneyEventOutboxStatusProcessing), eq("lease_token", leaseToken))).
 		Updates(updates)
 	if result.Error != nil {
 		return result.Error
@@ -310,8 +305,8 @@ func (r *MoneyEventOutboxRepo) RequeueRelay(ctx context.Context, id uuid.UUID) (
 	}
 	result := r.db.WithContext(ctx).
 		Model(&models.MoneyEventOutbox{}).
-		Where("id = ?", id).
-		Where("status IN ?", []string{models.MoneyEventOutboxStatusFailed, models.MoneyEventOutboxStatusDeadLetter}).
+		Where(eq("id", id)).
+		Where(in("status", []string{models.MoneyEventOutboxStatusFailed, models.MoneyEventOutboxStatusDeadLetter})).
 		Updates(map[string]any{
 			"status":       models.MoneyEventOutboxStatusPending,
 			"attempts":     0,
@@ -435,12 +430,12 @@ func reserveMoneyEventOutboxSequence(ctx context.Context, tx *gorm.DB, event *mo
 	}
 	lockKey := fmt.Sprintf("money-event-sequence:%s:%s:%s:%s", event.MerchantID, event.DomainID, event.AggregateType, event.AggregateID)
 	if tx.Dialector != nil && tx.Dialector.Name() == "postgres" {
-		if err := tx.WithContext(ctx).Exec("SELECT pg_advisory_xact_lock(hashtext(?))", lockKey).Error; err != nil {
+		if err := lockTransactionKey(ctx, tx, lockKey); err != nil {
 			return nil, false, err
 		}
 	}
 	var existing models.MoneyEventOutbox
-	err := tx.WithContext(ctx).Where("event_id = ?", event.EventID).First(&existing).Error
+	err := tx.WithContext(ctx).Where(eq("event_id", event.EventID)).First(&existing).Error
 	if err == nil {
 		return &existing, true, nil
 	}
@@ -448,7 +443,7 @@ func reserveMoneyEventOutboxSequence(ctx context.Context, tx *gorm.DB, event *mo
 		return nil, false, err
 	}
 	err = tx.WithContext(ctx).
-		Where("merchant_id = ? AND domain_id = ? AND idempotency_key = ?", event.MerchantID, event.DomainID, event.IdempotencyKey).
+		Where(clause.And(eq("merchant_id", event.MerchantID), eq("domain_id", event.DomainID), eq("idempotency_key", event.IdempotencyKey))).
 		First(&existing).Error
 	if err == nil {
 		return &existing, true, nil
@@ -462,8 +457,8 @@ func reserveMoneyEventOutboxSequence(ctx context.Context, tx *gorm.DB, event *mo
 	var lastSequence int64
 	if err := tx.WithContext(ctx).
 		Model(&models.MoneyEventOutbox{}).
-		Select("COALESCE(MAX(sequence), 0)").
-		Where("merchant_id = ? AND domain_id = ? AND aggregate_type = ? AND aggregate_id = ?", event.MerchantID, event.DomainID, event.AggregateType, event.AggregateID).
+		Clauses(project(orZero(maxColumn("sequence", "")))).
+		Where(clause.And(eq("merchant_id", event.MerchantID), eq("domain_id", event.DomainID), eq("aggregate_type", event.AggregateType), eq("aggregate_id", event.AggregateID))).
 		Scan(&lastSequence).Error; err != nil {
 		return nil, false, err
 	}
@@ -575,7 +570,7 @@ func prepareMoneyEventOutbox(event *models.MoneyEventOutbox) (models.MoneyEventO
 func findExistingMoneyEventOutbox(ctx context.Context, tx *gorm.DB, event *models.MoneyEventOutbox) (*models.MoneyEventOutbox, error) {
 	var existing models.MoneyEventOutbox
 	err := tx.WithContext(ctx).
-		First(&existing, "event_id = ?", event.EventID).Error
+		First(&existing, eq("event_id", event.EventID)).Error
 	if err == nil {
 		return &existing, nil
 	}
@@ -584,7 +579,7 @@ func findExistingMoneyEventOutbox(ctx context.Context, tx *gorm.DB, event *model
 	}
 
 	err = tx.WithContext(ctx).
-		First(&existing, "merchant_id = ? AND domain_id = ? AND idempotency_key = ?", event.MerchantID, event.DomainID, event.IdempotencyKey).Error
+		First(&existing, clause.And(eq("merchant_id", event.MerchantID), eq("domain_id", event.DomainID), eq("idempotency_key", event.IdempotencyKey))).Error
 	if err != nil {
 		return nil, err
 	}

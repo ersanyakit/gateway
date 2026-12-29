@@ -53,7 +53,7 @@ A merchant domain has:
 
 - `api_key`: public API identifier.
 - `api_secret`: secret used for HMAC request signing. It is returned only when the domain is created or when the API secret is rotated.
-- `api_scopes`: comma-separated permission list. New credentials default to `read,payment:create,wallet:create,payout:create,refund:create,webhook:manage,transaction:rescan`; older empty-scope credentials are treated as legacy full access until explicitly narrowed.
+- `api_scopes`: comma-separated permission list. New credentials default to `read,payment:create,payment:cancel,wallet:create,payout:create,refund:create,webhook:manage,transaction:rescan`; older empty-scope credentials are treated as legacy full access until explicitly narrowed.
 - `api_ip_allowlist`: optional comma-separated IP/CIDR allowlist for merchant API requests.
 - `webhook_secret`: secret used by the gateway to sign webhook callbacks.
 - `webhook_url`: single callback URL used for all currently supported webhook events.
@@ -78,6 +78,7 @@ Signed mutating endpoints require the matching scope before business logic runs:
 | --- | --- |
 | `read` | Status, balance, history, info and readiness reads. |
 | `payment:create` | Hosted payment and payment link creation. |
+| `payment:cancel` | Cancel an unpaid checkout or deactivate a payment link for this domain. |
 | `wallet:create` | Static deposit address creation. |
 | `payout:create` | Payout creation. |
 | `refund:create` | Refund creation. |
@@ -99,6 +100,10 @@ Signed endpoints include:
 - `POST /payments/create`
 - `POST /api/v1/payment/create`
 - `POST /api/v1/payment/white-label`
+- `POST /api/v1/payment/link/create`
+- `POST /api/v1/payment/link/deactivate`
+- `POST /api/v1/payment/cancel`
+- `POST /api/v1/webhook/replay`
 - `POST /api/v1/payment/static-address`
 - `POST /api/v1/wallet/create`
 - `POST /api/v1/payout/create`
@@ -232,6 +237,8 @@ Idempotency conflict example: reusing the same key with a different payload retu
 }
 ```
 
+If a selected asset requires conversion and no usable price is available, the create request returns HTTP 503 before opening a payment session. Retry later with the same payload and idempotency key, using a fresh timestamp and signature. On hosted checkout, a failed quote leaves the asset selection unchanged.
+
 Customer completes payment at `checkout_url`.
 
 ## Create a Reusable Payment Link
@@ -256,6 +263,23 @@ The request body is the payment-link product itself. `chain_id`, `symbol`, and o
   "token": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 }
 ```
+
+List reusable links with the `read` scope. Omit `is_active` for all links or pass `true` or `false`. The response contains `data.links`, `data.page`, `data.limit` and `data.total`, newest first, with up to 100 links per page.
+
+```http
+GET /api/v1/payment/links?is_active=true&page=1&limit=20
+```
+
+To stop opening new checkouts, sign a request with `payment:cancel` using the `payment_link_id` returned at creation as the value of `product_id`.
+
+```http
+POST /api/v1/payment/link/deactivate
+Content-Type: application/json
+
+{"product_id":"<payment_link_id>"}
+```
+
+An authorized repeat with a fresh signature returns HTTP 200 and `is_active=false`. An unknown or foreign link returns 404. Existing checkouts retain their snapshots and stay subject to their original expiry rules. Cancel individual unpaid sessions separately when needed.
 
 The payment webhook contains the original product definition under `product`. It is a session snapshot, so later edits to the reusable link do not change historical payment events. Direct one-off invoices created with `/api/v1/payment/create` do not have a reusable product resource and therefore omit this field.
 
@@ -353,6 +377,10 @@ GET /api/v1/wallet/balance?wallet_id=<uuid>
 
 Wallet-provider deposits are matched by address and posted to the ledger for that wallet. Use `GET /api/v1/wallet/balance` for wallet-scoped balances and `GET /api/v1/common/balance` for domain aggregate balances.
 
+A legacy static wallet can retain its original product ID with a lowercase token component. Use the separate `token` field for the case-sensitive identifier. Wallet balances also include `token`. If multiple registered mints have the same folded spelling, the server avoids guessing which one owns a legacy key.
+
+Return URLs may be absolute HTTP(S) URLs without embedded credentials or local paths beginning with a single slash. Scheme-relative URLs, backslashes and executable URL schemes are rejected. Use HTTPS for merchant callbacks. Preserve the original case of non-EVM token identifiers, including Solana mints and TRON addresses.
+
 ## Query Payment
 
 ```http
@@ -373,6 +401,36 @@ Payment info/history statuses:
 - `partial_paid`
 
 `link_type` is `fixed` for ordinary invoices and `donation` for payment-link sessions where the payer chooses the crypto amount in their own wallet.
+
+Payment info and history include `payable`, `terminal`, `settlement_policy`, `confirmations_required` and, when recorded, `confirmed_at`. A terminal session may have failed or been canceled. Check the status and the matched asset and amount before fulfillment. A session can appear expired before the expiry worker persists the transition. Donation sessions have no expiry.
+
+### Cancel an unpaid payment
+
+Sign the request with the `payment:cancel` scope. Add this scope to an existing restricted credential only if the integration needs it.
+
+```http
+POST /api/v1/payment/cancel
+Content-Type: application/json
+
+{"track_id":"<session_token>"}
+```
+
+The first cancellation returns the payment with HTTP 200 and queues the configured payment failure notification. A repeat with a fresh timestamp and signature returns the canceled payment without another transition. A payment outside the authenticated domain returns 404. Expired fixed payments, completed payments and sessions with evidence of funds or an in-flight transaction return 409. Cancellation cannot recall an on-chain transfer. Use the refund workflow for an eligible settled payment.
+
+### History, statistics and CSV
+
+```http
+GET /api/v1/payment/history?created_from=2026-07-01&created_to=2026-07-31&chain_id=0&symbol=BTC&sort=created_at_asc&page=1&limit=100&format=csv
+GET /api/v1/payment/statistics?paid_from=2026-07-01T00:00:00Z&paid_to=2026-08-01T00:00:00Z&status=paid
+```
+
+Both reads require `read` and filter by the authenticated merchant and domain. Combine `order_id`, `user_id`, `chain_id`, `symbol`, `status`, `created_from`, `created_to`, `paid_from` and `paid_to`. A date includes the entire UTC day, including the last day in a date range. An RFC 3339 timestamp includes the start and excludes the end. Encode a plus sign in an offset as `%2B`. Paid ranges exclude rows without a payment timestamp. Bitcoin uses `chain_id=0`.
+
+History returns `data.payments`, `data.total`, `data.page` and `data.limit` in JSON. Sort by `created_at_desc` (default) or `created_at_asc`. The payment ID breaks ties. Pagination starts at 1 with 20 rows by default and a maximum of 100. Invalid filters, sorting, formats and nonpositive page sizes return 400.
+
+Use `format=csv` to download **one page**. Read `X-Total-Count`, `X-Page` and `X-Limit` to fetch subsequent pages. Use a closed reporting interval and deduplicate by `payment_id` if rows change during export. The file omits session tokens and prefixes formula-like cells with an apostrophe. Import raw amount columns as text to preserve integer precision. JSON is preferable for automated reconciliation.
+
+### Checkout polling
 
 Checkout polling uses:
 
@@ -527,6 +585,10 @@ Idempotency-Key: refund-ORDER-1001-v1
 
 `Idempotency-Key` is optional but recommended. A fresh create returns `201`. Reusing the same key with the same payload returns the same refund response with `200`; reusing it with a different payload returns `409`.
 
+The refund ceiling is the matched amount in the asset's smallest units. A legacy single payment without a recorded matched amount may use its expected amount. Pending, processing, approved, successful and unresolved broadcast amounts consume the ceiling. A failed transfer with a transaction hash still consumes the ceiling until its chain outcome is final.
+
+Refunds and payouts share an outbound limit check under a merchant and asset lock. Approval requires a verifiable original sender. A payment from multiple senders needs manual review. A legacy request with missing transaction evidence cannot be approved until the original transfer can be verified.
+
 Refund requests are also checked against the configured outbound policy before the refund hold is created. Destination whitelist checks run again during admin approval when the original sender address is known.
 
 Request body:
@@ -595,6 +657,25 @@ The gateway re-fetches the transaction and replays wallet matching, payment matc
 ## Webhooks
 
 The gateway uses one callback URL per domain. The merchant integration should route by `event_type` in the JSON body or by `X-Gateway-Event` header.
+
+### Delivery diagnostics and replay
+
+```http
+GET /api/v1/webhook/deliveries?status=dead_letter&page=1&limit=20
+```
+
+Use the `read` scope. Filter by `status`, `event_id` or `resource_id`. Results are newest first, scoped to the authenticated merchant and domain, with a maximum of 100 records per page. Delivery metadata includes attempt counts, failure category and retry timing when available. The response omits payloads, destinations, secrets, internal leases and raw error text.
+
+```http
+POST /api/v1/webhook/replay
+Content-Type: application/json
+
+{"delivery_id":"<original_delivery_uuid>"}
+```
+
+Sign with `webhook:manage`. An eligible dead-letter delivery queues a replay with HTTP 202. A failed delivery keeps its scheduled retry. An existing retry or replay returns 200. A foreign delivery returns 404 and ineligible states return 409. A queue acknowledgement does not establish successful delivery. Keep deduplicating business effects by `event_id` even when the delivery ID changes.
+
+### Delivery transports
 
 For NATS delivery, create or update the domain with `notification_mode: "nats"`, `nats_url`, and an optional `nats_subject` (default: `gateway.events`). The same JSON event body is published to that subject through JetStream; webhook HMAC headers are used only in `webhook` mode.
 

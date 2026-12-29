@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var ErrWalletAddressOwnershipConflict = errors.New("wallet address ownership conflict")
@@ -27,11 +28,18 @@ func (r *WalletAddressLookupRepo) DB() *gorm.DB { return r.db }
 
 func NormalizeWalletLookupAddress(chainID constants.ChainID, address string) string {
 	address = strings.TrimSpace(address)
+	if walletAddressCaseInsensitive(chainID) {
+		return strings.ToLower(address)
+	}
+	return address
+}
+
+func walletAddressCaseInsensitive(chainID constants.ChainID) bool {
 	switch chainID {
 	case constants.Ethereum, constants.Avalanche, constants.Binance, constants.Base, constants.Arbitrum, constants.Unichain, constants.Chiliz, constants.ChilizSpicy:
-		return strings.ToLower(address)
+		return true
 	default:
-		return address
+		return false
 	}
 }
 
@@ -104,14 +112,14 @@ func (r *WalletAddressLookupRepo) FindWallet(ctx context.Context, chainID consta
 	}
 	var lookup models.WalletAddressLookup
 	if err := r.db.WithContext(ctx).
-		Where("chain_id = ? AND normalized_address = ?", chainID, normalized).
+		Where(clause.And(eq("chain_id", chainID), eq("normalized_address", normalized))).
 		First(&lookup).Error; err != nil {
 		return nil, err
 	}
 	var wallet models.Wallet
 	if err := r.db.WithContext(ctx).
 		Preload("Domain").
-		First(&wallet, "id = ?", lookup.WalletID).Error; err != nil {
+		First(&wallet, eq("id", lookup.WalletID)).Error; err != nil {
 		return nil, err
 	}
 	return &wallet, nil
@@ -128,7 +136,7 @@ func (r *WalletAddressLookupRepo) CountByChain(ctx context.Context) (map[constan
 	var rows []row
 	if err := r.db.WithContext(ctx).
 		Model(&models.WalletAddressLookup{}).
-		Select("chain_id, COUNT(*) AS count").
+		Clauses(project(field("chain_id"), rowCount("count"))).
 		Group("chain_id").
 		Find(&rows).Error; err != nil {
 		return nil, err
@@ -207,7 +215,7 @@ func upsertWalletAddressLookupRow(tx *gorm.DB, row models.WalletAddressLookup) e
 	}
 
 	var existing models.WalletAddressLookup
-	err := tx.Where("chain_id = ? AND normalized_address = ?", row.ChainID, row.NormalizedAddress).
+	err := tx.Where(clause.And(eq("chain_id", row.ChainID), eq("normalized_address", row.NormalizedAddress))).
 		First(&existing).Error
 	if err == nil {
 		if existing.WalletID != row.WalletID {

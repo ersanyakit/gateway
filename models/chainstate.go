@@ -6,7 +6,7 @@ import (
 )
 
 type ChainState struct {
-	ChainID                 constants.ChainID `gorm:"primaryKey;type:bigint" json:"chain_id"`
+	ChainID                 constants.ChainID `gorm:"primaryKey;type:bigint;autoIncrement:false;not null" json:"chain_id"`
 	LastProcessedBlock      int64             `json:"last_processed_block"`
 	LastProcessedHash       string            `gorm:"size:128" json:"last_processed_hash,omitempty"`
 	LastProcessedParentHash string            `gorm:"size:128" json:"last_processed_parent_hash,omitempty"`

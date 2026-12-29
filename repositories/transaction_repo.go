@@ -277,7 +277,7 @@ func recordTransactionRestoredEvent(ctx context.Context, tx *gorm.DB, restored m
 	reorgEventID := fmt.Sprintf("%s:%s:%d", restored.ID.String(), constants.WebhookEventTransactionReorged, generation)
 	var reorgEvent models.MoneyEventOutbox
 	reorgPayload := make(map[string]any)
-	if err := tx.WithContext(ctx).First(&reorgEvent, "event_id = ?", reorgEventID).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+	if err := tx.WithContext(ctx).First(&reorgEvent, eq("event_id", reorgEventID)).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return fmt.Errorf("load transaction reorg event for restoration: %w", err)
 	} else if err == nil {
 		if err := json.Unmarshal([]byte(reorgEvent.PayloadJSON), &reorgPayload); err != nil {
@@ -466,7 +466,7 @@ func (r *TransactionRepo) findExistingForCreateWithDB(ctx context.Context, tx *g
 	var existing models.Transaction
 	err := tx.WithContext(ctx).
 		Clauses(clause.Locking{Strength: "UPDATE"}).
-		First(&existing, "unique_hash = ?", uniqueHash).Error
+		First(&existing, eq("unique_hash", uniqueHash)).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return models.Transaction{}, false, nil
 	}
@@ -486,15 +486,15 @@ func (r *TransactionRepo) markBlockHashConflictsWithDB(ctx context.Context, tx *
 	var conflicts []models.Transaction
 	query := tx.WithContext(ctx).
 		Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("chain_id = ?", chainID).
-		Where("block_number = ?", blockNumber).
-		Where("block_hash <> ''").
-		Where("unique_hash <> ?", currentUniqueHash).
-		Where("status <> ?", models.TransactionStatusReorged)
+		Where(eq("chain_id", chainID)).
+		Where(eq("block_number", blockNumber)).
+		Where(ne("block_hash", "")).
+		Where(ne("unique_hash", currentUniqueHash)).
+		Where(ne("status", models.TransactionStatusReorged))
 	if hasHexPrefix(blockHash) {
-		query = query.Where("LOWER(block_hash) <> ?", strings.ToLower(blockHash))
+		query = query.Where(clause.Not(lowerEq("block_hash", strings.ToLower(blockHash))))
 	} else {
-		query = query.Where("block_hash <> ?", blockHash)
+		query = query.Where(ne("block_hash", blockHash))
 	}
 	if err := query.Find(&conflicts).Error; err != nil {
 		return err
@@ -561,7 +561,7 @@ func (r *TransactionRepo) observeBlockWithDB(ctx context.Context, tx *gorm.DB, c
 	if !persistNew {
 		var count int64
 		if err := tx.WithContext(ctx).Model(&models.Block{}).
-			Where("chain_id = ? AND number = ?", chainID, blockNumber).Count(&count).Error; err != nil {
+			Where(clause.And(eq("chain_id", chainID), eq("number", blockNumber))).Count(&count).Error; err != nil {
 			return err
 		}
 		if count == 0 {
@@ -589,17 +589,17 @@ func AcquireCanonicalBlockLockWithDB(ctx context.Context, tx *gorm.DB, chainID c
 	if tx.Dialector == nil || tx.Dialector.Name() != "postgres" {
 		return nil
 	}
-	return tx.WithContext(ctx).Exec("SELECT pg_advisory_xact_lock(hashtext(?))", CanonicalBlockLockKey(chainID, blockNumber)).Error
+	return lockTransactionKey(ctx, tx, CanonicalBlockLockKey(chainID, blockNumber))
 }
 
 func canonicalBlockHeightConflictExistsWithDB(ctx context.Context, tx *gorm.DB, chainID constants.ChainID, blockNumber int64, blockHash string) (bool, error) {
 	var count int64
 	err := tx.WithContext(ctx).
 		Model(&models.Block{}).
-		Where("chain_id = ?", chainID).
-		Where("number = ?", blockNumber).
-		Where("canonical = ?", true).
-		Where("hash <> ?", normalizeBlockIdentifier(blockHash)).
+		Where(eq("chain_id", chainID)).
+		Where(eq("number", blockNumber)).
+		Where(eq("canonical", true)).
+		Where(ne("hash", normalizeBlockIdentifier(blockHash))).
 		Count(&count).Error
 	return count > 0, err
 }
@@ -631,7 +631,7 @@ func (r *TransactionRepo) EnsureOwnedBlock(ctx context.Context, chainID constant
 			return err
 		}
 		var count int64
-		if err := tx.Model(&models.Block{}).Where("chain_id = ? AND number = ?", chainID, blockNumber).Count(&count).Error; err != nil {
+		if err := tx.Model(&models.Block{}).Where(clause.And(eq("chain_id", chainID), eq("number", blockNumber))).Count(&count).Error; err != nil {
 			return err
 		}
 		if count > 0 {
@@ -660,11 +660,11 @@ func (r *TransactionRepo) markParentHashConflictsWithDB(ctx context.Context, tx 
 	var parent models.Block
 	err := tx.WithContext(ctx).
 		Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("chain_id = ?", chainID).
-		Where("number = ?", blockNumber-1).
-		Where("canonical = ?", true).
-		Where("hash <> ?", parentHash).
-		Order("updated_at DESC").
+		Where(eq("chain_id", chainID)).
+		Where(eq("number", blockNumber-1)).
+		Where(eq("canonical", true)).
+		Where(ne("hash", parentHash)).
+		Order(desc("updated_at")).
 		First(&parent).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil
@@ -688,10 +688,10 @@ func (r *TransactionRepo) markBlockRangeTransactionsReorgedWithDB(ctx context.Co
 	var blocks []models.Block
 	if err := tx.WithContext(ctx).
 		Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("chain_id = ?", chainID).
-		Where("number >= ?", fromBlock).
-		Where("canonical = ?", true).
-		Where("status <> ?", models.BlockStatusReorged).
+		Where(eq("chain_id", chainID)).
+		Where(gte("number", fromBlock)).
+		Where(eq("canonical", true)).
+		Where(ne("status", models.BlockStatusReorged)).
 		Find(&blocks).Error; err != nil {
 		return err
 	}
@@ -724,38 +724,33 @@ func (r *TransactionRepo) markBlockRangeTransactionsReorgedWithDB(ctx context.Co
 	var conflicts []models.Transaction
 	query := tx.WithContext(ctx).
 		Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("chain_id = ?", chainID).
-		Where("unique_hash <> ?", currentUniqueHash).
-		Where("status <> ?", models.TransactionStatusReorged)
-	switch {
-	case len(hashes) > 0 && len(hexHashes) > 0:
-		query = query.Where("(block_hash IN ? OR LOWER(block_hash) IN ?)", hashes, hexHashes)
-	case len(hashes) > 0:
-		query = query.Where("block_hash IN ?", hashes)
-	default:
-		query = query.Where("LOWER(block_hash) IN ?", hexHashes)
-	}
+		Where(eq("chain_id", chainID)).
+		Where(ne("unique_hash", currentUniqueHash)).
+		Where(ne("status", models.TransactionStatusReorged))
+	query = query.Where(blockHashFilter(hashes, hexHashes))
 	if err := query.Find(&conflicts).Error; err != nil {
 		return err
 	}
 	return r.markTransactionsReorgedWithDB(ctx, tx, conflicts, now, chainID, fromBlock, toBlock, reason)
 }
 
+// Hex hashes are case-insensitive. Preserve exact matches for base58 chains.
+func blockHashFilter(hashes, hexHashes []string) clause.Expression {
+	if len(hexHashes) == 0 {
+		return in("block_hash", hashes)
+	}
+	if len(hashes) == 0 {
+		return lowerIn("block_hash", hexHashes)
+	}
+	return clause.Or(in("block_hash", hashes), lowerIn("block_hash", hexHashes))
+}
+
 func markChainFactsReorgedByBlockHashesWithDB(ctx context.Context, tx *gorm.DB, chainID constants.ChainID, hashes, hexHashes []string, reason string, now time.Time) error {
 	query := tx.WithContext(ctx).
 		Model(&models.ChainFact{}).
-		Where("chain_id = ?", chainID).
-		Where("status NOT IN ?", []string{models.ChainFactStatusReorged, models.ChainFactStatusSuperseded})
-	switch {
-	case len(hashes) > 0 && len(hexHashes) > 0:
-		query = query.Where("(block_hash IN ? OR LOWER(block_hash) IN ?)", hashes, hexHashes)
-	case len(hashes) > 0:
-		query = query.Where("block_hash IN ?", hashes)
-	case len(hexHashes) > 0:
-		query = query.Where("LOWER(block_hash) IN ?", hexHashes)
-	default:
-		return nil
-	}
+		Where(eq("chain_id", chainID)).
+		Where(clause.Not(in("status", []string{models.ChainFactStatusReorged, models.ChainFactStatusSuperseded})))
+	query = query.Where(blockHashFilter(hashes, hexHashes))
 	return query.Updates(map[string]any{
 		"status":            models.ChainFactStatusReorged,
 		"reorged_at":        &now,
@@ -767,19 +762,19 @@ func markChainFactsReorgedByBlockHashesWithDB(ctx context.Context, tx *gorm.DB, 
 func markCanonicalBlockHeightConflictsWithDB(ctx context.Context, tx *gorm.DB, chainID constants.ChainID, blockNumber int64, blockHash string, reason string, now time.Time) error {
 	return tx.WithContext(ctx).
 		Model(&models.Block{}).
-		Where("chain_id = ?", chainID).
-		Where("number = ?", blockNumber).
-		Where("canonical = ?", true).
-		Where("hash <> ?", blockHash).
+		Where(eq("chain_id", chainID)).
+		Where(eq("number", blockNumber)).
+		Where(eq("canonical", true)).
+		Where(ne("hash", blockHash)).
 		Updates(reorgedBlockAssignments(blockHash, reason, now)).Error
 }
 
 func markCanonicalBlockRangeReorgedWithDB(ctx context.Context, tx *gorm.DB, chainID constants.ChainID, fromBlock int64, supersededByHash string, reason string, now time.Time) error {
 	return tx.WithContext(ctx).
 		Model(&models.Block{}).
-		Where("chain_id = ?", chainID).
-		Where("number >= ?", fromBlock).
-		Where("canonical = ?", true).
+		Where(eq("chain_id", chainID)).
+		Where(gte("number", fromBlock)).
+		Where(eq("canonical", true)).
 		Updates(reorgedBlockAssignments(supersededByHash, reason, now)).Error
 }
 
@@ -852,8 +847,8 @@ func (r *TransactionRepo) markTransactionsReorgedWithDB(ctx context.Context, tx 
 		originalEventID := webhooksvc.TransactionEventID(conflict)
 		updateResult := tx.WithContext(ctx).
 			Model(&models.Transaction{}).
-			Where("id = ?", conflict.ID).
-			Where("status <> ?", models.TransactionStatusReorged).
+			Where(eq("id", conflict.ID)).
+			Where(ne("status", models.TransactionStatusReorged)).
 			Updates(map[string]any{
 				"status":               models.TransactionStatusReorged,
 				"event_type":           constants.WebhookEventTransactionReorged,
@@ -955,7 +950,7 @@ func recordTransactionReorgEvent(ctx context.Context, tx *gorm.DB, txModel model
 func (r *TransactionRepo) FindByUniqueHash(ctx context.Context, uniqueHash string) (*models.Transaction, error) {
 	var txModel models.Transaction
 	err := r.DB().WithContext(ctx).
-		First(&txModel, "unique_hash = ?", uniqueHash).Error
+		First(&txModel, eq("unique_hash", uniqueHash)).Error
 	if err != nil {
 		return nil, err
 	}
@@ -969,15 +964,15 @@ func (r *TransactionRepo) FindFinalizedByHash(ctx context.Context, chainID const
 	}
 	var txModel models.Transaction
 	query := r.DB().WithContext(ctx).
-		Where("chain_id = ?", chainID).
-		Where("status = ?", models.TransactionStatusConfirmed).
-		Where("finalized_at IS NOT NULL")
+		Where(eq("chain_id", chainID)).
+		Where(eq("status", models.TransactionStatusConfirmed)).
+		Where(ne("finalized_at", nil))
 	if hasHexPrefix(hash) {
-		query = query.Where("LOWER(hash) = ?", strings.ToLower(hash))
+		query = query.Where(lowerEq("hash", strings.ToLower(hash)))
 	} else {
-		query = query.Where("hash = ?", hash)
+		query = query.Where(eq("hash", hash))
 	}
-	err := query.Order("finalized_at DESC").First(&txModel).Error
+	err := query.Order(desc("finalized_at")).First(&txModel).Error
 	if err != nil {
 		return nil, err
 	}
@@ -991,14 +986,14 @@ func (r *TransactionRepo) FindFailedByHash(ctx context.Context, chainID constant
 	}
 	var txModel models.Transaction
 	query := r.DB().WithContext(ctx).
-		Where("chain_id = ?", chainID).
-		Where("status = ?", models.TransactionStatusFailed)
+		Where(eq("chain_id", chainID)).
+		Where(eq("status", models.TransactionStatusFailed))
 	if hasHexPrefix(hash) {
-		query = query.Where("LOWER(hash) = ?", strings.ToLower(hash))
+		query = query.Where(lowerEq("hash", strings.ToLower(hash)))
 	} else {
-		query = query.Where("hash = ?", hash)
+		query = query.Where(eq("hash", hash))
 	}
-	err := query.Order("updated_at DESC").First(&txModel).Error
+	err := query.Order(desc("updated_at")).First(&txModel).Error
 	if err != nil {
 		return nil, err
 	}
@@ -1012,14 +1007,17 @@ func (r *TransactionRepo) FindTerminalByHash(ctx context.Context, chainID consta
 	}
 	var txModel models.Transaction
 	query := r.DB().WithContext(ctx).
-		Where("chain_id = ?", chainID).
-		Where("((status = ? AND finalized_at IS NOT NULL) OR status = ?)", models.TransactionStatusConfirmed, models.TransactionStatusFailed)
+		Where(eq("chain_id", chainID)).
+		Where(clause.Or(
+			clause.And(eq("status", models.TransactionStatusConfirmed), ne("finalized_at", nil)),
+			eq("status", models.TransactionStatusFailed),
+		))
 	if hasHexPrefix(hash) {
-		query = query.Where("LOWER(hash) = ?", strings.ToLower(hash))
+		query = query.Where(lowerEq("hash", strings.ToLower(hash)))
 	} else {
-		query = query.Where("hash = ?", hash)
+		query = query.Where(eq("hash", hash))
 	}
-	err := query.Order("updated_at DESC").First(&txModel).Error
+	err := query.Order(desc("updated_at")).First(&txModel).Error
 	if err != nil {
 		return nil, err
 	}
@@ -1028,7 +1026,7 @@ func (r *TransactionRepo) FindTerminalByHash(ctx context.Context, chainID consta
 
 func (r *TransactionRepo) FindByID(ctx context.Context, id uuid.UUID) (*models.Transaction, error) {
 	var txModel models.Transaction
-	err := r.DB().WithContext(ctx).First(&txModel, "id = ?", id).Error
+	err := r.DB().WithContext(ctx).First(&txModel, eq("id", id)).Error
 	if err != nil {
 		return nil, err
 	}
@@ -1058,7 +1056,7 @@ func (r *TransactionRepo) BindWallet(ctx context.Context, uniqueHash, eventType 
 
 	if err := r.DB().WithContext(ctx).
 		Model(&models.Transaction{}).
-		Where("unique_hash = ?", uniqueHash).
+		Where(eq("unique_hash", uniqueHash)).
 		Updates(updates).Error; err != nil {
 		return nil, err
 	}
@@ -1068,12 +1066,12 @@ func (r *TransactionRepo) BindWallet(ctx context.Context, uniqueHash, eventType 
 
 func (r *TransactionRepo) MarkWebhookAttempt(ctx context.Context, uniqueHash string, delivered bool, lastErr error) error {
 	var current models.Transaction
-	if err := r.DB().WithContext(ctx).Select("webhook_attempts").First(&current, "unique_hash = ?", uniqueHash).Error; err != nil {
+	if err := r.DB().WithContext(ctx).Select("webhook_attempts").First(&current, eq("unique_hash", uniqueHash)).Error; err != nil {
 		return err
 	}
 	attempts := current.WebhookAttempts + 1
 	updates := map[string]interface{}{
-		"webhook_attempts":     gorm.Expr("webhook_attempts + 1"),
+		"webhook_attempts":     increment("webhook_attempts"),
 		"webhook_locked_until": nil,
 		"updated_at":           time.Now(),
 	}
@@ -1092,7 +1090,7 @@ func (r *TransactionRepo) MarkWebhookAttempt(ctx context.Context, uniqueHash str
 
 	return r.DB().WithContext(ctx).
 		Model(&models.Transaction{}).
-		Where("unique_hash = ?", uniqueHash).
+		Where(eq("unique_hash", uniqueHash)).
 		Updates(updates).Error
 }
 
@@ -1105,7 +1103,7 @@ func (r *TransactionRepo) MarkFinality(ctx context.Context, uniqueHash string, c
 		var current models.Transaction
 		if err := tx.WithContext(ctx).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&current, "unique_hash = ?", uniqueHash).Error; err != nil {
+			First(&current, eq("unique_hash", uniqueHash)).Error; err != nil {
 			return err
 		}
 		if current.Status == models.TransactionStatusReorged || current.Status == models.TransactionStatusFailed {
@@ -1136,11 +1134,11 @@ func (r *TransactionRepo) MarkFinality(ctx context.Context, uniqueHash string, c
 		}
 		if err := tx.WithContext(ctx).
 			Model(&models.Transaction{}).
-			Where("id = ?", current.ID).
+			Where(eq("id", current.ID)).
 			Updates(updates).Error; err != nil {
 			return err
 		}
-		if err := tx.WithContext(ctx).First(&out, "id = ?", current.ID).Error; err != nil {
+		if err := tx.WithContext(ctx).First(&out, eq("id", current.ID)).Error; err != nil {
 			return err
 		}
 		if finalized && current.FinalizedAt == nil && transactionIsCanonicalReappearance(out) {
@@ -1211,9 +1209,9 @@ func recordTransactionDetectedEvent(ctx context.Context, tx *gorm.DB, txModel mo
 func (r *TransactionRepo) MarkFailed(ctx context.Context, uniqueHash string) (*models.Transaction, error) {
 	if err := r.DB().WithContext(ctx).
 		Model(&models.Transaction{}).
-		Where("unique_hash = ?", uniqueHash).
-		Where("status <> ?", models.TransactionStatusReorged).
-		Where("finalized_at IS NULL").
+		Where(eq("unique_hash", uniqueHash)).
+		Where(ne("status", models.TransactionStatusReorged)).
+		Where(eq("finalized_at", nil)).
 		Updates(map[string]interface{}{
 			"status":     models.TransactionStatusFailed,
 			"updated_at": time.Now(),
@@ -1229,9 +1227,12 @@ func (r *TransactionRepo) ListPendingFinality(ctx context.Context, limit int) ([
 	}
 	var rows []models.Transaction
 	err := r.DB().WithContext(ctx).
-		Where("wallet_id IS NOT NULL").
-		Where("(status = ? OR (status = ? AND finalized_at IS NULL))", models.TransactionStatusPendingConfirmation, models.TransactionStatusConfirmed).
-		Order("created_at ASC").
+		Where(ne("wallet_id", nil)).
+		Where(clause.Or(
+			eq("status", models.TransactionStatusPendingConfirmation),
+			clause.And(eq("status", models.TransactionStatusConfirmed), eq("finalized_at", nil)),
+		)).
+		Order(asc("created_at")).
 		Limit(limit).
 		Find(&rows).Error
 	return rows, err
@@ -1247,14 +1248,13 @@ func (r *TransactionRepo) ListPendingWebhooks(ctx context.Context, limit int) ([
 	lockUntil := now.Add(2 * time.Minute)
 	err := r.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
-			Where("wallet_id IS NOT NULL").
-			Joins("JOIN domains ON domains.id = transactions.domain_id").
+			Where(ne("wallet_id", nil)).
 			Scopes(whereConfiguredDomainNotificationTarget).
-			Where("status IN ?", []string{models.TransactionStatusConfirmed, models.TransactionStatusReorged}).
-			Where("webhook_sent_at IS NULL").
-			Where("webhook_attempts < ?", webhookMaxAttempts()).
-			Where("webhook_locked_until IS NULL OR webhook_locked_until < ?", now).
-			Order("transactions.created_at ASC").
+			Where(in("status", []string{models.TransactionStatusConfirmed, models.TransactionStatusReorged})).
+			Where(eq("webhook_sent_at", nil)).
+			Where(lt("webhook_attempts", webhookMaxAttempts())).
+			Where(clause.Or(eq("webhook_locked_until", nil), lt("webhook_locked_until", now))).
+			Order(asc("transactions.created_at")).
 			Limit(limit).
 			Find(&transactions).Error; err != nil {
 			return err
@@ -1267,7 +1267,7 @@ func (r *TransactionRepo) ListPendingWebhooks(ctx context.Context, limit int) ([
 			ids = append(ids, row.ID)
 		}
 		return tx.Model(&models.Transaction{}).
-			Where("id IN ?", ids).
+			Where(in("id", ids)).
 			Update("webhook_locked_until", &lockUntil).Error
 	})
 	return transactions, err
@@ -1280,8 +1280,8 @@ func (r *TransactionRepo) ListByMerchant(ctx context.Context, merchantID uuid.UU
 
 	var transactions []models.Transaction
 	err := r.DB().WithContext(ctx).
-		Where("merchant_id = ?", merchantID).
-		Order("created_at DESC").
+		Where(eq("merchant_id", merchantID)).
+		Order(desc("created_at")).
 		Limit(limit).
 		Find(&transactions).Error
 	return transactions, err
@@ -1294,13 +1294,13 @@ func (r *TransactionRepo) ListByMerchantPage(ctx context.Context, merchantID uui
 	if limit < 1 || limit > 200 {
 		limit = 20
 	}
-	q := r.DB().WithContext(ctx).Model(&models.Transaction{}).Where("merchant_id = ?", merchantID)
+	q := r.DB().WithContext(ctx).Model(&models.Transaction{}).Where(eq("merchant_id", merchantID))
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	var transactions []models.Transaction
-	err := q.Order("created_at DESC").
+	err := q.Order(desc("created_at")).
 		Limit(limit).Offset((page - 1) * limit).
 		Find(&transactions).Error
 	return transactions, total, err
@@ -1312,7 +1312,7 @@ func (r *TransactionRepo) List(ctx context.Context, limit int) ([]models.Transac
 	}
 	var transactions []models.Transaction
 	err := r.DB().WithContext(ctx).
-		Order("created_at DESC").
+		Order(desc("created_at")).
 		Limit(limit).
 		Find(&transactions).Error
 	return transactions, err
@@ -1333,20 +1333,20 @@ func (r *TransactionRepo) ListPageFiltered(ctx context.Context, page, limit int,
 	}
 	q := r.DB().WithContext(ctx).Model(&models.Transaction{})
 	if from != "" {
-		q = q.Where("LOWER(from_address) = LOWER(?)", from)
+		q = q.Where(lowerEq("from_address", strings.ToLower(from)))
 	}
 	if to != "" {
-		q = q.Where("LOWER(to_address) = LOWER(?)", to)
+		q = q.Where(lowerEq("to_address", strings.ToLower(to)))
 	}
 	if hash != "" {
-		q = q.Where("LOWER(hash) = LOWER(?)", hash)
+		q = q.Where(lowerEq("hash", strings.ToLower(hash)))
 	}
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	var rows []models.Transaction
-	err := q.Order("created_at DESC").
+	err := q.Order(desc("created_at")).
 		Limit(limit).Offset((page - 1) * limit).
 		Find(&rows).Error
 	return rows, total, err
@@ -1366,119 +1366,73 @@ type WalletLockedRow struct {
 	Locked   string
 }
 
+// Check textual amounts before aggregating. This also excludes zero (including
+// padded zeroes) and avoids trying to cast malformed historical data to numeric.
+func confirmedDeposits(db *gorm.DB) *gorm.DB {
+	return db.Model(&models.Transaction{}).
+		Where(ne("wallet_id", nil)).
+		Where(eq("status", models.TransactionStatusConfirmed)).
+		Where(matchesPattern("amount", "^0*[1-9][0-9]*$"))
+}
+
 func (r *TransactionRepo) AllWalletDeposits(ctx context.Context) ([]WalletBalanceRow, error) {
 	var rows []WalletBalanceRow
-	err := r.DB().WithContext(ctx).Raw(`
-		SELECT wallet_id,
-		       chain_id,
-		       symbol,
-		       decimals,
-		       SUM(amount::numeric)::text AS deposited,
-		       COUNT(*) AS tx_count
-		FROM transactions
-		WHERE wallet_id IS NOT NULL
-		  AND status = 'confirmed'
-		  AND amount ~ '^[0-9]+$'
-		  AND amount::numeric > 0
-		GROUP BY wallet_id, chain_id, symbol, decimals
-		ORDER BY wallet_id, chain_id, symbol
-	`).Scan(&rows).Error
+	err := confirmedDeposits(r.DB().WithContext(ctx)).
+		Clauses(project(field("wallet_id"), field("chain_id"), field("symbol"), field("decimals"),
+			sumNumeric("amount", "deposited"), rowCount("tx_count"))).
+		Group("wallet_id").Group("chain_id").Group("symbol").Group("decimals").
+		Order(asc("wallet_id")).Order(asc("chain_id")).Order(asc("symbol")).Order(asc("decimals")).
+		Find(&rows).Error
 	return rows, err
 }
 
 func (r *TransactionRepo) MerchantDepositSummary(ctx context.Context, merchantID uuid.UUID) ([]models.DepositSummary, error) {
-	var summaries []models.DepositSummary
-	err := r.DB().WithContext(ctx).Raw(`
-		SELECT
-			chain_id,
-			token,
-			symbol,
-			decimals,
-			SUM(amount::numeric)::text AS amount_raw,
-			COUNT(*) AS transaction_count,
-			COUNT(DISTINCT user_id) AS user_count,
-			MIN(created_at) AS first_deposit_at,
-			MAX(created_at) AS last_deposit_at
-		FROM transactions
-		WHERE merchant_id = ?
-			AND wallet_id IS NOT NULL
-			AND status = ?
-			AND amount ~ '^[0-9]+$'
-			AND amount::numeric > 0
-		GROUP BY chain_id, token, symbol, decimals
-		ORDER BY chain_id ASC, symbol ASC
-	`, merchantID, "confirmed").Scan(&summaries).Error
-	return summaries, err
+	query := confirmedDeposits(r.DB().WithContext(ctx)).Where(eq("merchant_id", merchantID))
+	return depositSummary(query, false, false)
 }
 
 func (r *TransactionRepo) DomainDepositSummary(params types.DepositSummaryParams) ([]models.DepositSummary, error) {
 	if err := params.Validate(); err != nil {
 		return nil, err
 	}
-
-	selectParts := []string{
-		"domain_id",
-		"chain_id",
-		"token",
-		"symbol",
-		"decimals",
-		"SUM(amount::numeric)::text AS amount_raw",
-		"COUNT(*) AS transaction_count",
-		"COUNT(DISTINCT user_id) AS user_count",
-		"MIN(created_at) AS first_deposit_at",
-		"MAX(created_at) AS last_deposit_at",
-	}
-	groupParts := []string{"domain_id", "chain_id", "token", "symbol", "decimals"}
-	orderParts := []string{"chain_id ASC", "symbol ASC"}
-
-	if params.ShouldGroupByUser() {
-		selectParts = append([]string{"product_id", "user_id"}, selectParts...)
-		groupParts = append([]string{"product_id", "user_id"}, groupParts...)
-		orderParts = append(orderParts, "product_id ASC", "user_id ASC")
-	}
-
-	whereParts := []string{
-		"domain_id = ?",
-		"wallet_id IS NOT NULL",
-		"status = ?",
-		"amount ~ '^[0-9]+$'",
-		"amount::numeric > 0",
-	}
-	args := []interface{}{*params.DomainID, "confirmed"}
-
+	query := confirmedDeposits(r.DB().WithContext(params.Context)).Where(eq("domain_id", *params.DomainID))
 	if params.MerchantID != nil {
-		whereParts = append(whereParts, "merchant_id = ?")
-		args = append(args, *params.MerchantID)
+		query = query.Where(eq("merchant_id", *params.MerchantID))
 	}
 	if params.ProductID != nil {
-		whereParts = append(whereParts, "product_id = ?")
-		args = append(args, *params.ProductID)
+		query = query.Where(eq("product_id", *params.ProductID))
 	}
 	if params.UserID != nil {
-		whereParts = append(whereParts, "user_id = ?")
-		args = append(args, *params.UserID)
+		query = query.Where(eq("user_id", *params.UserID))
 	}
 	if params.ChainID != nil {
-		whereParts = append(whereParts, "chain_id = ?")
-		args = append(args, *params.ChainID)
+		query = query.Where(eq("chain_id", *params.ChainID))
 	}
 	if params.Symbol != nil {
-		whereParts = append(whereParts, "LOWER(symbol) = LOWER(?)")
-		args = append(args, *params.Symbol)
+		query = query.Where(lowerEq("symbol", strings.ToLower(*params.Symbol)))
 	}
+	return depositSummary(query, true, params.ShouldGroupByUser())
+}
 
-	query := fmt.Sprintf(
-		"SELECT %s FROM transactions WHERE %s GROUP BY %s ORDER BY %s",
-		strings.Join(selectParts, ", "),
-		strings.Join(whereParts, " AND "),
-		strings.Join(groupParts, ", "),
-		strings.Join(orderParts, ", "),
-	)
-
+func depositSummary(query *gorm.DB, byDomain, byUser bool) ([]models.DepositSummary, error) {
+	groups := []string{"chain_id", "token", "symbol", "decimals"}
+	query = query.Order(asc("chain_id")).Order(asc("symbol"))
+	if byDomain {
+		groups = append(groups, "domain_id")
+	}
+	if byUser {
+		groups = append(groups, "product_id", "user_id")
+		query = query.Order(asc("product_id")).Order(asc("user_id"))
+	}
+	projection := []clause.Expression{
+		sumNumeric("amount", "amount_raw"), rowCount("transaction_count"), countDistinct("user_id", "user_count"),
+		minColumn("created_at", "first_deposit_at"), maxColumn("created_at", "last_deposit_at"),
+	}
+	for _, name := range groups {
+		projection = append(projection, field(name))
+		query = query.Group(name)
+	}
 	var summaries []models.DepositSummary
-	if err := r.DB().WithContext(params.Context).Raw(query, args...).Scan(&summaries).Error; err != nil {
-		return nil, err
-	}
-
-	return summaries, nil
+	err := query.Clauses(project(projection...)).Order(asc("token")).Order(asc("decimals")).Find(&summaries).Error
+	return summaries, err
 }

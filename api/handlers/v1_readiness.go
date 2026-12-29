@@ -93,10 +93,12 @@ func v1RunReadinessChecks(ctx context.Context, deps V1APIDeps) []types.V1Readine
 
 	if deps.DomainRepo == nil || deps.DomainRepo.DB() == nil {
 		add("database", false, "", errors.New("database is not configured"))
-	} else if err := deps.DomainRepo.DB().WithContext(ctx).Exec("SELECT 1").Error; err != nil {
+	} else if pool, err := deps.DomainRepo.DB().DB(); err != nil {
+		add("database", false, "", err)
+	} else if err := pool.PingContext(ctx); err != nil {
 		add("database", false, "", err)
 	} else {
-		add("database", true, "database query succeeded", nil)
+		add("database", true, "database ping succeeded", nil)
 	}
 
 	migrationOK, migrationDetails, migrationErr := v1MigrationStrategyReadiness()

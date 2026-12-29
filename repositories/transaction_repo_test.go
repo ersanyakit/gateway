@@ -19,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func TestTransactionUniqueHashIncludesChainHashAndLogIndex(t *testing.T) {
@@ -341,7 +342,7 @@ func TestTransactionRepoReorgsFinalizedTransactionWhenBlockIdentityChanges(t *te
 	}
 
 	var corrected models.Transaction
-	if err := db.WithContext(ctx).First(&corrected, "id = ?", oldTx.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&corrected, eq("id", oldTx.ID)).Error; err != nil {
 		t.Fatalf("load corrected transaction: %v", err)
 	}
 	if corrected.Status != models.TransactionStatusPendingConfirmation {
@@ -351,10 +352,10 @@ func TestTransactionRepoReorgsFinalizedTransactionWhenBlockIdentityChanges(t *te
 		!strings.HasPrefix(corrected.CorrectionReason, transactionReappearanceMarkerPrefix) {
 		t.Fatalf("correction metadata = %#v", corrected)
 	}
-	requireTransactionRepoCount(t, db, &models.ReconciliationJob{}, "chain_id = ? AND from_block = ? AND to_block = ?", []any{constants.Ethereum, int64(100), int64(100)}, 1)
-	requireTransactionRepoCount(t, db, &models.MoneyEventOutbox{}, "aggregate_id = ? AND event_type = ?", []any{oldTx.ID.String(), constants.WebhookEventTransactionReorged}, 1)
-	requireTransactionRepoCount(t, db, &models.MoneyEventOutbox{}, "aggregate_id = ? AND event_type = ?", []any{oldTx.ID.String(), constants.WebhookEventTransactionRestored}, 0)
-	requireTransactionRepoCount(t, db, &models.LedgerEntry{}, "transaction_unique_hash = ? AND description LIKE ?", []any{oldTx.UniqueHash, "Canonical reappearance restoration%"}, 0)
+	requireTransactionRepoCount(t, db, &models.ReconciliationJob{}, 1, clause.And(eq("chain_id", constants.Ethereum), eq("from_block", int64(100)), eq("to_block", int64(100))))
+	requireTransactionRepoCount(t, db, &models.MoneyEventOutbox{}, 1, clause.And(eq("aggregate_id", oldTx.ID.String()), eq("event_type", constants.WebhookEventTransactionReorged)))
+	requireTransactionRepoCount(t, db, &models.MoneyEventOutbox{}, 0, clause.And(eq("aggregate_id", oldTx.ID.String()), eq("event_type", constants.WebhookEventTransactionRestored)))
+	requireTransactionRepoCount(t, db, &models.LedgerEntry{}, 0, clause.And(eq("transaction_unique_hash", oldTx.UniqueHash), clause.Like{Column: column("description"), Value: "Canonical reappearance restoration%"}))
 
 	finalized, err := NewTransactionRepo(db).MarkFinality(ctx, oldTx.UniqueHash, 12, 12, true)
 	if err != nil {
@@ -364,8 +365,8 @@ func TestTransactionRepoReorgsFinalizedTransactionWhenBlockIdentityChanges(t *te
 		t.Fatalf("finalized reappearance = %#v", finalized)
 	}
 	firstFinalizedAt := *finalized.FinalizedAt
-	requireTransactionRepoCount(t, db, &models.MoneyEventOutbox{}, "aggregate_id = ? AND event_type = ?", []any{oldTx.ID.String(), constants.WebhookEventTransactionRestored}, 1)
-	requireTransactionRepoCount(t, db, &models.LedgerEntry{}, "transaction_unique_hash = ? AND description LIKE ?", []any{oldTx.UniqueHash, "Canonical reappearance restoration%"}, 2)
+	requireTransactionRepoCount(t, db, &models.MoneyEventOutbox{}, 1, clause.And(eq("aggregate_id", oldTx.ID.String()), eq("event_type", constants.WebhookEventTransactionRestored)))
+	requireTransactionRepoCount(t, db, &models.LedgerEntry{}, 2, clause.And(eq("transaction_unique_hash", oldTx.UniqueHash), clause.Like{Column: column("description"), Value: "Canonical reappearance restoration%"}))
 	repeated, err := NewTransactionRepo(db).MarkFinality(ctx, oldTx.UniqueHash, 13, 12, true)
 	if err != nil {
 		t.Fatalf("repeat reappearance finality: %v", err)
@@ -373,8 +374,8 @@ func TestTransactionRepoReorgsFinalizedTransactionWhenBlockIdentityChanges(t *te
 	if repeated.FinalizedAt == nil || !repeated.FinalizedAt.Equal(firstFinalizedAt) || repeated.EventType != constants.WebhookEventTransactionRestored {
 		t.Fatalf("repeat finality mutated immutable projection: first=%s repeated=%#v", firstFinalizedAt, repeated)
 	}
-	requireTransactionRepoCount(t, db, &models.MoneyEventOutbox{}, "aggregate_id = ? AND event_type = ?", []any{oldTx.ID.String(), constants.WebhookEventTransactionRestored}, 1)
-	requireTransactionRepoCount(t, db, &models.LedgerEntry{}, "transaction_unique_hash = ? AND description LIKE ?", []any{oldTx.UniqueHash, "Canonical reappearance restoration%"}, 2)
+	requireTransactionRepoCount(t, db, &models.MoneyEventOutbox{}, 1, clause.And(eq("aggregate_id", oldTx.ID.String()), eq("event_type", constants.WebhookEventTransactionRestored)))
+	requireTransactionRepoCount(t, db, &models.LedgerEntry{}, 2, clause.And(eq("transaction_unique_hash", oldTx.UniqueHash), clause.Like{Column: column("description"), Value: "Canonical reappearance restoration%"}))
 }
 
 func TestTransactionRepoReorgCorrectionIsAtomicAndIdempotent(t *testing.T) {
@@ -573,7 +574,7 @@ func TestTransactionRepoReorgCorrectionIsAtomicAndIdempotent(t *testing.T) {
 	}
 
 	var correctedTx models.Transaction
-	if err := db.WithContext(ctx).First(&correctedTx, "id = ?", oldOne.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&correctedTx, eq("id", oldOne.ID)).Error; err != nil {
 		t.Fatalf("load corrected transaction: %v", err)
 	}
 	if correctedTx.Status != models.TransactionStatusReorged || correctedTx.EventType != constants.WebhookEventTransactionReorged {
@@ -587,7 +588,7 @@ func TestTransactionRepoReorgCorrectionIsAtomicAndIdempotent(t *testing.T) {
 	}
 
 	var correctedFact models.ChainFact
-	if err := db.WithContext(ctx).First(&correctedFact, "event_id = ?", fact.EventID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&correctedFact, eq("event_id", fact.EventID)).Error; err != nil {
 		t.Fatalf("load corrected chain fact: %v", err)
 	}
 	if correctedFact.Status != models.ChainFactStatusReorged || correctedFact.ReorgedAt == nil || correctedFact.CorrectionReason == "" {
@@ -595,18 +596,18 @@ func TestTransactionRepoReorgCorrectionIsAtomicAndIdempotent(t *testing.T) {
 	}
 
 	var correctedDeposit models.Deposit
-	if err := db.WithContext(ctx).First(&correctedDeposit, "id = ?", deposit.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&correctedDeposit, eq("id", deposit.ID)).Error; err != nil {
 		t.Fatalf("load corrected deposit: %v", err)
 	}
 	if correctedDeposit.Status != models.DepositStatusReorged || correctedDeposit.ReorgedAt == nil || correctedDeposit.CorrectionReason == "" {
 		t.Fatalf("deposit correction state = %#v", correctedDeposit)
 	}
 
-	requireLedgerCount(t, db, 2, "entry_type = ? AND transaction_unique_hash = ?", models.LedgerEntryTypeReorgReversal, oldOne.UniqueHash)
-	requireLedgerCount(t, db, 2, "transaction_unique_hash = ? AND status = ? AND entry_type = ?", oldOne.UniqueHash, models.LedgerStatusPosted, models.LedgerEntryTypeDepositAvailable)
+	requireLedgerCount(t, db, 2, clause.And(eq("entry_type", models.LedgerEntryTypeReorgReversal), eq("transaction_unique_hash", oldOne.UniqueHash)))
+	requireLedgerCount(t, db, 2, clause.And(eq("transaction_unique_hash", oldOne.UniqueHash), eq("status", models.LedgerStatusPosted), eq("entry_type", models.LedgerEntryTypeDepositAvailable)))
 
 	var correctedSession models.PaymentSession
-	if err := db.WithContext(ctx).First(&correctedSession, "id = ?", session.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&correctedSession, eq("id", session.ID)).Error; err != nil {
 		t.Fatalf("load corrected payment session: %v", err)
 	}
 	if correctedSession.Status != models.PaymentStatusFailed || correctedSession.WebhookEvent != constants.WebhookEventPaymentFailed || correctedSession.PaidAt != nil || correctedSession.ConfirmedAt != nil {
@@ -617,14 +618,14 @@ func TestTransactionRepoReorgCorrectionIsAtomicAndIdempotent(t *testing.T) {
 	}
 
 	var blockedSweep models.SweepJob
-	if err := db.WithContext(ctx).First(&blockedSweep, "id = ?", deadLetterCandidate.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&blockedSweep, eq("id", deadLetterCandidate.ID)).Error; err != nil {
 		t.Fatalf("load blocked sweep: %v", err)
 	}
 	if blockedSweep.Status != models.SweepJobStatusDeadLetter || blockedSweep.NextRunAt != nil || blockedSweep.LockedUntil != nil {
 		t.Fatalf("blocked sweep state = %#v", blockedSweep)
 	}
 	var alreadySucceeded models.SweepJob
-	if err := db.WithContext(ctx).First(&alreadySucceeded, "id = ?", succeededSweep.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&alreadySucceeded, eq("id", succeededSweep.ID)).Error; err != nil {
 		t.Fatalf("load succeeded sweep: %v", err)
 	}
 	if alreadySucceeded.Status != models.SweepJobStatusDeadLetter ||
@@ -634,22 +635,22 @@ func TestTransactionRepoReorgCorrectionIsAtomicAndIdempotent(t *testing.T) {
 		alreadySucceeded.NextRunAt != nil || alreadySucceeded.LockedUntil != nil {
 		t.Fatalf("succeeded sweep should route to reconciliation without blind retry: %#v", alreadySucceeded)
 	}
-	requireTransactionRepoCount(t, db, &models.MoneyEventOutbox{}, "event_id = ?", []any{deadLetterCandidate.ID.String() + ":" + constants.WebhookEventSweepDeadLetteredV1}, 1)
-	requireTransactionRepoCount(t, db, &models.MoneyEventOutbox{}, "event_id = ?", []any{succeededSweep.ID.String() + ":" + constants.WebhookEventSweepDeadLetteredV1}, 1)
+	requireTransactionRepoCount(t, db, &models.MoneyEventOutbox{}, 1, eq("event_id", deadLetterCandidate.ID.String()+":"+constants.WebhookEventSweepDeadLetteredV1))
+	requireTransactionRepoCount(t, db, &models.MoneyEventOutbox{}, 1, eq("event_id", succeededSweep.ID.String()+":"+constants.WebhookEventSweepDeadLetteredV1))
 
 	reason := transactionReorgReason("reorg_detected", constants.Ethereum, "100")
-	requireTransactionRepoCount(t, db, &models.ReconciliationJob{}, "chain_id = ? AND from_block = ? AND to_block = ? AND reason = ?", []any{constants.Ethereum, int64(100), int64(100), reason}, 1)
-	requireLedgerCount(t, db, 2, "entry_type = ? AND transaction_unique_hash = ?", models.LedgerEntryTypeReorgReversal, oldOne.UniqueHash)
+	requireTransactionRepoCount(t, db, &models.ReconciliationJob{}, 1, clause.And(eq("chain_id", constants.Ethereum), eq("from_block", int64(100)), eq("to_block", int64(100)), eq("reason", reason)))
+	requireLedgerCount(t, db, 2, clause.And(eq("entry_type", models.LedgerEntryTypeReorgReversal), eq("transaction_unique_hash", oldOne.UniqueHash)))
 
 	var correctedBlock models.Block
-	if err := db.WithContext(ctx).First(&correctedBlock, "hash = ?", oldBlock.Hash).Error; err != nil {
+	if err := db.WithContext(ctx).First(&correctedBlock, eq("hash", oldBlock.Hash)).Error; err != nil {
 		t.Fatalf("load corrected old block: %v", err)
 	}
 	if correctedBlock.Canonical || correctedBlock.Status != models.BlockStatusReorged || correctedBlock.ReorgedAt == nil || correctedBlock.SupersededByHash != "0xnew-block" {
 		t.Fatalf("old block correction state = %#v", correctedBlock)
 	}
 	var canonicalBlock models.Block
-	if err := db.WithContext(ctx).First(&canonicalBlock, "hash = ?", "0xnew-block").Error; err != nil {
+	if err := db.WithContext(ctx).First(&canonicalBlock, eq("hash", "0xnew-block")).Error; err != nil {
 		t.Fatalf("load new canonical block: %v", err)
 	}
 	if !canonicalBlock.Canonical || canonicalBlock.Status != models.BlockStatusCanonical || canonicalBlock.ReorgedAt != nil || canonicalBlock.Number != 100 {
@@ -737,7 +738,7 @@ func TestTransactionRepoSameHeightCanonicalReplacementReorgsOldTransactionAndOrp
 	var orphanTransactionCount int64
 	if err := db.WithContext(ctx).
 		Model(&models.Transaction{}).
-		Where("chain_id = ? AND hash = ?", orphanFact.ChainID, orphanFact.TxHash).
+		Where(clause.And(eq("chain_id", orphanFact.ChainID), eq("hash", orphanFact.TxHash))).
 		Count(&orphanTransactionCount).Error; err != nil {
 		t.Fatalf("count orphan fact transactions: %v", err)
 	}
@@ -754,7 +755,7 @@ func TestTransactionRepoSameHeightCanonicalReplacementReorgsOldTransactionAndOrp
 	var replacementTransactionCount int64
 	if err := db.WithContext(ctx).
 		Model(&models.Transaction{}).
-		Where("chain_id = ? AND block_hash = ?", constants.Ethereum, replacementHash).
+		Where(clause.And(eq("chain_id", constants.Ethereum), eq("block_hash", replacementHash))).
 		Count(&replacementTransactionCount).Error; err != nil {
 		t.Fatalf("count replacement-block transactions: %v", err)
 	}
@@ -763,7 +764,7 @@ func TestTransactionRepoSameHeightCanonicalReplacementReorgsOldTransactionAndOrp
 	}
 
 	var correctedTx models.Transaction
-	if err := db.WithContext(ctx).First(&correctedTx, "id = ?", oldTx.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&correctedTx, eq("id", oldTx.ID)).Error; err != nil {
 		t.Fatalf("load corrected old transaction: %v", err)
 	}
 	expectedReason := transactionReorgReason("reorg_detected", constants.Ethereum, "100")
@@ -775,7 +776,7 @@ func TestTransactionRepoSameHeightCanonicalReplacementReorgsOldTransactionAndOrp
 	}
 
 	var correctedFact models.ChainFact
-	if err := db.WithContext(ctx).First(&correctedFact, "id = ?", orphanFact.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&correctedFact, eq("id", orphanFact.ID)).Error; err != nil {
 		t.Fatalf("load corrected orphan chain fact: %v", err)
 	}
 	if correctedFact.Status != models.ChainFactStatusReorged || correctedFact.ReorgedAt == nil || correctedFact.CorrectionReason != expectedReason {
@@ -783,14 +784,14 @@ func TestTransactionRepoSameHeightCanonicalReplacementReorgsOldTransactionAndOrp
 	}
 
 	var correctedOldBlock models.Block
-	if err := db.WithContext(ctx).First(&correctedOldBlock, "id = ?", oldBlock.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&correctedOldBlock, eq("id", oldBlock.ID)).Error; err != nil {
 		t.Fatalf("load replaced canonical block: %v", err)
 	}
 	if correctedOldBlock.Canonical || correctedOldBlock.Status != models.BlockStatusReorged || correctedOldBlock.ReorgedAt == nil || correctedOldBlock.SupersededByHash != replacementHash {
 		t.Fatalf("old canonical block replacement state = %#v", correctedOldBlock)
 	}
 	var replacementBlock models.Block
-	if err := db.WithContext(ctx).First(&replacementBlock, "chain_id = ? AND hash = ?", constants.Ethereum, replacementHash).Error; err != nil {
+	if err := db.WithContext(ctx).First(&replacementBlock, clause.And(eq("chain_id", constants.Ethereum), eq("hash", replacementHash))).Error; err != nil {
 		t.Fatalf("load replacement canonical block: %v", err)
 	}
 	if !replacementBlock.Canonical || replacementBlock.Status != models.BlockStatusCanonical || replacementBlock.Number != oldBlock.Number {
@@ -819,7 +820,7 @@ func TestTransactionRepoAuthoritativeObservationRepairsTransactionsAfterBlockRow
 	if err := db.Create(&discardedBlock).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Model(&models.Block{}).Where("id = ?", discardedBlock.ID).Update("canonical", false).Error; err != nil {
+	if err := db.Model(&models.Block{}).Where(eq("id", discardedBlock.ID)).Update("canonical", false).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&models.Block{
@@ -840,7 +841,7 @@ func TestTransactionRepoAuthoritativeObservationRepairsTransactionsAfterBlockRow
 		t.Fatalf("observe already-deduplicated canonical block: %v", err)
 	}
 	var repaired models.Transaction
-	if err := db.First(&repaired, "id = ?", orphan.ID).Error; err != nil {
+	if err := db.First(&repaired, eq("id", orphan.ID)).Error; err != nil {
 		t.Fatal(err)
 	}
 	if repaired.Status != models.TransactionStatusReorged || repaired.ReorgedAt == nil {
@@ -930,7 +931,7 @@ func TestTransactionRepoParentHashMismatchReorgsCanonicalBlockRange(t *testing.T
 
 	for _, oldTx := range []models.Transaction{parentTx, childTx} {
 		var corrected models.Transaction
-		if err := db.WithContext(ctx).First(&corrected, "id = ?", oldTx.ID).Error; err != nil {
+		if err := db.WithContext(ctx).First(&corrected, eq("id", oldTx.ID)).Error; err != nil {
 			t.Fatalf("load corrected tx %s: %v", oldTx.UniqueHash, err)
 		}
 		if corrected.Status != models.TransactionStatusReorged || corrected.EventType != constants.WebhookEventTransactionReorged || corrected.ReorgedAt == nil {
@@ -943,7 +944,7 @@ func TestTransactionRepoParentHashMismatchReorgsCanonicalBlockRange(t *testing.T
 
 	for _, oldBlock := range []models.Block{parentBlock, childBlock} {
 		var correctedBlock models.Block
-		if err := db.WithContext(ctx).First(&correctedBlock, "id = ?", oldBlock.ID).Error; err != nil {
+		if err := db.WithContext(ctx).First(&correctedBlock, eq("id", oldBlock.ID)).Error; err != nil {
 			t.Fatalf("load corrected block %s: %v", oldBlock.Hash, err)
 		}
 		if correctedBlock.Canonical || correctedBlock.Status != models.BlockStatusReorged || correctedBlock.ReorgedAt == nil || correctedBlock.SupersededByHash != "0xnew-parent" {
@@ -951,7 +952,7 @@ func TestTransactionRepoParentHashMismatchReorgsCanonicalBlockRange(t *testing.T
 		}
 	}
 	var newBlock models.Block
-	if err := db.WithContext(ctx).First(&newBlock, "hash = ?", "0xnew-child").Error; err != nil {
+	if err := db.WithContext(ctx).First(&newBlock, eq("hash", "0xnew-child")).Error; err != nil {
 		t.Fatalf("load new child block: %v", err)
 	}
 	if !newBlock.Canonical || newBlock.Status != models.BlockStatusCanonical || newBlock.ParentHash != "0xnew-parent" || newBlock.Number != 101 {
@@ -959,7 +960,7 @@ func TestTransactionRepoParentHashMismatchReorgsCanonicalBlockRange(t *testing.T
 	}
 
 	reason := transactionReorgReason("parent_mismatch", constants.Ethereum, "100")
-	requireTransactionRepoCount(t, db, &models.ReconciliationJob{}, "chain_id = ? AND from_block = ? AND to_block = ? AND reason = ?", []any{constants.Ethereum, int64(100), int64(101), reason}, 1)
+	requireTransactionRepoCount(t, db, &models.ReconciliationJob{}, 1, clause.And(eq("chain_id", constants.Ethereum), eq("from_block", int64(100)), eq("to_block", int64(101)), eq("reason", reason)))
 }
 
 func TestTransactionRepoConcurrentObserversLeaveOneCanonicalBlockPerHeight(t *testing.T) {
@@ -995,7 +996,7 @@ func TestTransactionRepoConcurrentObserversLeaveOneCanonicalBlockPerHeight(t *te
 		}
 	}
 	var canonical []models.Block
-	if err := db.Where("chain_id = ? AND number = ? AND canonical = ?", constants.Ethereum, height, true).Find(&canonical).Error; err != nil {
+	if err := db.Where(clause.And(eq("chain_id", constants.Ethereum), eq("number", height), eq("canonical", true))).Find(&canonical).Error; err != nil {
 		t.Fatal(err)
 	}
 	if len(canonical) != 1 {
@@ -1042,11 +1043,11 @@ func TestTransactionRepoMarkFinalityPersistsDetectedEventInSameTransaction(t *te
 		t.Fatal(err)
 	}
 	eventID := webhooksvc.TransactionEventID(*finalized)
-	requireTransactionRepoCount(t, db, &models.MoneyEventOutbox{}, "event_id = ?", []any{eventID}, 1)
+	requireTransactionRepoCount(t, db, &models.MoneyEventOutbox{}, 1, eq("event_id", eventID))
 	if _, err := repo.MarkFinality(context.Background(), txModel.UniqueHash, 13, 12, true); err != nil {
 		t.Fatal(err)
 	}
-	requireTransactionRepoCount(t, db, &models.MoneyEventOutbox{}, "event_id = ?", []any{eventID}, 1)
+	requireTransactionRepoCount(t, db, &models.MoneyEventOutbox{}, 1, eq("event_id", eventID))
 }
 
 func TestTransactionRepoMarkFinalityCanonicalizesUnknownHistoricalEventType(t *testing.T) {
@@ -1074,7 +1075,7 @@ func TestTransactionRepoMarkFinalityCanonicalizesUnknownHistoricalEventType(t *t
 		t.Fatal(err)
 	}
 	var event models.MoneyEventOutbox
-	if err := db.First(&event, "aggregate_type = ? AND aggregate_id = ?", "transaction", finalized.ID.String()).Error; err != nil {
+	if err := db.First(&event, clause.And(eq("aggregate_type", "transaction"), eq("aggregate_id", finalized.ID.String()))).Error; err != nil {
 		t.Fatal(err)
 	}
 	if event.EventType != constants.WebhookEventTransactionDetected {
@@ -1186,14 +1187,14 @@ func transactionReorgTestDeposit(fact models.ChainFact, uniqueHash string, merch
 	}
 }
 
-func requireTransactionRepoCount(t *testing.T, db *gorm.DB, model any, query string, args []any, want int64) {
+func requireTransactionRepoCount(t *testing.T, db *gorm.DB, model any, want int64, filter clause.Expression) {
 	t.Helper()
 	var count int64
-	if err := db.Model(model).Where(query, args...).Count(&count).Error; err != nil {
-		t.Fatalf("count %s: %v", query, err)
+	if err := db.Model(model).Where(filter).Count(&count).Error; err != nil {
+		t.Fatalf("count %T: %v", model, err)
 	}
 	if count != want {
-		t.Fatalf("count %s args=%v = %d, want %d", query, args, count, want)
+		t.Fatalf("count %T filter=%v = %d, want %d", model, filter, count, want)
 	}
 }
 
@@ -1252,5 +1253,59 @@ func TestOwnedBlockDelayedEventCannotReplaceCanonicalEvidence(t *testing.T) {
 	}
 	if len(blocks) != 1 || blocks[0].Hash != "canonical" {
 		t.Fatalf("delayed event changed evidence: %+v", blocks)
+	}
+}
+
+func TestTransactionDepositSummariesAreExactScopedAndGrouped(t *testing.T) {
+	db := openMoneyEventOutboxPostgresTestDB(t)
+	if err := db.AutoMigrate(&models.Transaction{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	repo := NewTransactionRepo(db)
+	merchantID, domainID, walletID := uuid.New(), uuid.New(), uuid.New()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	var rows []models.Transaction
+	for i, amount := range []string{"100000000000000000000000000000001", "0002", "3", "0", "0000", "-1", "1.25", "invalid", "5", "6", "7"} {
+		key := fmt.Sprintf("summary-%d", i)
+		row := transactionReorgTestTx(merchantID, domainID, walletID, key, key, "wallet", now.Add(time.Duration(i)*time.Second))
+		row.Amount = amount
+		row.UserID = "alice"
+		rows = append(rows, row)
+	}
+	rows[2].UserID = "bob"
+	rows[8].Status = models.TransactionStatusReorged
+	rows[9].WalletID = nil
+	otherMerchant, otherDomain, otherWallet := uuid.New(), uuid.New(), uuid.New()
+	rows[10].MerchantID, rows[10].DomainID, rows[10].WalletID = &otherMerchant, &otherDomain, &otherWallet
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	const sum = "100000000000000000000000000000006"
+	totals, err := repo.MerchantDepositSummary(ctx, merchantID)
+	if err != nil || len(totals) != 1 || totals[0].AmountRaw != sum || totals[0].TransactionCount != 3 || totals[0].UserCount != 2 {
+		t.Fatalf("merchant summary = %#v, %v", totals, err)
+	}
+	if totals[0].FirstDepositAt == nil || !totals[0].FirstDepositAt.Equal(now) || totals[0].LastDepositAt == nil || !totals[0].LastDepositAt.Equal(now.Add(2*time.Second)) {
+		t.Fatalf("unexpected timestamp range: %#v", totals[0])
+	}
+	grouped, symbol, domain, merchant := true, "eTh", domainID.String(), merchantID.String()
+	params := types.DepositSummaryParams{Context: ctx, DomainID: &domain, MerchantID: &merchant, Symbol: &symbol, GroupByUser: &grouped}
+	users, err := repo.DomainDepositSummary(params)
+	if err != nil || len(users) != 2 || users[0].DomainID != domainID || users[0].UserID != "alice" || users[0].AmountRaw != "100000000000000000000000000000003" || users[1].UserID != "bob" || users[1].AmountRaw != "3" {
+		t.Fatalf("grouped summary = %#v, %v", users, err)
+	}
+	merchant = otherMerchant.String()
+	if result, err := repo.DomainDepositSummary(params); err != nil || len(result) != 0 {
+		t.Fatalf("mismatched tenant received summary = %#v, %v", result, err)
+	}
+	wallets, err := repo.AllWalletDeposits(ctx)
+	if err != nil || len(wallets) != 2 {
+		t.Fatalf("wallet summary = %#v, %v", wallets, err)
+	}
+	for _, balance := range wallets {
+		if balance.WalletID == walletID && (balance.Deposited != sum || balance.TxCount != 3) {
+			t.Fatalf("unexpected wallet amount: %#v", balance)
+		}
 	}
 }

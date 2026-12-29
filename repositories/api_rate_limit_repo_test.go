@@ -34,7 +34,7 @@ func TestAPIRateLimitRepoAllowsUntilSharedLimit(t *testing.T) {
 	}
 
 	if err := db.Model(&models.APIRateLimitCounter{}).
-		Where("key_hash = ?", "key-hash").
+		Where(eq("key_hash", "key-hash")).
 		Update("reset_at", time.Now().Add(-time.Minute)).Error; err != nil {
 		t.Fatalf("expire counter: %v", err)
 	}

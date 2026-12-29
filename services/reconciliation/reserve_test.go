@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"math/big"
-	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -13,10 +12,10 @@ import (
 	"core/models"
 	"core/repositories"
 
+	"core/services/dbmigrations/testdb"
 	"github.com/google/uuid"
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
+	"gorm.io/gorm/clause"
 )
 
 func TestParseBalanceComponents(t *testing.T) {
@@ -119,7 +118,7 @@ func TestReserveServiceOpenJobCreatesScopedReconciliation(t *testing.T) {
 	}
 
 	var job models.ReconciliationJob
-	if err := db.WithContext(ctx).First(&job, "merchant_id = ? AND resource_type = ?", merchantID, "reserve_balance").Error; err != nil {
+	if err := db.WithContext(ctx).First(&job, clause.And(clause.Eq{Column: "merchant_id", Value: merchantID}, clause.Eq{Column: "resource_type", Value: "reserve_balance"})).Error; err != nil {
 		t.Fatalf("load reserve reconciliation job: %v", err)
 	}
 	if job.Status != models.ReconciliationStatusOpen || job.ChainID != constants.Ethereum {
@@ -156,7 +155,7 @@ func TestReserveServiceOpenJobCreatesScopedReconciliation(t *testing.T) {
 	}
 
 	var count int64
-	if err := db.WithContext(ctx).Model(&models.ReconciliationJob{}).Where("scope_key = ?", job.ScopeKey).Count(&count).Error; err != nil {
+	if err := db.WithContext(ctx).Model(&models.ReconciliationJob{}).Where(clause.Eq{Column: "scope_key", Value: job.ScopeKey}).Count(&count).Error; err != nil {
 		t.Fatalf("count reserve reconciliation jobs: %v", err)
 	}
 	if count != 1 {
@@ -185,44 +184,5 @@ func openReserveReconciliationPostgresTestDB(t *testing.T) *gorm.DB {
 		t.Skip("set OUTBOX_TEST_DATABASE_URL to run reserve reconciliation Postgres tests")
 	}
 
-	adminDB, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatalf("open admin postgres db: %v", err)
-	}
-	if err := adminDB.Exec(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`).Error; err != nil {
-		t.Fatalf("enable uuid extension: %v", err)
-	}
-	schemaName := "reserve_reconciliation_test_" + strings.ReplaceAll(uuid.NewString(), "-", "_")
-	if err := adminDB.Exec(`CREATE SCHEMA "` + schemaName + `"`).Error; err != nil {
-		t.Fatalf("create schema %s: %v", schemaName, err)
-	}
-	if err := adminDB.Exec(
-		`CREATE FUNCTION "` + schemaName + `".uuid_generate_v4() RETURNS uuid LANGUAGE SQL VOLATILE PARALLEL SAFE AS 'SELECT public.uuid_generate_v4()'`,
-	).Error; err != nil {
-		t.Fatalf("create schema-local uuid function: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = adminDB.Exec(`DROP SCHEMA IF EXISTS "` + schemaName + `" CASCADE`).Error
-	})
-
-	db, err := gorm.Open(postgres.Open(reserveReconciliationPostgresDSNWithSearchPath(dsn, schemaName)), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatalf("open schema postgres db: %v", err)
-	}
-	return db
-}
-
-func reserveReconciliationPostgresDSNWithSearchPath(dsn string, schema string) string {
-	searchPath := schema
-	parsed, err := url.Parse(dsn)
-	if err != nil || parsed.Scheme == "" {
-		if strings.Contains(dsn, "search_path=") {
-			return dsn
-		}
-		return strings.TrimSpace(dsn) + " search_path=" + searchPath
-	}
-	query := parsed.Query()
-	query.Set("search_path", searchPath)
-	parsed.RawQuery = query.Encode()
-	return parsed.String()
+	return testdb.Open(t, dsn)
 }

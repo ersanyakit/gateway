@@ -8,7 +8,6 @@ import (
 	"log"
 	"math/big"
 	"net"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -801,6 +800,7 @@ func HandleV1WalletBalance(deps V1APIDeps) fiber.Handler {
 // @Failure 400 {object} types.V1ErrorResponse
 // @Failure 401 {object} types.V1ErrorResponse
 // @Failure 409 {object} types.V1ErrorResponse
+// @Failure 503 {object} types.V1ErrorResponse "Price or network temporarily unavailable"
 // @Router /api/v1/payment/create [post]
 func HandleV1PaymentCreate(deps V1APIDeps) fiber.Handler {
 	return handlePaymentCreate(PaymentHandlerDeps{
@@ -834,6 +834,7 @@ func HandleV1PaymentCreate(deps V1APIDeps) fiber.Handler {
 // @Failure 400 {object} types.V1ErrorResponse
 // @Failure 401 {object} types.V1ErrorResponse
 // @Failure 409 {object} types.V1ErrorResponse
+// @Failure 503 {object} types.V1ErrorResponse "Price or network temporarily unavailable"
 // @Router /api/v1/payment/white-label [post]
 func HandleV1PaymentWhiteLabel(deps V1APIDeps) fiber.Handler {
 	return HandleV1PaymentCreate(deps)
@@ -954,6 +955,10 @@ func HandleV1PaymentStaticAddressCreate(deps V1APIDeps) fiber.Handler {
 			return v1Err(c, fiber.StatusBadRequest, "product_id scope must be at most 128 characters")
 		}
 
+		scope, err = resolveLegacyStaticScope(c.Context(), deps.WalletRepo, deps.AssetRegistry, domain, userID, scope)
+		if err != nil {
+			return v1Err(c, fiber.StatusInternalServerError, "could not resolve existing deposit wallet")
+		}
 		wallet, err := v1CreateStaticAddressWallet(c.Context(), deps.WalletRepo, deps.Blockchains, domain, userID, scope)
 		if err != nil {
 			return v1Err(c, fiber.StatusInternalServerError, err.Error())
@@ -1001,7 +1006,13 @@ func HandleV1PaymentStaticAddressList(deps V1APIDeps) fiber.Handler {
 
 		items := make([]fiber.Map, 0, len(wallets))
 		for _, w := range wallets {
-			items = append(items, v1StaticWalletListItem(w))
+			item := v1StaticWalletListItem(w)
+			if scope, ok := parseStaticWalletProductScope(w.ProductID); ok && scope.Token != "" {
+				if token, unique := legacyStaticToken(deps.AssetRegistry, scope); unique {
+					item["token"] = token
+				}
+			}
+			items = append(items, item)
 		}
 		return v1OK(c, fiber.Map{
 			"wallets": items,
@@ -1044,9 +1055,13 @@ func HandleV1PaymentInfo(deps V1APIDeps) fiber.Handler {
 			return v1Err(c, fiber.StatusBadRequest, "track_id or order_id query param is required")
 		}
 
-		if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return v1Err(c, fiber.StatusNotFound, "payment not found")
 		}
+		if err != nil {
+			return v1Err(c, fiber.StatusInternalServerError, "failed to load payment")
+		}
+		c.Set("Cache-Control", "no-store")
 		return v1OK(c, v1PaymentResponse(*session))
 	}
 }
@@ -1055,11 +1070,22 @@ func HandleV1PaymentInfo(deps V1APIDeps) fiber.Handler {
 // @Summary Payment history
 // @Description Returns paginated payment session history for the authenticated API domain.
 // @Tags Payment
-// @Produce json
+// @Produce json,text/csv
 // @Security ApiKeyAuth
 // @Param page query int false "Page number" default(1)
 // @Param limit query int false "Items per page (max 100)" default(20)
+// @Param format query string false "CSV exports one page with X-Total-Count, X-Page and X-Limit headers" Enums(json,csv)
+// @Param sort query string false "Stable creation order" Enums(created_at_desc,created_at_asc)
+// @Param order_id query string false "Exact order ID"
+// @Param user_id query string false "Exact user ID"
+// @Param chain_id query int false "Selected blockchain, including 0 for Bitcoin"
+// @Param symbol query string false "Selected asset symbol"
+// @Param created_from query string false "Inclusive UTC date or RFC3339 timestamp"
+// @Param created_to query string false "Inclusive UTC date or exclusive RFC3339 timestamp"
+// @Param paid_from query string false "Inclusive UTC date or RFC3339 timestamp"
+// @Param paid_to query string false "Inclusive UTC date or exclusive RFC3339 timestamp"
 // @Param status query string false "Filter by status" Enums(pending,awaiting_payment,paid,expired,canceled,failed,underpaid,overpaid,partial_paid)
+// @Failure 400 {object} types.V1ErrorResponse
 // @Success 200 {object} types.V1PaymentHistoryResponse
 // @Failure 401 {object} types.V1ErrorResponse
 // @Router /api/v1/payment/history [get]
@@ -1070,24 +1096,35 @@ func HandleV1PaymentHistory(deps V1APIDeps) fiber.Handler {
 			return v1Err(c, fiber.StatusUnauthorized, err.Error())
 		}
 
-		page := v1QueryInt(c, "page", 1)
-		limit := v1QueryInt(c, "limit", 20)
-		if limit > 100 {
-			limit = 100
+		page, pageErr := strconv.Atoi(strings.TrimSpace(c.Query("page", "1")))
+		limit, limitErr := strconv.Atoi(strings.TrimSpace(c.Query("limit", "20")))
+		if pageErr != nil || page < 1 || limitErr != nil || limit < 1 {
+			return v1Err(c, fiber.StatusBadRequest, "invalid page or limit")
 		}
-		status := strings.TrimSpace(c.Query("status"))
-
-		sessions, total, err := deps.PaymentRepo.ListByDomainPage(c.Context(), domain.MerchantID, domain.ID, status, page, limit)
+		limit = min(limit, 100)
+		filter, err := paymentHistoryFilter(c)
+		if err != nil {
+			return v1Err(c, fiber.StatusBadRequest, err.Error())
+		}
+		format := strings.ToLower(strings.TrimSpace(c.Query("format")))
+		if format != "" && format != "json" && format != "csv" {
+			return v1Err(c, fiber.StatusBadRequest, "format must be json or csv")
+		}
+		sessions, total, err := deps.PaymentRepo.HistoryPage(c.Context(), domain.MerchantID, domain.ID, filter, page, limit)
+		if errors.Is(err, gorm.ErrInvalidData) {
+			return v1Err(c, fiber.StatusBadRequest, "invalid page")
+		}
 		if err != nil {
 			return v1Err(c, fiber.StatusInternalServerError, "failed to fetch payment history")
 		}
 
-		var items []fiber.Map
-		for _, s := range sessions {
-			items = append(items, v1PaymentResponse(s))
+		c.Set("Cache-Control", "no-store")
+		if format == "csv" {
+			return paymentHistoryCSV(c, sessions, total, page, limit, filter.Now)
 		}
-		if items == nil {
-			items = []fiber.Map{}
+		items := make([]fiber.Map, 0, len(sessions))
+		for _, s := range sessions {
+			items = append(items, v1PaymentResponseAt(s, filter.Now))
 		}
 		return v1OK(c, fiber.Map{
 			"payments": items,
@@ -1104,6 +1141,16 @@ func HandleV1PaymentHistory(deps V1APIDeps) fiber.Handler {
 // @Tags Payment
 // @Produce json
 // @Security ApiKeyAuth
+// @Param order_id query string false "Exact order ID"
+// @Param user_id query string false "Exact user ID"
+// @Param chain_id query int false "Selected blockchain, including 0 for Bitcoin"
+// @Param symbol query string false "Selected asset symbol"
+// @Param created_from query string false "Inclusive UTC date or RFC3339 timestamp"
+// @Param created_to query string false "Inclusive UTC date or exclusive RFC3339 timestamp"
+// @Param paid_from query string false "Inclusive UTC date or RFC3339 timestamp"
+// @Param paid_to query string false "Inclusive UTC date or exclusive RFC3339 timestamp"
+// @Param status query string false "Filter by status" Enums(pending,awaiting_payment,paid,expired,canceled,failed,underpaid,overpaid,partial_paid)
+// @Failure 400 {object} types.V1ErrorResponse
 // @Success 200 {object} types.V1PaymentStatisticsResponse
 // @Failure 401 {object} types.V1ErrorResponse
 // @Router /api/v1/payment/statistics [get]
@@ -1114,7 +1161,12 @@ func HandleV1PaymentStatistics(deps V1APIDeps) fiber.Handler {
 			return v1Err(c, fiber.StatusUnauthorized, err.Error())
 		}
 
-		stats, err := deps.PaymentRepo.StatsByDomain(c.Context(), domain.MerchantID, domain.ID)
+		filter, err := paymentHistoryFilter(c)
+		if err != nil {
+			return v1Err(c, fiber.StatusBadRequest, err.Error())
+		}
+		c.Set("Cache-Control", "no-store")
+		stats, err := deps.PaymentRepo.HistoryStats(c.Context(), domain.MerchantID, domain.ID, filter)
 		if err != nil {
 			return v1Err(c, fiber.StatusInternalServerError, "failed to fetch statistics")
 		}
@@ -1520,9 +1572,13 @@ func HandleV1PayoutCreate(deps V1APIDeps) fiber.Handler {
 			IdempotencyKey: idempotencyKey,
 			CorrelationID:  correlationID,
 		}
-		if err := deps.WithdrawalRepo.CreateWithHold(c.Context(), req, deps.LedgerRepo); err != nil {
+		if err := deps.WithdrawalRepo.CreateWithHold(c.Context(), req, deps.LedgerRepo, withdrawalVelocityGuard(deps.OutboundPolicyRepo != nil, false)); err != nil {
 			failV1CreateIdempotency(c.Context(), deps.IdempotencyRepo, idempotencyRecord, err)
 			status := fiber.StatusInternalServerError
+			if errors.Is(err, errOutboundPolicyRejected) {
+				logV1OutboundPolicyFailure(c, deps.ActivityLogRepo, *domain, "payout.create", "payout", requestID.String(), err)
+				return v1Err(c, fiber.StatusBadRequest, err.Error())
+			}
 			if errors.Is(err, repositories.ErrInsufficientAvailableBalance) || errors.Is(err, repositories.ErrLedgerReservationRequired) {
 				status = fiber.StatusBadRequest
 			}
@@ -1716,31 +1772,24 @@ func HandleV1RefundCreate(deps V1APIDeps) fiber.Handler {
 			return replayV1CreateIdempotency(c, idempotencyRecord)
 		}
 
-		amountRaw := strings.TrimSpace(body.AmountRaw)
-		if amountRaw == "" {
-			amountRaw = session.ExpectedAmountRaw
-			if models.IsDonationLinkType(session.LinkType) {
-				amountRaw = session.MatchedAmountRaw
-			}
-		}
-		requestedRaw, ok := stringsToPositiveBigInt(amountRaw)
-		if !ok {
-			failV1CreateIdempotency(c.Context(), deps.IdempotencyRepo, idempotencyRecord, fmt.Errorf("amount_raw must be a positive integer"))
-			return v1Err(c, fiber.StatusBadRequest, "amount_raw must be a positive integer")
-		}
 		limitRaw, err := v1RefundLimitRaw(c.Context(), deps, session)
 		if err != nil {
 			failV1CreateIdempotency(c.Context(), deps.IdempotencyRepo, idempotencyRecord, err)
-			return v1Err(c, fiber.StatusInternalServerError, "refund limit check failed: "+err.Error())
+			return v1Err(c, fiber.StatusBadRequest, err.Error())
 		}
-		activeTotal, err := deps.RefundRepo.ActiveTotalRawByPayment(c.Context(), session.ID)
-		if err != nil {
-			failV1CreateIdempotency(c.Context(), deps.IdempotencyRepo, idempotencyRecord, err)
-			return v1Err(c, fiber.StatusInternalServerError, "refund total check failed: "+err.Error())
+		amountRaw := strings.TrimSpace(body.AmountRaw)
+		if amountRaw == "" {
+			amountRaw = limitRaw.String()
 		}
-		if new(big.Int).Add(activeTotal, requestedRaw).Cmp(limitRaw) > 0 {
-			failV1CreateIdempotency(c.Context(), deps.IdempotencyRepo, idempotencyRecord, fmt.Errorf("refund amount exceeds refundable payment amount"))
-			return v1Err(c, fiber.StatusBadRequest, "refund amount exceeds refundable payment amount")
+		requestedRaw, ok := stringsToPositiveBigInt(amountRaw)
+		if !ok || strings.HasPrefix(amountRaw, "+") {
+			failV1CreateIdempotency(c.Context(), deps.IdempotencyRepo, idempotencyRecord, repositories.ErrRefundAmountInvalid)
+			return v1Err(c, fiber.StatusBadRequest, "amount_raw must be a positive integer")
+		}
+		// The cumulative check runs under the payment row lock in CreateWithHold.
+		if requestedRaw.Cmp(limitRaw) > 0 {
+			failV1CreateIdempotency(c.Context(), deps.IdempotencyRepo, idempotencyRecord, repositories.ErrRefundLimitExceeded)
+			return v1Err(c, fiber.StatusBadRequest, repositories.ErrRefundLimitExceeded.Error())
 		}
 		chainName := constants.ChainName(*session.SelectedChainID)
 		requestID := uuid.New()
@@ -1787,10 +1836,17 @@ func HandleV1RefundCreate(deps V1APIDeps) fiber.Handler {
 			IdempotencyKey: idempotencyKey,
 			CorrelationID:  correlationID,
 		}
-		if err := deps.RefundRepo.CreateWithHold(c.Context(), refund, *session, deps.LedgerRepo); err != nil {
+		if err := deps.RefundRepo.CreateWithHold(c.Context(), refund, *session, deps.LedgerRepo, refundVelocityGuard(deps.OutboundPolicyRepo != nil, false)); err != nil {
 			failV1CreateIdempotency(c.Context(), deps.IdempotencyRepo, idempotencyRecord, err)
 			status := fiber.StatusInternalServerError
-			if errors.Is(err, repositories.ErrInsufficientAvailableBalance) || errors.Is(err, repositories.ErrLedgerReservationRequired) {
+			switch {
+			case errors.Is(err, repositories.ErrRefundLimitExceeded), errors.Is(err, repositories.ErrRefundPaymentInvalid),
+				errors.Is(err, repositories.ErrRefundAmountInvalid), errors.Is(err, repositories.ErrRefundDestination):
+				return v1Err(c, fiber.StatusBadRequest, err.Error())
+			case errors.Is(err, errOutboundPolicyRejected):
+				logV1OutboundPolicyFailure(c, deps.ActivityLogRepo, *domain, "refund.create", "refund", requestID.String(), err)
+				status = fiber.StatusBadRequest
+			case errors.Is(err, repositories.ErrInsufficientAvailableBalance), errors.Is(err, repositories.ErrLedgerReservationRequired):
 				status = fiber.StatusBadRequest
 			}
 			return v1Err(c, status, "refund creation failed: "+err.Error())
@@ -1943,43 +1999,11 @@ func stringsToPositiveBigInt(value string) (*big.Int, bool) {
 	return amount, ok && amount.Sign() > 0
 }
 
-func v1RefundLimitRaw(ctx context.Context, deps V1APIDeps, session *models.PaymentSession) (*big.Int, error) {
-	var limit *big.Int
-	if models.IsDonationLinkType(session.LinkType) {
-		if matched, ok := stringsToPositiveBigInt(session.MatchedAmountRaw); ok {
-			limit = matched
-		}
+func v1RefundLimitRaw(_ context.Context, _ V1APIDeps, session *models.PaymentSession) (*big.Int, error) {
+	if session == nil {
+		return nil, repositories.ErrRefundPaymentInvalid
 	}
-	if limit == nil {
-		expected, ok := stringsToPositiveBigInt(session.ExpectedAmountRaw)
-		if !ok && !models.IsDonationLinkType(session.LinkType) {
-			return nil, fmt.Errorf("payment expected amount is invalid")
-		}
-		if ok {
-			limit = expected
-		}
-	}
-	if deps.TransactionRepo == nil || session.TxUniqueHash == nil || strings.TrimSpace(*session.TxUniqueHash) == "" {
-		if limit == nil {
-			return nil, fmt.Errorf("payment expected amount is invalid")
-		}
-		return new(big.Int).Set(limit), nil
-	}
-	txModel, err := deps.TransactionRepo.FindByUniqueHash(ctx, strings.TrimSpace(*session.TxUniqueHash))
-	if err != nil {
-		if limit == nil {
-			return nil, fmt.Errorf("payment expected amount is invalid")
-		}
-		return new(big.Int).Set(limit), nil
-	}
-	actual, ok := stringsToPositiveBigInt(txModel.Amount)
-	if ok && (limit == nil || actual.Cmp(limit) > 0) {
-		limit = actual
-	}
-	if limit == nil {
-		return nil, fmt.Errorf("payment expected amount is invalid")
-	}
-	return new(big.Int).Set(limit), nil
+	return repositories.RefundLimitRaw(*session)
 }
 
 func ensureV1ReserveWallet(ctx context.Context, deps V1APIDeps, merchantID uuid.UUID) (*models.Wallet, error) {
@@ -2094,7 +2118,7 @@ func v1ResolveStaticAddressAsset(registry *asset.Registry, chainID constants.Cha
 		if resolved.IsNative() {
 			return resolved, "", nil
 		}
-		return resolved, registry.Normalize(resolved.GetIdentifier()), nil
+		return resolved, asset.NormalizeIdentifier(chainID, resolved.GetIdentifier()), nil
 	}
 	if symbol == "" {
 		native, ok := registry.GetNative(chainID)
@@ -2111,6 +2135,54 @@ func v1ResolveStaticAddressAsset(registry *asset.Registry, chainID constants.Cha
 		return nil, "", fmt.Errorf("token is required for non-native asset")
 	}
 	return resolved, "", nil
+}
+
+// Older static wallets embedded a case-folded identifier in the product ID.
+// Only reuse that key for a single matching token on the same network and
+// symbol. Preserve the customer's original deposit address across upgrades.
+func legacyStaticToken(registry *asset.Registry, scope v1StaticWalletProductScope) (string, bool) {
+	if registry == nil || scope.Token == "" || scope.Token != strings.ToLower(scope.Token) ||
+		!(constants.IsTRONChain(scope.ChainID) || scope.ChainID == constants.Solana) {
+		return "", false
+	}
+	match := ""
+	for _, a := range registry.ListByChain(scope.ChainID) {
+		if a.IsNative() || !strings.EqualFold(scope.Symbol, a.GetSymbol()) || !strings.EqualFold(scope.Token, a.GetIdentifier()) {
+			continue
+		}
+		if match != "" {
+			return "", false
+		}
+		match = a.GetIdentifier()
+	}
+	return match, match != ""
+}
+
+func resolveLegacyStaticScope(ctx context.Context, repo *repositories.WalletRepo, registry *asset.Registry, domain *models.Domain, userID string, scope v1StaticAddressScope) (v1StaticAddressScope, error) {
+	if scope.Token == "" || scope.Token == strings.ToLower(scope.Token) {
+		return scope, nil
+	}
+	legacy, ok := parseStaticWalletProductScope(scope.ProductID)
+	if !ok {
+		return scope, gorm.ErrInvalidData
+	}
+	legacy.Token = strings.ToLower(legacy.Token)
+	token, unique := legacyStaticToken(registry, legacy)
+	if !unique || token != scope.Token {
+		return scope, nil
+	}
+	// Prefer an existing exact product ID over the legacy key.
+	for _, id := range []string{scope.ProductID, v1StaticWalletProductID(legacy.Product, legacy.ChainID, legacy.Symbol, legacy.Token)} {
+		_, err := repo.FindByDomainOwner(ctx, domain.MerchantID, domain.ID, id, userID)
+		if err == nil {
+			scope.ProductID = id
+			return scope, nil
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return scope, err
+		}
+	}
+	return scope, nil
 }
 
 func v1StaticWalletProductID(productID string, chainID constants.ChainID, symbol string, token string) string {
@@ -2240,6 +2312,7 @@ func v1WalletBalances(ctx context.Context, deps V1APIDeps, domain *models.Domain
 			"account":     row.Account,
 			"balance":     formatV1Amount(row.BalanceRaw, row.Decimals),
 			"balance_raw": row.BalanceRaw,
+			"token":       valueOrDefault(row.Token, ""),
 			"decimals":    row.Decimals,
 			"logo_url":    logoURL,
 		})
@@ -2460,7 +2533,7 @@ func v1OptionalURL(value string, field string) (string, error) {
 	if len(trimmed) > 500 {
 		return "", fmt.Errorf("%s must be at most 500 characters", field)
 	}
-	if _, err := url.ParseRequestURI(trimmed); err != nil {
+	if !types.ValidCheckoutReturnURL(trimmed) {
 		return "", fmt.Errorf("invalid %s", field)
 	}
 	return trimmed, nil
@@ -2507,6 +2580,10 @@ func v1PaymentLinkResponse(c fiber.Ctx, product models.Product) fiber.Map {
 }
 
 func v1PaymentResponse(s models.PaymentSession) fiber.Map {
+	return v1PaymentResponseAt(s, time.Now())
+}
+
+func v1PaymentResponseAt(s models.PaymentSession, now time.Time) fiber.Map {
 	var paidAt, expiresAt string
 	if s.PaidAt != nil {
 		paidAt = s.PaidAt.UTC().Format(time.RFC3339)
@@ -2529,7 +2606,7 @@ func v1PaymentResponse(s models.PaymentSession) fiber.Map {
 		"order_id":            s.OrderID,
 		"product_id":          s.ProductID,
 		"user_id":             s.UserID,
-		"status":              paymentSessionResponseStatus(s, time.Now()),
+		"status":              paymentSessionResponseStatus(s, now),
 		"link_type":           models.NormalizePaymentLinkType(s.LinkType),
 		"amount":              s.Amount,
 		"currency":            s.Currency,
@@ -2544,6 +2621,14 @@ func v1PaymentResponse(s models.PaymentSession) fiber.Map {
 		"paid_at":             paidAt,
 		"expires_at":          expiresAt,
 		"created_at":          s.CreatedAt.UTC().Format(time.RFC3339),
+	}
+	state := checkoutPayerState(s, now)
+	response["payable"] = state.Payable
+	response["terminal"] = state.Terminal
+	response["settlement_policy"] = s.SettlementPolicy
+	response["confirmations_required"] = s.ConfirmationsRequired
+	if s.ConfirmedAt != nil {
+		response["confirmed_at"] = s.ConfirmedAt.UTC().Format(time.RFC3339)
 	}
 	copyPaymentOutcomeFields(response, s)
 	if strings.TrimSpace(string(s.ProductSnapshot)) != "" {

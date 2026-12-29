@@ -1,6 +1,6 @@
 <section class="grid min-h-[calc(100vh-184px)] items-center gap-8 lg:grid-cols-[minmax(0,1fr)_430px]">
   <div class="grid max-w-2xl gap-5">
-    <span class="inline-flex w-fit rounded-full bg-[#fff3fc] px-3 py-2 text-xs font-extrabold uppercase tracking-[0.08em] text-accentHover">2FA Kurulum</span>
+    <span class="inline-flex w-fit rounded-full bg-accentSoft px-3 py-2 text-xs font-extrabold uppercase tracking-[0.08em] text-accentHover">2FA Kurulum</span>
     <h1 class="m-0 text-5xl font-black leading-[0.96] text-ink sm:text-6xl">Google Authenticator ile güvenli giriş.</h1>
     <p class="m-0 max-w-xl text-base leading-8 text-muted">Google Authenticator veya başka bir TOTP uygulaması ile QR kodu tarat. İlk kodu girerek etkinleştir.</p>
   </div>
@@ -31,7 +31,7 @@
     <form class="grid gap-3" method="post" action="/admin/2fa/setup">
       <label class="grid gap-1.5 text-sm font-bold text-muted">
         Doğrulama kodu (6 hane)
-        <input class="min-h-12 rounded-2xl border border-line bg-white px-4 text-center text-2xl font-black tracking-[0.3em] text-ink outline-none focus:border-accent focus:ring-4 focus:ring-pink-100"
+        <input class="min-h-12 rounded-2xl border border-line bg-white px-4 text-center text-2xl font-black tracking-[0.3em] text-ink outline-none focus:border-accent focus:ring-4 focus:ring-accentSoft"
                name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required placeholder="000000">
       </label>
       <button class="inline-flex min-h-12 items-center justify-center rounded-full bg-accent px-5 text-sm font-extrabold text-white shadow-glow hover:bg-accentHover" type="submit">2FA Etkinleştir</button>

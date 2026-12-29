@@ -44,24 +44,16 @@ func (s *MerchantService) Authenticate(params types.MerchantParams) (*models.Mer
 		return nil, errors.New("password is required")
 	}
 
-	email := strings.TrimSpace(*params.Email)
-	params.Email = &email
-	merchant, err := s.merchantRepo.FindByEmail(params)
-	if err != nil {
+	// bcrypt hashes at most 72 bytes. Reject suffixes on a full-length password.
+	if len(*params.Password) > 72 {
 		return nil, errors.New("invalid email or password")
 	}
 
-	if bcrypt.CompareHashAndPassword([]byte(merchant.Password), []byte(*params.Password)) == nil {
-		return merchant, nil
+	merchant, err := s.merchantRepo.FindByEmail(params)
+	if err != nil || bcrypt.CompareHashAndPassword([]byte(merchant.Password), []byte(*params.Password)) != nil {
+		return nil, errors.New("invalid email or password")
 	}
-
-	legacyPassword := strings.ToLower(*params.Password)
-	if legacyPassword != *params.Password &&
-		bcrypt.CompareHashAndPassword([]byte(merchant.Password), []byte(legacyPassword)) == nil {
-		return merchant, nil
-	}
-
-	return nil, errors.New("invalid email or password")
+	return merchant, nil
 }
 
 func (s *MerchantService) FindByID(params types.MerchantParams) (*models.Merchant, error) {

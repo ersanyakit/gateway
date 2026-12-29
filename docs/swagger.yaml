@@ -404,16 +404,99 @@ definitions:
         example: customer_42
         type: string
     type: object
+  types.V1ManagedPaymentLink:
+    properties:
+      amount:
+        example: "0"
+        type: string
+      cancel_url:
+        example: https://example.com/cancel
+        type: string
+      chain_id:
+        example: 728126428
+        type: integer
+      created_at:
+        example: "2026-06-28T12:00:00Z"
+        type: string
+      currency:
+        example: ""
+        type: string
+      default_asset:
+        $ref: '#/definitions/types.V1PaymentAssetSelection'
+      default_chain_id:
+        example: 728126428
+        type: integer
+      default_symbol:
+        example: USDT
+        type: string
+      default_token:
+        example: TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t
+        type: string
+      description:
+        example: Donation campaign
+        type: string
+      domain_id:
+        example: 550e8400-e29b-41d4-a716-446655440000
+        type: string
+      is_active:
+        example: true
+        type: boolean
+      language:
+        example: tr
+        type: string
+      link_token:
+        example: b7d9f4b1c6a8e0d2f3a5b6c7d8e9f0a1b2c3
+        type: string
+      link_type:
+        example: donation
+        type: string
+      logo_url:
+        example: https://example.com/logo.png
+        type: string
+      name:
+        example: Support us
+        type: string
+      payment_link_id:
+        example: 550e8400-e29b-41d4-a716-446655440000
+        type: string
+      payment_url:
+        example: https://pay.example.com/payment-links/b7d9f4b1c6a8e0d2f3a5b6c7d8e9f0a1b2c3
+        type: string
+      success_url:
+        example: https://example.com/success
+        type: string
+      symbol:
+        example: USDT
+        type: string
+      token:
+        example: TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t
+        type: string
+      x402_enabled:
+        example: false
+        type: boolean
+    type: object
   types.V1NetworkItem:
     properties:
       chain_id:
         example: 1
         type: integer
+      deposits_enabled:
+        example: true
+        type: boolean
       explorer:
         example: https://etherscan.io
         type: string
+      is_evm:
+        example: true
+        type: boolean
       logo_url:
-        example: https://assets.coingecko.com/coins/images/279/large/ethereum.png
+        example: /static/chains/ethereumchain.svg
+        type: string
+      maintenance_reason:
+        example: Provider upgrade
+        type: string
+      mode:
+        example: active
         type: string
       name:
         example: Ethereum
@@ -421,6 +504,9 @@ definitions:
       slug:
         example: ethereum
         type: string
+      withdrawals_enabled:
+        example: true
+        type: boolean
     type: object
   types.V1NetworksResponse:
     properties:
@@ -442,6 +528,11 @@ definitions:
         type: string
       token:
         example: TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t
+        type: string
+    type: object
+  types.V1PaymentCancelRequest:
+    properties:
+      track_id:
         type: string
     type: object
   types.V1PaymentCreateResponse:
@@ -511,8 +602,9 @@ definitions:
       chain_id:
         example: 1
         type: integer
-      checkout_url:
-        example: https://pay.example.com/checkout/eyJhbGci
+      confirmations_required:
+        type: integer
+      confirmed_at:
         type: string
       created_at:
         example: "2024-06-01T12:00:00Z"
@@ -524,9 +616,6 @@ definitions:
         example: 6
         type: integer
       deposit_address:
-        example: 0xAbCdEf1234567890AbCdEf1234567890AbCdEf12
-        type: string
-      deposit_wallet:
         example: 0xAbCdEf1234567890AbCdEf1234567890AbCdEf12
         type: string
       excess_amount_raw:
@@ -550,6 +639,8 @@ definitions:
       paid_at:
         example: "2024-06-01T12:15:00Z"
         type: string
+      payable:
+        type: boolean
       payment_id:
         example: 550e8400-e29b-41d4-a716-446655440000
         type: string
@@ -561,11 +652,9 @@ definitions:
         type: string
       product:
         $ref: '#/definitions/types.V1PaymentProductSnapshot'
-      selected_asset:
-        example: USDT
+      product_id:
         type: string
-      selected_chain:
-        example: ethereum
+      settlement_policy:
         type: string
       shortfall_amount_raw:
         example: ""
@@ -576,6 +665,8 @@ definitions:
       symbol:
         example: USDT
         type: string
+      terminal:
+        type: boolean
       token:
         example: 0xdAC17F958D2ee523a2206206994597C13D831ec7
         type: string
@@ -588,25 +679,32 @@ definitions:
       user_id:
         example: customer_42
         type: string
+      x402_enabled:
+        type: boolean
     type: object
-  types.V1PaymentHistoryResponse:
+  types.V1PaymentHistoryData:
     properties:
-      data:
-        items:
-          $ref: '#/definitions/types.V1PaymentDetail'
-        type: array
       limit:
         example: 20
         type: integer
       page:
         example: 1
         type: integer
-      result:
-        example: ok
-        type: string
+      payments:
+        items:
+          $ref: '#/definitions/types.V1PaymentDetail'
+        type: array
       total:
         example: 48
         type: integer
+    type: object
+  types.V1PaymentHistoryResponse:
+    properties:
+      data:
+        $ref: '#/definitions/types.V1PaymentHistoryData'
+      result:
+        example: ok
+        type: string
     type: object
   types.V1PaymentInfoResponse:
     properties:
@@ -668,6 +766,24 @@ definitions:
     properties:
       data:
         $ref: '#/definitions/types.V1PaymentLinkDetail'
+      result:
+        example: ok
+        type: string
+    type: object
+  types.V1PaymentLinkDeactivateRequest:
+    properties:
+      product_id:
+        description: Use payment_link_id from the link creation or list response.
+        example: 550e8400-e29b-41d4-a716-446655440000
+        format: uuid
+        type: string
+    required:
+    - product_id
+    type: object
+  types.V1PaymentLinkDeactivateResponse:
+    properties:
+      data:
+        $ref: '#/definitions/types.V1ManagedPaymentLink'
       result:
         example: ok
         type: string
@@ -738,6 +854,29 @@ definitions:
         type: string
       token:
         example: TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t
+        type: string
+    type: object
+  types.V1PaymentLinkPage:
+    properties:
+      limit:
+        example: 20
+        type: integer
+      links:
+        items:
+          $ref: '#/definitions/types.V1ManagedPaymentLink'
+        type: array
+      page:
+        example: 1
+        type: integer
+      total:
+        type: integer
+    type: object
+  types.V1PaymentLinksResponse:
+    properties:
+      data:
+        $ref: '#/definitions/types.V1PaymentLinkPage'
+      result:
+        example: ok
         type: string
     type: object
   types.V1PaymentProductSnapshot:
@@ -1276,6 +1415,9 @@ definitions:
       symbol:
         example: USDT
         type: string
+      token:
+        example: 0xdAC17F958D2ee523a2206206994597C13D831ec7
+        type: string
     type: object
   types.V1WalletBalanceResponse:
     properties:
@@ -1349,6 +1491,100 @@ definitions:
     properties:
       data:
         $ref: '#/definitions/types.V1WalletListData'
+      result:
+        example: ok
+        type: string
+    type: object
+  types.V1WebhookDeliveriesResponse:
+    properties:
+      data:
+        $ref: '#/definitions/types.V1WebhookDeliveryPage'
+      result:
+        example: ok
+        type: string
+    type: object
+  types.V1WebhookDelivery:
+    properties:
+      attempts:
+        type: integer
+      created_at:
+        type: string
+      delivered_at:
+        type: string
+      delivery_id:
+        format: uuid
+        type: string
+      event_id:
+        type: string
+      event_type:
+        example: payment.succeeded.v1
+        type: string
+      event_version:
+        example: v1
+        type: string
+      failure_category:
+        example: timeout
+        type: string
+      next_retry_at:
+        type: string
+      original_delivery_id:
+        format: uuid
+        type: string
+      replay_count:
+        type: integer
+      resource_id:
+        type: string
+      resource_type:
+        example: payment
+        type: string
+      sequence:
+        type: integer
+      status:
+        enum:
+        - pending
+        - processing
+        - failed
+        - succeeded
+        - dead_letter
+        type: string
+      updated_at:
+        type: string
+    type: object
+  types.V1WebhookDeliveryPage:
+    properties:
+      deliveries:
+        items:
+          $ref: '#/definitions/types.V1WebhookDelivery'
+        type: array
+      limit:
+        example: 20
+        type: integer
+      page:
+        example: 1
+        type: integer
+      total:
+        type: integer
+    type: object
+  types.V1WebhookReplayData:
+    properties:
+      created:
+        type: boolean
+      delivery:
+        $ref: '#/definitions/types.V1WebhookDelivery'
+    type: object
+  types.V1WebhookReplayRequest:
+    properties:
+      delivery_id:
+        example: 550e8400-e29b-41d4-a716-446655440000
+        format: uuid
+        type: string
+    required:
+    - delivery_id
+    type: object
+  types.V1WebhookReplayResponse:
+    properties:
+      data:
+        $ref: '#/definitions/types.V1WebhookReplayData'
       result:
         example: ok
         type: string
@@ -1627,6 +1863,71 @@ paths:
       summary: Accepted assets
       tags:
       - Payment
+  /api/v1/payment/cancel:
+    post:
+      consumes:
+      - application/json
+      description: Requires payment:cancel. A repeated signed request with a fresh
+        signature returns the canceled payment. Paid, expired, partially paid or confirming
+        payments cannot be canceled.
+      parameters:
+      - description: Domain API secret
+        in: header
+        name: X-API-Secret
+        required: true
+        type: string
+      - description: Unix timestamp
+        in: header
+        name: X-Gateway-Timestamp
+        required: true
+        type: string
+      - description: HMAC-SHA256 request signature
+        in: header
+        name: X-Gateway-Signature
+        required: true
+        type: string
+      - description: Payment track ID
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/types.V1PaymentCancelRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/types.V1PaymentInfoResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+      security:
+      - ApiKeyAuth: []
+      summary: Cancel an unpaid checkout
+      tags:
+      - Payment
   /api/v1/payment/create:
     post:
       consumes:
@@ -1680,6 +1981,10 @@ paths:
           description: Conflict
           schema:
             $ref: '#/definitions/types.V1ErrorResponse'
+        "503":
+          description: Price or network temporarily unavailable
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
       security:
       - ApiKeyAuth: []
       summary: Generate invoice
@@ -1719,6 +2024,52 @@ paths:
         in: query
         name: limit
         type: integer
+      - description: CSV exports one page with X-Total-Count, X-Page and X-Limit headers
+        enum:
+        - json
+        - csv
+        in: query
+        name: format
+        type: string
+      - description: Stable creation order
+        enum:
+        - created_at_desc
+        - created_at_asc
+        in: query
+        name: sort
+        type: string
+      - description: Exact order ID
+        in: query
+        name: order_id
+        type: string
+      - description: Exact user ID
+        in: query
+        name: user_id
+        type: string
+      - description: Selected blockchain, including 0 for Bitcoin
+        in: query
+        name: chain_id
+        type: integer
+      - description: Selected asset symbol
+        in: query
+        name: symbol
+        type: string
+      - description: Inclusive UTC date or RFC3339 timestamp
+        in: query
+        name: created_from
+        type: string
+      - description: Inclusive UTC date or exclusive RFC3339 timestamp
+        in: query
+        name: created_to
+        type: string
+      - description: Inclusive UTC date or RFC3339 timestamp
+        in: query
+        name: paid_from
+        type: string
+      - description: Inclusive UTC date or exclusive RFC3339 timestamp
+        in: query
+        name: paid_to
+        type: string
       - description: Filter by status
         enum:
         - pending
@@ -1735,11 +2086,16 @@ paths:
         type: string
       produces:
       - application/json
+      - text/csv
       responses:
         "200":
           description: OK
           schema:
             $ref: '#/definitions/types.V1PaymentHistoryResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
         "401":
           description: Unauthorized
           schema:
@@ -1840,6 +2196,119 @@ paths:
       summary: Create payment or donation link
       tags:
       - Payment
+  /api/v1/payment/link/deactivate:
+    post:
+      consumes:
+      - application/json
+      description: Requires payment:cancel and a signed request. Pass the link's payment_link_id
+        as product_id. Stops new uses of the link while keeping existing checkout
+        sessions unchanged. A fresh signed request for the same inactive link also
+        returns 200.
+      parameters:
+      - description: Domain API secret
+        in: header
+        name: X-API-Secret
+        required: true
+        type: string
+      - description: Unix timestamp
+        in: header
+        name: X-Gateway-Timestamp
+        required: true
+        type: string
+      - description: HMAC-SHA256 request signature
+        in: header
+        name: X-Gateway-Signature
+        required: true
+        type: string
+      - description: Payment link identifier
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/types.V1PaymentLinkDeactivateRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/types.V1PaymentLinkDeactivateResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+      security:
+      - ApiKeyAuth: []
+      summary: Deactivate a payment or donation link
+      tags:
+      - Payment
+  /api/v1/payment/links:
+    get:
+      description: Requires read scope. Lists links for the authenticated merchant
+        and domain, newest first. Omit is_active to include both active and inactive
+        links.
+      parameters:
+      - default: 1
+        description: Page number
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - default: 20
+        description: Items per page, capped at 100
+        in: query
+        maximum: 100
+        minimum: 1
+        name: limit
+        type: integer
+      - description: Filter by active status
+        in: query
+        name: is_active
+        type: boolean
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/types.V1PaymentLinksResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+      security:
+      - ApiKeyAuth: []
+      summary: List payment and donation links
+      tags:
+      - Payment
   /api/v1/payment/static-address:
     post:
       consumes:
@@ -1930,6 +2399,53 @@ paths:
     get:
       description: Returns count of payments grouped by status for the authenticated
         API domain.
+      parameters:
+      - description: Exact order ID
+        in: query
+        name: order_id
+        type: string
+      - description: Exact user ID
+        in: query
+        name: user_id
+        type: string
+      - description: Selected blockchain, including 0 for Bitcoin
+        in: query
+        name: chain_id
+        type: integer
+      - description: Selected asset symbol
+        in: query
+        name: symbol
+        type: string
+      - description: Inclusive UTC date or RFC3339 timestamp
+        in: query
+        name: created_from
+        type: string
+      - description: Inclusive UTC date or exclusive RFC3339 timestamp
+        in: query
+        name: created_to
+        type: string
+      - description: Inclusive UTC date or RFC3339 timestamp
+        in: query
+        name: paid_from
+        type: string
+      - description: Inclusive UTC date or exclusive RFC3339 timestamp
+        in: query
+        name: paid_to
+        type: string
+      - description: Filter by status
+        enum:
+        - pending
+        - awaiting_payment
+        - paid
+        - expired
+        - canceled
+        - failed
+        - underpaid
+        - overpaid
+        - partial_paid
+        in: query
+        name: status
+        type: string
       produces:
       - application/json
       responses:
@@ -1937,6 +2453,10 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/types.V1PaymentStatisticsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
         "401":
           description: Unauthorized
           schema:
@@ -2017,6 +2537,10 @@ paths:
             $ref: '#/definitions/types.V1ErrorResponse'
         "409":
           description: Conflict
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+        "503":
+          description: Price or network temporarily unavailable
           schema:
             $ref: '#/definitions/types.V1ErrorResponse'
       security:
@@ -2517,6 +3041,141 @@ paths:
       summary: Wallet list
       tags:
       - Wallet
+  /api/v1/webhook/deliveries:
+    get:
+      description: Returns delivery metadata for the authenticated domain, newest
+        first. Requires the read scope. Filters match exact identifiers. Payloads
+        and destinations are omitted.
+      parameters:
+      - default: 1
+        description: Page number
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - default: 20
+        description: Items per page, capped at 100
+        in: query
+        maximum: 100
+        minimum: 1
+        name: limit
+        type: integer
+      - description: Delivery status
+        enum:
+        - pending
+        - processing
+        - failed
+        - succeeded
+        - dead_letter
+        in: query
+        name: status
+        type: string
+      - description: Exact event ID
+        in: query
+        name: event_id
+        type: string
+      - description: Exact resource ID
+        in: query
+        name: resource_id
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/types.V1WebhookDeliveriesResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+      security:
+      - ApiKeyAuth: []
+      summary: List webhook delivery attempts
+      tags:
+      - Webhook
+  /api/v1/webhook/replay:
+    post:
+      consumes:
+      - application/json
+      description: Requires a signed request with webhook:manage scope. A failed delivery
+        keeps its scheduled retry. A dead-letter delivery queues a replay unless a
+        retry or replay is active. Completed or duplicate-suppressed deliveries cannot
+        be replayed.
+      parameters:
+      - description: API secret returned when the domain was created or rotated
+        in: header
+        name: X-API-Secret
+        required: true
+        type: string
+      - description: Unix timestamp used in HMAC signature
+        in: header
+        name: X-Gateway-Timestamp
+        required: true
+        type: string
+      - description: HMAC-SHA256 over method, path with query, timestamp and raw body
+        in: header
+        name: X-Gateway-Signature
+        required: true
+        type: string
+      - description: Failed or dead-letter delivery ID
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/types.V1WebhookReplayRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Existing retry or replay
+          schema:
+            $ref: '#/definitions/types.V1WebhookReplayResponse'
+        "202":
+          description: Replay queued
+          schema:
+            $ref: '#/definitions/types.V1WebhookReplayResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/types.V1ErrorResponse'
+      security:
+      - ApiKeyAuth: []
+      summary: Queue a failed webhook delivery for replay
+      tags:
+      - Webhook
   /auth/oidc/callback:
     get:
       description: Exchanges the OIDC authorization code for tokens, fetches userinfo,
@@ -2770,6 +3429,10 @@ paths:
           description: HTML error page
           schema:
             type: string
+        "503":
+          description: Price or network temporarily unavailable
+          schema:
+            type: string
       summary: Select checkout asset
       tags:
       - Payments
@@ -2868,6 +3531,10 @@ paths:
             $ref: '#/definitions/types.MerchantCreateResponse'
         "400":
           description: Bad Request
+          schema:
+            $ref: '#/definitions/types.ErrorResponse'
+        "409":
+          description: Conflict
           schema:
             $ref: '#/definitions/types.ErrorResponse'
         "500":
@@ -3210,6 +3877,10 @@ paths:
             $ref: '#/definitions/types.ErrorResponse'
         "500":
           description: Internal Server Error
+          schema:
+            $ref: '#/definitions/types.ErrorResponse'
+        "503":
+          description: Service Unavailable
           schema:
             $ref: '#/definitions/types.ErrorResponse'
       security:

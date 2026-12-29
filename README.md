@@ -8,6 +8,14 @@ This project is not just a hosted checkout page. It combines hosted checkout, st
 
 Primary search intent covered by this README: `crypto payment gateway`, `multi-chain payment gateway`, `cryptocurrency payment processor`, `wallet provider API`, `merchant crypto checkout`, `static deposit address`, `blockchain payment gateway`, `HMAC webhook payment API`, `Go payment gateway`, `PostgreSQL ledger reconciliation`.
 
+[Comparison of six payment providers and Gateway findings (Turkish)](docs/audits/kripto-odeme-karsilastirmasi.md) · [Integration guide](docs/integration-guide.md) · [Database maintenance](docs/production-migration-discipline.md)
+
+## Upgrading this release
+
+Drain old writers and follow the [schema and balance maintenance procedure](docs/production-migration-discipline.md). Verify non-EVM withdrawal addresses and token identifiers against the original trusted records and re-enter them, including wildcard entries. Toggling an old entry alone does not revalidate it.
+
+Legacy `/merchant.create` registrations lowercased passwords before hashing. Affected users can sign in with the stored lowercase spelling and rotate their password, or reset it. Current login checks preserve case. A development bootstrap never overwrites `.bootstrap_admin_password`. Set `ADMIN_PASSWORD` when starting with an empty database and a previous bootstrap file.
+
 ## What Does Gateway Do?
 
 Gateway is designed for merchant, wallet, and exchange-style teams that need crypto payment infrastructure without building every chain, wallet, listener, ledger, and webhook component from scratch.
@@ -547,6 +555,10 @@ Payment endpoints:
 
 - `POST /api/v1/payment/create`
 - `POST /api/v1/payment/white-label`
+- `POST /api/v1/payment/link/create`
+- `GET /api/v1/payment/links`
+- `POST /api/v1/payment/link/deactivate`
+- `POST /api/v1/payment/cancel`
 - `POST /api/v1/payment/static-address`
 - `GET /api/v1/payment/static-addresses`
 - `GET /api/v1/payment/info`
@@ -554,6 +566,10 @@ Payment endpoints:
 - `GET /api/v1/payment/statistics`
 - `GET /api/v1/payment/currencies`
 - `GET /api/v1/payment/status-table`
+- `GET /api/v1/webhook/deliveries`
+- `POST /api/v1/webhook/replay`
+
+Filter history by date, order, user, chain, asset and status. Use `format=csv` to download the current page. Signed cancellation requires `payment:cancel` and signed replay requires `webhook:manage`.
 
 Payout endpoints:
 

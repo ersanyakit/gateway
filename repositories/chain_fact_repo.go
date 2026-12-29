@@ -181,7 +181,7 @@ func (r *ChainFactRepo) RecordOrUpdate(ctx context.Context, fact *models.ChainFa
 		}
 
 		var existing models.ChainFact
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&existing, "event_id = ?", prepared.EventID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&existing, eq("event_id", prepared.EventID)).Error; err != nil {
 			return err
 		}
 		if !incomingCanonical {
@@ -308,14 +308,14 @@ func canonicalBlockMatchesWithDB(ctx context.Context, tx *gorm.DB, chainID const
 	// commits after this snapshot will wait for and then reorg the revived row in
 	// the same atomic correction transaction.
 	query := tx.WithContext(ctx).
-		Where("chain_id = ?", chainID).
-		Where("number = ?", blockNumber).
-		Where("canonical = ?", true).
-		Where("status = ?", models.BlockStatusCanonical)
+		Where(eq("chain_id", chainID)).
+		Where(eq("number", blockNumber)).
+		Where(eq("canonical", true)).
+		Where(eq("status", models.BlockStatusCanonical))
 	if hasHexPrefix(blockHash) {
-		query = query.Where("LOWER(hash) = ?", strings.ToLower(blockHash))
+		query = query.Where(lowerEq("hash", strings.ToLower(blockHash)))
 	} else {
-		query = query.Where("hash = ?", blockHash)
+		query = query.Where(eq("hash", blockHash))
 	}
 	err := query.First(&block).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -396,7 +396,7 @@ func resetDepositFactInboxForReappearance(ctx context.Context, tx *gorm.DB, fact
 	now := time.Now()
 	return tx.WithContext(ctx).
 		Model(&models.MoneyEventInbox{}).
-		Where("consumer_name = ? AND event_id = ?", "deposit_fact_processor", fact.EventID).
+		Where(clause.And(eq("consumer_name", "deposit_fact_processor"), eq("event_id", fact.EventID))).
 		Updates(map[string]any{
 			"status":           models.MoneyEventInboxStatusReceived,
 			"attempts":         0,
@@ -478,7 +478,7 @@ func (r *ChainFactRepo) FindByEventID(ctx context.Context, eventID string) (*mod
 		return nil, gorm.ErrInvalidDB
 	}
 	var fact models.ChainFact
-	if err := r.db.WithContext(ctx).First(&fact, "event_id = ?", strings.TrimSpace(eventID)).Error; err != nil {
+	if err := r.db.WithContext(ctx).First(&fact, eq("event_id", strings.TrimSpace(eventID))).Error; err != nil {
 		return nil, err
 	}
 	return &fact, nil
@@ -495,7 +495,7 @@ func (r *ChainFactRepo) FindByEventIDForUpdate(ctx context.Context, eventID stri
 	var fact models.ChainFact
 	if err := r.db.WithContext(ctx).
 		Clauses(clause.Locking{Strength: "UPDATE"}).
-		First(&fact, "event_id = ?", strings.TrimSpace(eventID)).Error; err != nil {
+		First(&fact, eq("event_id", strings.TrimSpace(eventID))).Error; err != nil {
 		return nil, err
 	}
 	return &fact, nil
@@ -512,8 +512,8 @@ func (r *ChainFactRepo) MarkIgnored(ctx context.Context, eventID string, reason 
 	now := time.Now()
 	return r.db.WithContext(ctx).
 		Model(&models.ChainFact{}).
-		Where("event_id = ?", eventID).
-		Where("(status IS NULL OR status = '' OR status = ?)", models.ChainFactStatusObserved).
+		Where(eq("event_id", eventID)).
+		Where(clause.Or(eq("status", nil), eq("status", ""), eq("status", models.ChainFactStatusObserved))).
 		Updates(map[string]any{
 			"status":            models.ChainFactStatusIgnored,
 			"correction_reason": boundedCorrectionReason(reason),
@@ -533,49 +533,38 @@ func (r *ChainFactRepo) ListForDepositProcessing(ctx context.Context, limit int)
 
 func (r *ChainFactRepo) listOwnedForDepositProcessing(ctx context.Context, limit int) ([]models.ChainFact, error) {
 	var facts []models.ChainFact
-	err := r.db.WithContext(ctx).
-		Table("chain_facts").
-		Select("chain_facts.*").
-		Where("(chain_facts.status IS NULL OR chain_facts.status = '' OR chain_facts.status = ?)", models.ChainFactStatusObserved).
-		Where("chain_facts.direction = ?", models.ChainFactDirectionTo).
-		Where("TRIM(chain_facts.amount_raw) <> '' AND TRIM(chain_facts.amount_raw) <> '0'").
-		Joins(`
-			JOIN wallet_address_lookups wal
-			  ON wal.chain_id = chain_facts.chain_id
-			 AND wal.normalized_address = chain_facts.observed_address
-			 AND wal.normalized_address <> ''
-		`).
-		Joins("LEFT JOIN deposits ON deposits.chain_fact_event_id = chain_facts.event_id").
-		Where(`NOT EXISTS (
-			SELECT 1
-			FROM money_event_inboxes deposit_inbox
-			WHERE deposit_inbox.consumer_name = ?
-			  AND deposit_inbox.event_id = chain_facts.event_id
-			  AND deposit_inbox.status = ?
-		)`, "deposit_fact_processor", models.MoneyEventInboxStatusDeadLetter).
-		Where(`(
-			deposits.id IS NULL
-			OR (
-				deposits.wallet_id IS NOT NULL
-				AND (
-					(deposits.status IN ? AND chain_facts.finalized = ?)
-					OR deposits.status = ?
-				)
-			)
-			OR (
-				deposits.wallet_id IS NULL
-				AND deposits.status = ?
-			)
-		)`,
-			[]string{models.DepositStatusPending, models.DepositStatusConfirming},
-			true,
-			models.DepositStatusReorged,
-			models.DepositStatusUnmatched,
-		).
+	inbox := r.db.WithContext(ctx).Model(&models.MoneyEventInbox{}).
+		Where(eq("consumer_name", "deposit_fact_processor")).
+		Where(eq("event_id", column("chain_facts.event_id"))).
+		Where(eq("status", models.MoneyEventInboxStatusDeadLetter))
+	ownership := clause.Join{Type: clause.InnerJoin, Table: clause.Table{Name: "wallet_address_lookups", Alias: "wal"}, ON: clause.Where{Exprs: []clause.Expression{
+		eq("wal.chain_id", column("chain_facts.chain_id")),
+		eq("wal.normalized_address", column("chain_facts.observed_address")),
+		ne("wal.normalized_address", ""),
+	}}}
+	deposit := clause.Join{Type: clause.LeftJoin, Table: clause.Table{Name: "deposits"}, ON: clause.Where{Exprs: []clause.Expression{
+		eq("deposits.chain_fact_event_id", column("chain_facts.event_id")),
+	}}}
+	retryable := clause.Or(
+		eq("deposits.id", nil),
+		clause.And(ne("deposits.wallet_id", nil), clause.Or(
+			clause.And(in("deposits.status", []string{models.DepositStatusPending, models.DepositStatusConfirming}), eq("chain_facts.finalized", true)),
+			eq("deposits.status", models.DepositStatusReorged),
+		)),
+		clause.And(eq("deposits.wallet_id", nil), eq("deposits.status", models.DepositStatusUnmatched)),
+	)
+	err := r.db.WithContext(ctx).Model(&models.ChainFact{}).
+		Clauses(clause.From{Joins: []clause.Join{ownership, deposit}}).
+		Where(clause.Or(eq("chain_facts.status", nil), in("chain_facts.status", []string{"", models.ChainFactStatusObserved}))).
+		Where(eq("chain_facts.direction", models.ChainFactDirectionTo)).
+		Where(nonBlank("chain_facts.amount_raw")).
+		Where(comparison{trimmed("chain_facts.amount_raw"), " <> ", "0"}).
+		Where(clause.Not(existsQuery(inbox))).
+		Where(retryable).
 		// Oldest-first ordering guarantees that a continuous stream of new facts
 		// cannot starve earlier retryable work. Dead-lettered poison facts are
 		// excluded above and remain visible through inbox metrics/reconciliation.
-		Order("chain_facts.created_at ASC, chain_facts.updated_at ASC").
+		Order(asc("chain_facts.created_at")).Order(asc("chain_facts.updated_at")).
 		Limit(limit).
 		Find(&facts).Error
 	return facts, err
@@ -593,8 +582,8 @@ func (r *ChainFactRepo) MarkReorgedByTransactionWithDB(ctx context.Context, tx *
 	now := time.Now()
 	return tx.WithContext(ctx).
 		Model(&models.ChainFact{}).
-		Where("event_id = ? OR (chain_id = ? AND tx_hash = ? AND log_index = ?)", eventID, txModel.ChainID, normalizeChainFactTransactionHash(txModel.ChainID, txModel.Hash), normalizeChainFactLogIndex(logIndex)).
-		Where("status <> ?", models.ChainFactStatusReorged).
+		Where(clause.Or(eq("event_id", eventID), clause.And(eq("chain_id", txModel.ChainID), eq("tx_hash", normalizeChainFactTransactionHash(txModel.ChainID, txModel.Hash)), eq("log_index", normalizeChainFactLogIndex(logIndex))))).
+		Where(ne("status", models.ChainFactStatusReorged)).
 		Updates(map[string]any{
 			"status":            models.ChainFactStatusReorged,
 			"reorged_at":        &now,

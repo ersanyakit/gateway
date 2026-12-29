@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -34,6 +35,7 @@ type WebhookReplayParams struct {
 	MerchantID  *uuid.UUID
 	DomainID    *uuid.UUID
 	RequestedAt time.Time
+	FailedOnly  bool
 }
 
 func NewWebhookDeliveryRepo(db *gorm.DB) *WebhookDeliveryRepo {
@@ -69,14 +71,16 @@ func (r *WebhookDeliveryRepo) enqueueByEventID(ctx context.Context, eventID stri
 	var delivery *models.WebhookDelivery
 	created := false
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "webhook-delivery:"+eventID).Error; err != nil {
+		if err := lockTransactionKey(ctx, tx, "webhook-delivery:"+eventID); err != nil {
 			return err
 		}
 		var existing models.WebhookDelivery
 		err := tx.WithContext(ctx).
-			Where("event_id = ?", eventID).
-			Order("original_delivery_id NULLS FIRST, created_at ASC, id ASC").
-			First(&existing).Error
+			Where(eq("event_id", eventID)).
+			Clauses(clause.OrderBy{Expression: clause.CommaExpression{Exprs: []clause.Expression{
+				ne("original_delivery_id", nil), field("original_delivery_id"), field("created_at"), field("id"),
+			}}}).
+			Take(&existing).Error
 		if err == nil {
 			candidate := build()
 			if candidate == nil {
@@ -155,7 +159,11 @@ func sameWebhookUUID(left, right *uuid.UUID) bool {
 
 func webhookBusinessPayload(raw string) (string, error) {
 	var payload map[string]any
-	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &payload); err != nil || payload == nil {
+	// Numeric payloads can exceed the precision of a float64. A rounded
+	// comparison would treat two distinct event snapshots as identical.
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.UseNumber()
+	if !json.Valid([]byte(raw)) || decoder.Decode(&payload) != nil || payload == nil {
 		return "", gorm.ErrInvalidData
 	}
 	for _, field := range []string{
@@ -196,12 +204,12 @@ func (r *WebhookDeliveryRepo) prepareWebhookDeliveryMetadata(ctx context.Context
 		return enrichWebhookDeliveryPayload(delivery)
 	}
 	lockKey := fmt.Sprintf("webhook-resource-sequence:%s:%s:%s", delivery.DomainID, resourceType, resourceID)
-	if err := tx.WithContext(ctx).Exec("SELECT pg_advisory_xact_lock(hashtext(?))", lockKey).Error; err != nil {
+	if err := lockTransactionKey(ctx, tx, lockKey); err != nil {
 		return err
 	}
 	var sequence models.WebhookResourceSequence
 	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("domain_id = ? AND resource_type = ? AND resource_id = ?", delivery.DomainID, resourceType, resourceID).
+		Where(clause.And(eq("domain_id", delivery.DomainID), eq("resource_type", resourceType), eq("resource_id", resourceID))).
 		First(&sequence).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		sequence = models.WebhookResourceSequence{
@@ -461,12 +469,12 @@ func (r *WebhookDeliveryRepo) HasActivePaymentDelivery(ctx context.Context, paym
 	var row models.WebhookDelivery
 	err := r.db.WithContext(ctx).
 		Select("id").
-		Where("payment_id = ?", paymentID).
-		Where("status IN ?", []string{
+		Where(eq("payment_id", paymentID)).
+		Where(in("status", []string{
 			models.WebhookDeliveryStatusPending,
 			models.WebhookDeliveryStatusProcessing,
 			models.WebhookDeliveryStatusFailed,
-		}).
+		})).
 		First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, nil
@@ -495,7 +503,7 @@ func (r *WebhookDeliveryRepo) HasPaymentDeliveryForEvent(ctx context.Context, pa
 	var rows []models.WebhookDelivery
 	if err := r.db.WithContext(ctx).
 		Select("event_type", "status").
-		Where("payment_id = ?", paymentID).
+		Where(eq("payment_id", paymentID)).
 		Find(&rows).Error; err != nil {
 		return false, false, err
 	}
@@ -526,7 +534,7 @@ func (r *WebhookDeliveryRepo) MarkAttempt(ctx context.Context, id, leaseToken uu
 		ctx = context.Background()
 	}
 	var current models.WebhookDelivery
-	if err := r.db.WithContext(ctx).First(&current, "id = ?", id).Error; err != nil {
+	if err := r.db.WithContext(ctx).First(&current, eq("id", id)).Error; err != nil {
 		return err
 	}
 	if current.Status != models.WebhookDeliveryStatusProcessing ||
@@ -536,7 +544,7 @@ func (r *WebhookDeliveryRepo) MarkAttempt(ctx context.Context, id, leaseToken uu
 	}
 
 	updates := map[string]any{
-		"attempts":    gorm.Expr("attempts + 1"),
+		"attempts":    increment("attempts"),
 		"lease_token": nil,
 		"updated_at":  time.Now(),
 	}
@@ -565,7 +573,7 @@ func (r *WebhookDeliveryRepo) MarkAttempt(ctx context.Context, id, leaseToken uu
 	}
 	result := r.db.WithContext(ctx).
 		Model(&models.WebhookDelivery{}).
-		Where("id = ? AND status = ? AND lease_token = ?", id, models.WebhookDeliveryStatusProcessing, leaseToken).
+		Where(clause.And(eq("id", id), eq("status", models.WebhookDeliveryStatusProcessing), eq("lease_token", leaseToken))).
 		Updates(updates)
 	if result.Error != nil {
 		return result.Error
@@ -597,6 +605,68 @@ func webhookDeliveryClaimTimeout() time.Duration {
 	return timeout
 }
 
+// Compare all ordering keys, including ID to break timestamp ties. The same
+// order determines both the claim owner and the latest delivery per domain.
+func earlierDelivery(left, right string) clause.Expression {
+	return clause.Lt{
+		Column: []clause.Column{column(left + ".updated_at"), column(left + ".created_at"), column(left + ".id")},
+		Value:  []any{column(right + ".updated_at"), column(right + ".created_at"), column(right + ".id")},
+	}
+}
+
+func dueDeliveries(tx *gorm.DB, now time.Time) *gorm.DB {
+	return tx.Model(&models.WebhookDelivery{}).
+		Where(in("status", webhookReplayActiveStatuses())).
+		Where(clause.Or(eq("next_retry_at", nil), lte("next_retry_at", now)))
+}
+
+func duplicateDelivery(tx *gorm.DB, now time.Time) clause.Expression {
+	// A live lease takes priority over an older pending duplicate, even when
+	// claiming the lease has just advanced the owner's updated_at timestamp.
+	owner := aliasedTable(tx.Model(&models.WebhookDelivery{}), "webhook_deliveries", "owner").
+		Select("id").
+		Where(in("owner.status", webhookReplayActiveStatuses())).
+		Where(nonBlank("owner.event_id")).
+		Where(comparison{trimmed("owner.event_id"), " = ", trimmed("webhook_deliveries.event_id")}).
+		Where(clause.Or(
+			earlierDelivery("owner", "webhook_deliveries"),
+			clause.And(eq("owner.status", models.WebhookDeliveryStatusProcessing), gt("owner.next_retry_at", now)),
+		))
+	return existsQuery(owner)
+}
+
+func priorDeliveryUnacknowledged(tx *gorm.DB) clause.Expression {
+	// Replays acknowledge their original event. Historical rows without event
+	// IDs are correlated by the root delivery ID instead.
+	root := func(table string) clause.Expression {
+		return scalarFunction{"COALESCE", []any{column(table + ".original_delivery_id"), column(table + ".id")}}
+	}
+	ack := aliasedTable(tx.Model(&models.WebhookDelivery{}), "webhook_deliveries", "ack").
+		Select("id").
+		Where(eq("ack.domain_id", column("prior.domain_id"))).
+		Where(eq("ack.resource_type", column("prior.resource_type"))).
+		Where(eq("ack.resource_id", column("prior.resource_id"))).
+		Where(eq("ack.status", models.WebhookDeliveryStatusSucceeded)).
+		Where(clause.Or(
+			clause.And(nonBlank("prior.event_id"), eq("ack.event_id", column("prior.event_id"))),
+			clause.And(
+				clause.Or(eq("prior.event_id", nil), clause.Not(nonBlank("prior.event_id"))),
+				comparison{root("ack"), " = ", root("prior")},
+			),
+		))
+	prior := aliasedTable(tx.Model(&models.WebhookDelivery{}), "webhook_deliveries", "prior").
+		Select("id").
+		Where(eq("prior.domain_id", column("webhook_deliveries.domain_id"))).
+		Where(nonBlank("prior.resource_type")).
+		Where(nonBlank("prior.resource_id")).
+		Where(eq("prior.resource_type", column("webhook_deliveries.resource_type"))).
+		Where(eq("prior.resource_id", column("webhook_deliveries.resource_id"))).
+		Where(gt("prior.sequence", 0)).
+		Where(lt("prior.sequence", column("webhook_deliveries.sequence"))).
+		Where(clause.Not(existsQuery(ack)))
+	return existsQuery(prior)
+}
+
 // ClaimDue assigns every returned row a fresh ownership token. Callers must
 // pass that exact token to MarkAttempt after the external delivery finishes.
 func (r *WebhookDeliveryRepo) ClaimDue(ctx context.Context, limit int, lockFor time.Duration) ([]models.WebhookDelivery, error) {
@@ -611,101 +681,25 @@ func (r *WebhookDeliveryRepo) ClaimDue(ctx context.Context, limit int, lockFor t
 	}
 	lockUntil := now.Add(lockDuration)
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Raw(`
-			WITH active AS (
-				SELECT
-					id,
-					event_id,
-					domain_id,
-					resource_type,
-					resource_id,
-					sequence,
-					status,
-					updated_at,
-					created_at,
-					ROW_NUMBER() OVER (
-						PARTITION BY COALESCE(NULLIF(TRIM(event_id), ''), id::text)
-						ORDER BY updated_at ASC, created_at ASC, id ASC
-					) AS event_rank,
-					(
-						(status IN ? AND (next_retry_at IS NULL OR next_retry_at <= ?))
-						OR (status = ? AND (next_retry_at IS NULL OR next_retry_at <= ?))
-					) AS is_due
-				FROM webhook_deliveries
-				WHERE status IN ?
-			),
-			suppressed AS (
-				UPDATE webhook_deliveries wd
-				SET status = ?,
-				    last_error = ?,
-				    failure_category = ?,
-				    next_retry_at = NULL,
-				    lease_token = NULL,
-				    operator_action = ?,
-				    updated_at = ?
-				FROM active
-				WHERE wd.id = active.id
-				  AND active.event_rank > 1
-				  AND active.is_due
-				RETURNING wd.id
-			),
-			due AS (
-				SELECT candidate.id
-				FROM active candidate
-				WHERE candidate.event_rank = 1
-				  AND candidate.is_due
-				  AND NOT EXISTS (
-				      SELECT 1
-				      FROM webhook_deliveries prior
-				      WHERE prior.domain_id = candidate.domain_id
-				        AND TRIM(COALESCE(prior.resource_type, '')) <> ''
-				        AND TRIM(COALESCE(prior.resource_id, '')) <> ''
-				        AND prior.resource_type = candidate.resource_type
-				        AND prior.resource_id = candidate.resource_id
-				        AND prior.sequence > 0
-				        AND candidate.sequence > 0
-				        AND prior.sequence < candidate.sequence
-				        AND NOT EXISTS (
-				            SELECT 1
-				            FROM webhook_deliveries acknowledged
-				            WHERE acknowledged.domain_id = prior.domain_id
-				              AND acknowledged.resource_type = prior.resource_type
-				              AND acknowledged.resource_id = prior.resource_id
-				              AND acknowledged.status = ?
-				              AND (
-				                  (
-				                      TRIM(COALESCE(prior.event_id, '')) <> ''
-				                      AND acknowledged.event_id = prior.event_id
-				                  )
-				                  OR (
-				                      TRIM(COALESCE(prior.event_id, '')) = ''
-				                      AND COALESCE(acknowledged.original_delivery_id, acknowledged.id) =
-				                          COALESCE(prior.original_delivery_id, prior.id)
-				                  )
-				              )
-				        )
-				  )
-				ORDER BY candidate.updated_at ASC, candidate.created_at ASC, candidate.id ASC
-				LIMIT ?
-			)
-			SELECT wd.*
-			FROM webhook_deliveries wd
-			JOIN due ON due.id = wd.id
-			FOR UPDATE OF wd SKIP LOCKED
-		`,
-			[]string{models.WebhookDeliveryStatusPending, models.WebhookDeliveryStatusFailed},
-			now,
-			models.WebhookDeliveryStatusProcessing,
-			now,
-			[]string{models.WebhookDeliveryStatusPending, models.WebhookDeliveryStatusFailed, models.WebhookDeliveryStatusProcessing},
-			models.WebhookDeliveryStatusDeadLetter,
-			"duplicate webhook delivery event_id suppressed before delivery",
-			"duplicate",
-			"duplicate_suppressed",
-			now,
-			models.WebhookDeliveryStatusSucceeded,
-			limit,
-		).Scan(&rows).Error; err != nil {
+		// Suppress duplicates outside the batch as well. Recheck ownership
+		// during the locking read in case another claim committed meanwhile.
+		if err := dueDeliveries(tx, now).Where(duplicateDelivery(tx, now)).Updates(map[string]any{
+			"status":           models.WebhookDeliveryStatusDeadLetter,
+			"last_error":       "duplicate webhook delivery event_id suppressed before delivery",
+			"failure_category": "duplicate",
+			"next_retry_at":    nil,
+			"lease_token":      nil,
+			"operator_action":  "duplicate_suppressed",
+			"updated_at":       now,
+		}).Error; err != nil {
+			return err
+		}
+		if err := dueDeliveries(tx, now).
+			Where(clause.Not(duplicateDelivery(tx, now))).
+			Where(clause.Not(priorDeliveryUnacknowledged(tx))).
+			Order(asc("updated_at")).Order(asc("created_at")).Order(asc("id")).
+			Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate, Options: clause.LockingOptionsSkipLocked}).
+			Limit(limit).Find(&rows).Error; err != nil {
 			return err
 		}
 		if len(rows) == 0 {
@@ -717,7 +711,7 @@ func (r *WebhookDeliveryRepo) ClaimDue(ctx context.Context, limit int, lockFor t
 			rows[i].NextRetryAt = &lockUntil
 			rows[i].LeaseToken = &leaseToken
 			if err := tx.Model(&models.WebhookDelivery{}).
-				Where("id = ?", rows[i].ID).
+				Where(eq("id", rows[i].ID)).
 				Updates(map[string]any{
 					"status":          models.WebhookDeliveryStatusProcessing,
 					"operator_action": "delivery_in_progress",
@@ -733,7 +727,29 @@ func (r *WebhookDeliveryRepo) ClaimDue(ctx context.Context, limit int, lockFor t
 	return rows, err
 }
 
+func eligibleMerchantReplay(row models.WebhookDelivery) bool {
+	return (row.Status == models.WebhookDeliveryStatusFailed || row.Status == models.WebhookDeliveryStatusDeadLetter) &&
+		row.FailureCategory != "duplicate" && row.OperatorAction != "duplicate_suppressed"
+}
+
 func (r *WebhookDeliveryRepo) EnqueueReplay(ctx context.Context, params WebhookReplayParams) (*models.WebhookDelivery, bool, error) {
+	if r == nil || r.db == nil {
+		return nil, false, gorm.ErrInvalidDB
+	}
+	if params.FailedOnly && (params.MerchantID == nil || params.DomainID == nil) ||
+		params.MerchantID != nil && *params.MerchantID == uuid.Nil ||
+		params.DomainID != nil && *params.DomainID == uuid.Nil {
+		return nil, false, ErrWebhookReplayScopeDenied
+	}
+	scope := func(db *gorm.DB) *gorm.DB {
+		if params.MerchantID != nil {
+			db = db.Where(eq("merchant_id", *params.MerchantID))
+		}
+		if params.DomainID != nil {
+			db = db.Where(eq("domain_id", *params.DomainID))
+		}
+		return db
+	}
 	if params.DeliveryID == uuid.Nil {
 		return nil, false, gorm.ErrInvalidData
 	}
@@ -747,7 +763,10 @@ func (r *WebhookDeliveryRepo) EnqueueReplay(ctx context.Context, params WebhookR
 	created := false
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var selected models.WebhookDelivery
-		if err := tx.First(&selected, "id = ?", params.DeliveryID).Error; err != nil {
+		if err := tx.Scopes(scope).Select("id", "original_delivery_id").Take(&selected, eq("id", params.DeliveryID)).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) && (params.MerchantID != nil || params.DomainID != nil) {
+				return ErrWebhookReplayScopeDenied
+			}
 			return err
 		}
 
@@ -756,15 +775,30 @@ func (r *WebhookDeliveryRepo) EnqueueReplay(ctx context.Context, params WebhookR
 			rootID = *selected.OriginalDeliveryID
 		}
 		var root models.WebhookDelivery
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&root, "id = ?", rootID).Error; err != nil {
+		if err := tx.Scopes(scope).Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+			Take(&root, eq("id", rootID)).Error; err != nil {
 			return err
 		}
-		if params.MerchantID != nil && root.MerchantID != *params.MerchantID {
-			return ErrWebhookReplayScopeDenied
+		if root.OriginalDeliveryID != nil {
+			return ErrWebhookReplayNotReady
 		}
-		if params.DomainID != nil && root.DomainID != *params.DomainID {
-			return ErrWebhookReplayScopeDenied
+		if params.FailedOnly {
+			if !eligibleMerchantReplay(root) {
+				return ErrWebhookReplayNotReady
+			}
+			if selected.ID != root.ID {
+				// Lock the parent first. Check the requested replay again under
+				// lock so that a worker cannot acknowledge it between checks.
+				var child models.WebhookDelivery
+				if err := tx.Scopes(scope).Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+					Select("status", "event_id", "failure_category", "operator_action").
+					Where(eq("original_delivery_id", root.ID)).Take(&child, eq("id", selected.ID)).Error; err != nil {
+					return err
+				}
+				if child.EventID != root.EventID || !eligibleMerchantReplay(child) {
+					return ErrWebhookReplayNotReady
+				}
+			}
 		}
 		switch root.Status {
 		case models.WebhookDeliveryStatusPending,
@@ -783,11 +817,21 @@ func (r *WebhookDeliveryRepo) EnqueueReplay(ctx context.Context, params WebhookR
 		}
 
 		var existing models.WebhookDelivery
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("original_delivery_id = ? AND status IN ?", root.ID, webhookReplayActiveStatuses()).
-			Order("created_at DESC").
+		statuses := webhookReplayActiveStatuses()
+		if params.FailedOnly {
+			// A prior successful replay already acknowledged this event.
+			statuses = append(statuses, models.WebhookDeliveryStatusSucceeded)
+		}
+		err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+			Where(eq("merchant_id", root.MerchantID)).
+			Where(eq("domain_id", root.DomainID)).
+			Where(eq("original_delivery_id", root.ID)).Where(in("status", statuses)).
+			Order(desc("created_at")).
 			First(&existing).Error
 		if err == nil {
+			if existing.Status == models.WebhookDeliveryStatusSucceeded {
+				return ErrWebhookReplayNotReady
+			}
 			delivery = &existing
 			return nil
 		}
@@ -801,10 +845,10 @@ func (r *WebhookDeliveryRepo) EnqueueReplay(ctx context.Context, params WebhookR
 		}
 		delivery = &replay
 		created = true
-		return tx.Model(&models.WebhookDelivery{}).
-			Where("id = ?", root.ID).
+		return tx.Model(&models.WebhookDelivery{}).Scopes(scope).
+			Where(eq("id", root.ID)).
 			Updates(map[string]any{
-				"replay_count":        gorm.Expr("replay_count + 1"),
+				"replay_count":        increment("replay_count"),
 				"replay_requested_by": actor,
 				"replay_requested_at": &now,
 				"operator_action":     "replay_queued",
@@ -854,6 +898,56 @@ func (r *WebhookDeliveryRepo) ListDueLifecycle(ctx context.Context, limit int) (
 	return r.ClaimDue(ctx, limit, 0)
 }
 
+const WebhookDeliveryPageLimit = 100
+
+type WebhookDeliveryFilter struct {
+	Status     string
+	EventID    string
+	ResourceID string
+}
+
+// ListByDomainPage reads only the columns used by the merchant API. Both
+// count and page use the exact same tenant and resource predicates.
+func (r *WebhookDeliveryRepo) ListByDomainPage(ctx context.Context, merchantID, domainID uuid.UUID, filter WebhookDeliveryFilter, page, limit int) ([]models.WebhookDelivery, int64, error) {
+	if r == nil || r.db == nil {
+		return nil, 0, gorm.ErrInvalidDB
+	}
+	limit = min(limit, WebhookDeliveryPageLimit)
+	if merchantID == uuid.Nil || domainID == uuid.Nil || page < 1 || limit < 1 || page-1 > math.MaxInt/limit {
+		return nil, 0, gorm.ErrInvalidData
+	}
+	db := r.db.WithContext(ctx)
+	ownedRoot := aliasedTable(db.Model(&models.WebhookDelivery{}), "webhook_deliveries", "parent").
+		Select("id").
+		Where(eq("parent.id", column("webhook_deliveries.original_delivery_id"))).
+		Where(eq("parent.merchant_id", merchantID)).
+		Where(eq("parent.domain_id", domainID)).
+		Where(eq("parent.original_delivery_id", nil))
+	query := db.Model(&models.WebhookDelivery{}).
+		Where(eq("merchant_id", merchantID)).Where(eq("domain_id", domainID)).
+		Where(clause.Or(eq("original_delivery_id", nil), existsQuery(ownedRoot)))
+	if filter.Status != "" {
+		query = query.Where(eq("status", filter.Status))
+	}
+	if filter.EventID != "" {
+		query = query.Where(eq("event_id", filter.EventID))
+	}
+	if filter.ResourceID != "" {
+		query = query.Where(eq("resource_id", filter.ResourceID))
+	}
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var rows []models.WebhookDelivery
+	err := query.Select(
+		"id", "event_id", "event_type", "event_version", "resource_type", "resource_id", "sequence",
+		"status", "attempts", "failure_category", "next_retry_at", "delivered_at", "original_delivery_id",
+		"replay_count", "created_at", "updated_at",
+	).Order(desc("created_at")).Order(desc("id")).Limit(limit).Offset((page - 1) * limit).Find(&rows).Error
+	return rows, total, err
+}
+
 func (r *WebhookDeliveryRepo) ListPage(ctx context.Context, page, limit int, status string) ([]models.WebhookDelivery, int64, error) {
 	if page < 1 {
 		page = 1
@@ -863,14 +957,14 @@ func (r *WebhookDeliveryRepo) ListPage(ctx context.Context, page, limit int, sta
 	}
 	q := r.db.WithContext(ctx).Model(&models.WebhookDelivery{})
 	if status != "" {
-		q = q.Where("status = ?", status)
+		q = q.Where(eq("status", status))
 	}
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	var rows []models.WebhookDelivery
-	err := q.Order("updated_at DESC").
+	err := q.Order(desc("updated_at")).
 		Limit(limit).Offset((page - 1) * limit).
 		Find(&rows).Error
 	return rows, total, err
@@ -896,17 +990,20 @@ func (r *WebhookDeliveryRepo) LatestByMerchantDomains(ctx context.Context, merch
 	if len(unique) == 0 {
 		return out, nil
 	}
+	db := r.db.WithContext(ctx)
+	newer := aliasedTable(db.Model(&models.WebhookDelivery{}), "webhook_deliveries", "newer").
+		Select("id").
+		Where(eq("newer.merchant_id", merchantID)).
+		Where(eq("newer.domain_id", column("webhook_deliveries.domain_id"))).
+		Where(earlierDelivery("webhook_deliveries", "newer"))
 	var rows []models.WebhookDelivery
-	if err := r.db.WithContext(ctx).
-		Where("merchant_id = ? AND domain_id IN ?", merchantID, unique).
-		Order("updated_at DESC, created_at DESC").
+	if err := db.Where(eq("merchant_id", merchantID)).
+		Where(in("domain_id", unique)).
+		Where(clause.Not(existsQuery(newer))).
 		Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	for _, row := range rows {
-		if _, ok := out[row.DomainID]; ok {
-			continue
-		}
 		out[row.DomainID] = row
 	}
 	return out, nil
@@ -926,9 +1023,9 @@ func (r *WebhookDeliveryRepo) CountByStatus(ctx context.Context, statuses ...str
 	}
 	err := r.db.WithContext(ctx).
 		Model(&models.WebhookDelivery{}).
-		Select("status, COUNT(*) AS count").
-		Where("status IN ?", statuses).
-		Group("status").
+		Clauses(project(field("status"), rowCount("count"))).
+		Where(in("status", statuses)).
+		Clauses(clause.GroupBy{Columns: []clause.Column{column("status")}}).
 		Scan(&rows).Error
 	if err != nil {
 		return nil, err
@@ -941,7 +1038,7 @@ func (r *WebhookDeliveryRepo) CountByStatus(ctx context.Context, statuses ...str
 
 func (r *WebhookDeliveryRepo) Find(ctx context.Context, id uuid.UUID) (*models.WebhookDelivery, error) {
 	var row models.WebhookDelivery
-	if err := r.db.WithContext(ctx).First(&row, "id = ?", id).Error; err != nil {
+	if err := r.db.WithContext(ctx).First(&row, eq("id", id)).Error; err != nil {
 		return nil, err
 	}
 	return &row, nil

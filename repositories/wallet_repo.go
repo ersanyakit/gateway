@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type WalletRepo struct {
@@ -85,8 +86,8 @@ func (r *WalletRepo) getNextLegacyHDIndex(ctx context.Context, db *gorm.DB, merc
 	var maxIndex uint32
 	if err := db.WithContext(ctx).
 		Model(&models.Wallet{}).
-		Where("merchant_id = ? AND domain_id = ?", merchantID, domainID).
-		Select("COALESCE(MAX(hd_address_id), 0)").
+		Where(clause.And(eq("merchant_id", merchantID), eq("domain_id", domainID))).
+		Clauses(project(orZero(maxColumn("hd_address_id", "")))).
 		Scan(&maxIndex).Error; err != nil {
 		return 0, err
 	}
@@ -98,7 +99,7 @@ func (r *WalletRepo) lockLegacyHDIndex(ctx context.Context, tx *gorm.DB, merchan
 		return nil
 	}
 	key := fmt.Sprintf("wallet-legacy-hd-index:%s:%s:%d", merchantID, domainID, hdAccountID)
-	return tx.WithContext(ctx).Exec("SELECT pg_advisory_xact_lock(hashtext(?))", key).Error
+	return lockTransactionKey(ctx, tx, key)
 }
 
 func (r *WalletRepo) CreateEx(params types.WalletParams) (*models.Wallet, error) {
@@ -163,11 +164,7 @@ func (r *WalletRepo) Create(params types.WalletParams) (wallet *models.Wallet, e
 	var existing models.Wallet
 	err = tx.
 		Where(
-			"merchant_id = ? AND domain_id = ? AND product_id = ? AND user_id = ?",
-			merchantUUID,
-			domainUUID,
-			*params.ProductId,
-			*params.UserId,
+			clause.And(eq("merchant_id", merchantUUID), eq("domain_id", domainUUID), eq("product_id", *params.ProductId), eq("user_id", *params.UserId)),
 		).
 		First(&existing).Error
 	if err == nil {
@@ -229,11 +226,7 @@ func (r *WalletRepo) Create(params types.WalletParams) (wallet *models.Wallet, e
 
 	err = tx.
 		Where(
-			"merchant_id = ? AND domain_id = ? AND product_id = ? AND user_id = ?",
-			merchantUUID,
-			domainUUID,
-			*params.ProductId,
-			*params.UserId,
+			clause.And(eq("merchant_id", merchantUUID), eq("domain_id", domainUUID), eq("product_id", *params.ProductId), eq("user_id", *params.UserId)),
 		).
 		First(&existing).Error
 	if err == nil {
@@ -348,7 +341,7 @@ func (r *WalletRepo) FindByID(ctx context.Context, id uuid.UUID) (*models.Wallet
 	var wallet models.Wallet
 	err := r.DB().WithContext(ctx).
 		Preload("Domain").
-		First(&wallet, "id = ?", id).Error
+		First(&wallet, eq("id", id)).Error
 	if err != nil {
 		return nil, err
 	}
@@ -359,7 +352,7 @@ func (r *WalletRepo) FindByDomain(ctx context.Context, merchantID, domainID, wal
 	var wallet models.Wallet
 	err := r.DB().WithContext(ctx).
 		Preload("Domain").
-		Where("merchant_id = ? AND domain_id = ? AND id = ?", merchantID, domainID, walletID).
+		Where(clause.And(eq("merchant_id", merchantID), eq("domain_id", domainID), eq("id", walletID))).
 		First(&wallet).Error
 	if err != nil {
 		return nil, err
@@ -371,7 +364,7 @@ func (r *WalletRepo) FindByDomainOwner(ctx context.Context, merchantID, domainID
 	var wallet models.Wallet
 	err := r.DB().WithContext(ctx).
 		Preload("Domain").
-		Where("merchant_id = ? AND domain_id = ? AND product_id = ? AND user_id = ?", merchantID, domainID, productID, userID).
+		Where(clause.And(eq("merchant_id", merchantID), eq("domain_id", domainID), eq("product_id", productID), eq("user_id", userID))).
 		First(&wallet).Error
 	if err != nil {
 		return nil, err
@@ -387,8 +380,8 @@ func (r *WalletRepo) ListByMerchant(ctx context.Context, merchantID uuid.UUID, l
 	err := r.DB().WithContext(ctx).
 		Preload("Merchant").
 		Preload("Domain").
-		Where("merchant_id = ?", merchantID).
-		Order("created_at DESC").
+		Where(eq("merchant_id", merchantID)).
+		Order(desc("created_at")).
 		Limit(limit).
 		Find(&wallets).Error
 	return wallets, err
@@ -398,7 +391,7 @@ func (r *WalletRepo) ListByMerchant(ctx context.Context, merchantID uuid.UUID, l
 func (r *WalletRepo) CreateReserveWallet(ctx context.Context, merchantID, domainID uuid.UUID, hdAccountID uint32) (*models.Wallet, error) {
 	var existing models.Wallet
 	if err := r.DB().WithContext(ctx).
-		Where("merchant_id = ? AND domain_id = ? AND hd_address_id = 0", merchantID, domainID).
+		Where(clause.And(eq("merchant_id", merchantID), eq("domain_id", domainID), eq("hd_address_id", 0))).
 		First(&existing).Error; err == nil {
 		if err := r.EnsureAllAddresses(ctx, existing.ID, r.domainRepo.MerchantRepo().blockchains); err != nil {
 			return nil, fmt.Errorf("reserve wallet address backfill failed: %w", err)
@@ -472,8 +465,8 @@ func safeAddr(m map[string]*blockchain.WalletDetails, key string) string {
 func (r *WalletRepo) FindReserveWallet(ctx context.Context, merchantID uuid.UUID) (*models.Wallet, error) {
 	var wallet models.Wallet
 	err := r.DB().WithContext(ctx).
-		Joins("JOIN domains ON domains.id = wallets.domain_id").
-		Where("wallets.merchant_id = ? AND wallets.hd_address_id = 0 AND domains.domain_url = ?", merchantID, "_reserve_").
+		Clauses(joinOn("domains", "domains.id", "wallets.domain_id")).
+		Where(clause.And(eq("wallets.merchant_id", merchantID), eq("wallets.hd_address_id", 0), eq("domains.domain_url", "_reserve_"))).
 		Preload("Domain").
 		First(&wallet).Error
 	if err != nil {
@@ -487,8 +480,8 @@ func (r *WalletRepo) ListReserveByMerchant(ctx context.Context, merchantID uuid.
 	var wallets []models.Wallet
 	err := r.DB().WithContext(ctx).
 		Preload("Domain").
-		Where("merchant_id = ? AND hd_address_id = 0", merchantID).
-		Order("created_at ASC").
+		Where(clause.And(eq("merchant_id", merchantID), eq("hd_address_id", 0))).
+		Order(asc("created_at")).
 		Find(&wallets).Error
 	return wallets, err
 }
@@ -500,10 +493,10 @@ func (r *WalletRepo) ListReserveWallets(ctx context.Context, limit int) ([]model
 	}
 	var wallets []models.Wallet
 	err := r.DB().WithContext(ctx).
-		Joins("JOIN domains ON domains.id = wallets.domain_id").
+		Clauses(joinOn("domains", "domains.id", "wallets.domain_id")).
 		Preload("Domain").
-		Where("wallets.hd_address_id = 0 AND domains.domain_url = ?", "_reserve_").
-		Order("wallets.created_at ASC").
+		Where(clause.And(eq("wallets.hd_address_id", 0), eq("domains.domain_url", "_reserve_"))).
+		Order(asc("wallets.created_at")).
 		Limit(limit).
 		Find(&wallets).Error
 	return wallets, err
@@ -517,7 +510,7 @@ func (r *WalletRepo) List(ctx context.Context, limit int) ([]models.Wallet, erro
 	err := r.DB().WithContext(ctx).
 		Preload("Merchant").
 		Preload("Domain").
-		Order("created_at DESC").
+		Order(desc("created_at")).
 		Limit(limit).
 		Find(&wallets).Error
 	return wallets, err
@@ -547,7 +540,7 @@ func (r *WalletRepo) ListByIDs(ctx context.Context, ids []uuid.UUID) ([]models.W
 	if err := r.DB().WithContext(ctx).
 		Preload("Merchant").
 		Preload("Domain").
-		Where("id IN ?", orderedIDs).
+		Where(in("id", orderedIDs)).
 		Find(&wallets).Error; err != nil {
 		return nil, err
 	}
@@ -579,7 +572,7 @@ func (r *WalletRepo) ListPage(ctx context.Context, page, limit int) ([]models.Wa
 	err := r.DB().WithContext(ctx).
 		Preload("Merchant").
 		Preload("Domain").
-		Order("created_at DESC").
+		Order(desc("created_at")).
 		Limit(limit).Offset((page - 1) * limit).
 		Find(&wallets).Error
 	return wallets, total, err
@@ -596,15 +589,15 @@ func (r *WalletRepo) ListByMerchantPage(ctx context.Context, merchantID uuid.UUI
 	var total int64
 	if err := r.DB().WithContext(ctx).
 		Model(&models.Wallet{}).
-		Where("merchant_id = ?", merchantID).
+		Where(eq("merchant_id", merchantID)).
 		Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 
 	var wallets []models.Wallet
 	err := r.DB().WithContext(ctx).
-		Where("merchant_id = ?", merchantID).
-		Order("created_at DESC").
+		Where(eq("merchant_id", merchantID)).
+		Order(desc("created_at")).
 		Limit(limit).
 		Offset(offset).
 		Find(&wallets).Error
@@ -618,10 +611,10 @@ func (r *WalletRepo) SearchByMerchantPage(ctx context.Context, merchantID uuid.U
 	if offset < 0 {
 		offset = 0
 	}
-	base := r.DB().WithContext(ctx).Where("merchant_id = ?", merchantID)
+	base := r.DB().WithContext(ctx).Where(eq("merchant_id", merchantID))
 	if search != "" {
 		like := "%" + search + "%"
-		base = base.Where("user_id ILIKE ? OR product_id ILIKE ?", like, like)
+		base = base.Where(clause.Or(ilike("user_id", like), ilike("product_id", like)))
 	}
 	var total int64
 	if err := base.Model(&models.Wallet{}).Count(&total).Error; err != nil {
@@ -631,7 +624,7 @@ func (r *WalletRepo) SearchByMerchantPage(ctx context.Context, merchantID uuid.U
 	err := base.
 		Preload("Merchant").
 		Preload("Domain").
-		Order("created_at DESC").
+		Order(desc("created_at")).
 		Limit(limit).
 		Offset(offset).
 		Find(&wallets).Error
@@ -645,17 +638,17 @@ func (r *WalletRepo) SearchByDomainPage(ctx context.Context, merchantID, domainI
 	if offset < 0 {
 		offset = 0
 	}
-	base := r.DB().WithContext(ctx).Where("merchant_id = ? AND domain_id = ?", merchantID, domainID)
+	base := r.DB().WithContext(ctx).Where(clause.And(eq("merchant_id", merchantID), eq("domain_id", domainID)))
 	if search != "" {
 		like := "%" + search + "%"
-		base = base.Where("user_id ILIKE ? OR label ILIKE ?", like, like)
+		base = base.Where(clause.Or(ilike("user_id", like), ilike("label", like)))
 	}
 	var total int64
 	if err := base.Model(&models.Wallet{}).Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	var wallets []models.Wallet
-	err := base.Order("created_at DESC").Limit(limit).Offset(offset).Find(&wallets).Error
+	err := base.Order(desc("created_at")).Limit(limit).Offset(offset).Find(&wallets).Error
 	return wallets, total, err
 }
 
@@ -675,17 +668,17 @@ func (r *WalletRepo) listByDomainProductPrefixPage(ctx context.Context, merchant
 		offset = 0
 	}
 	base := r.DB().WithContext(ctx).
-		Where("merchant_id = ? AND domain_id = ? AND product_id LIKE ?", merchantID, domainID, productPrefix+"%")
+		Where(clause.And(eq("merchant_id", merchantID), eq("domain_id", domainID), likeMatch("product_id", productPrefix+"%")))
 	if search != "" {
 		like := "%" + search + "%"
-		base = base.Where("user_id ILIKE ?", like)
+		base = base.Where(ilike("user_id", like))
 	}
 	var total int64
 	if err := base.Model(&models.Wallet{}).Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	var wallets []models.Wallet
-	err := base.Order("created_at DESC").Limit(limit).Offset(offset).Find(&wallets).Error
+	err := base.Order(desc("created_at")).Limit(limit).Offset(offset).Find(&wallets).Error
 	return wallets, total, err
 }
 
@@ -727,27 +720,27 @@ func (r *WalletRepo) FindByChainAddress(ctx context.Context, chainID constants.C
 
 	switch chainID {
 	case constants.Bitcoin:
-		err = db.First(&legacyWallet, "bitcoin_address = ?", address).Error
+		err = db.First(&legacyWallet, eq("bitcoin_address", address)).Error
 	case constants.Ethereum:
-		err = db.First(&legacyWallet, "LOWER(ethereum_address) = LOWER(?)", address).Error
+		err = db.First(&legacyWallet, lowerEq("ethereum_address", strings.ToLower(address))).Error
 	case constants.Avalanche:
-		err = db.First(&legacyWallet, "LOWER(avalanche_address) = LOWER(?)", address).Error
+		err = db.First(&legacyWallet, lowerEq("avalanche_address", strings.ToLower(address))).Error
 	case constants.Binance:
-		err = db.First(&legacyWallet, "LOWER(binance_address) = LOWER(?)", address).Error
+		err = db.First(&legacyWallet, lowerEq("binance_address", strings.ToLower(address))).Error
 	case constants.Base:
-		err = db.First(&legacyWallet, "LOWER(base_address) = LOWER(?)", address).Error
+		err = db.First(&legacyWallet, lowerEq("base_address", strings.ToLower(address))).Error
 	case constants.Arbitrum:
-		err = db.First(&legacyWallet, "LOWER(arbitrum_address) = LOWER(?)", address).Error
+		err = db.First(&legacyWallet, lowerEq("arbitrum_address", strings.ToLower(address))).Error
 	case constants.Unichain:
-		err = db.First(&legacyWallet, "LOWER(unichain_address) = LOWER(?)", address).Error
+		err = db.First(&legacyWallet, lowerEq("unichain_address", strings.ToLower(address))).Error
 	case constants.TRON, constants.TRONTestnet:
-		err = db.First(&legacyWallet, "tron_address = ?", address).Error
+		err = db.First(&legacyWallet, eq("tron_address", address)).Error
 	case constants.Solana:
-		err = db.First(&legacyWallet, "solana_address = ?", address).Error
+		err = db.First(&legacyWallet, eq("solana_address", address)).Error
 	case constants.Chiliz:
-		err = db.First(&legacyWallet, "LOWER(chiliz_address) = LOWER(?)", address).Error
+		err = db.First(&legacyWallet, lowerEq("chiliz_address", strings.ToLower(address))).Error
 	case constants.ChilizSpicy:
-		err = db.First(&legacyWallet, "LOWER(chiliz_spicy_address) = LOWER(?)", address).Error
+		err = db.First(&legacyWallet, lowerEq("chiliz_spicy_address", strings.ToLower(address))).Error
 	default:
 		return nil, fmt.Errorf("unsupported chain id %d", chainID)
 	}
@@ -878,7 +871,7 @@ func (r *WalletRepo) FillChainAddress(ctx context.Context, walletID uuid.UUID, c
 
 	if err := r.DB().WithContext(ctx).
 		Model(&models.Wallet{}).
-		Where("id = ?", walletID).
+		Where(eq("id", walletID)).
 		Update(field, details.Address).Error; err != nil {
 		return nil, err
 	}
@@ -927,7 +920,7 @@ func (r *WalletRepo) EnsureAllAddresses(ctx context.Context, walletID uuid.UUID,
 		}
 		if err := r.DB().WithContext(ctx).
 			Model(&models.Wallet{}).
-			Where("id = ?", walletID).
+			Where(eq("id", walletID)).
 			Update(field, details.Address).Error; err != nil {
 			fmt.Printf("[EnsureAllAddresses] db %s wallet %s: %v\n", chainName, walletID, err)
 		}

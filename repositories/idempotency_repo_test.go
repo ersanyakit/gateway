@@ -133,3 +133,63 @@ func TestIdempotencyRepoCompleteResourceStoresGenericReference(t *testing.T) {
 		t.Fatalf("generic resource reference not preserved: %#v", replayed)
 	}
 }
+
+func TestFailedKeyHasExactlyOneRetryOwner(t *testing.T) {
+	db := openMoneyEventOutboxPostgresTestDB(t)
+	if err := db.AutoMigrate(&models.IdempotencyKey{}); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.SetMaxOpenConns(8)
+	ctx := context.Background()
+	domain, merchant := uuid.New(), uuid.New()
+	repo := NewIdempotencyRepo(db)
+	begin := func() (*models.IdempotencyKey, bool, error) {
+		return repo.Begin(ctx, domain, merchant, "same-order", "same-request", time.Hour)
+	}
+	record, claimed, err := begin()
+	if err != nil || !claimed {
+		t.Fatalf("first request claimed=%v err=%v", claimed, err)
+	}
+	if err := repo.Fail(ctx, record.ID, "retry me"); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		claimed bool
+		err     error
+	}
+	const n = 16
+	start := make(chan struct{})
+	results := make(chan result, n)
+	for i := 0; i < n; i++ {
+		go func() { <-start; _, ok, err := begin(); results <- result{ok, err} }()
+	}
+	close(start)
+	owners := 0
+	for i := 0; i < n; i++ {
+		got := <-results
+		if got.err != nil {
+			t.Error(got.err)
+		}
+		if got.claimed {
+			owners++
+		}
+	}
+	if owners != 1 {
+		t.Fatalf("retry owners=%d, want 1", owners)
+	}
+	paymentID := uuid.New()
+	if err := repo.Complete(ctx, record.ID, paymentID, "accepted"); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Fail(ctx, record.ID, "late error"); err == nil {
+		t.Fatal("late failure replaced completed key")
+	}
+	replay, claimed, err := begin()
+	if err != nil || claimed || replay.ResponseBody != "accepted" || replay.PaymentSessionID == nil || *replay.PaymentSessionID != paymentID {
+		t.Fatalf("replay=%+v claimed=%v err=%v", replay, claimed, err)
+	}
+}

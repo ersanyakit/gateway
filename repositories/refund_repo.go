@@ -2,12 +2,14 @@ package repositories
 
 import (
 	"context"
-	"core/constants"
-	"core/models"
-	webhooksvc "core/services/webhook"
+	"errors"
 	"math/big"
 	"strings"
 	"time"
+
+	"core/constants"
+	"core/models"
+	webhooksvc "core/services/webhook"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -40,8 +42,8 @@ func (r *RefundRepo) CountByStatus(ctx context.Context, statuses ...string) (map
 	var rows []row
 	if err := r.db.WithContext(ctx).
 		Model(&models.Refund{}).
-		Select("status, COUNT(*) AS count").
-		Where("status IN ?", statuses).
+		Clauses(project(field("status"), rowCount("count"))).
+		Where(in("status", statuses)).
 		Group("status").
 		Find(&rows).Error; err != nil {
 		return counts, err
@@ -52,7 +54,39 @@ func (r *RefundRepo) CountByStatus(ctx context.Context, statuses ...string) (map
 	return counts, nil
 }
 
+var (
+	ErrRefundPaymentInvalid = errors.New("refund requires the original paid payment, merchant, domain and asset")
+	ErrRefundAmountInvalid  = errors.New("refund amount_raw must be a positive integer")
+	ErrRefundLimitExceeded  = errors.New("refund amount exceeds refundable payment amount")
+	ErrRefundDestination    = errors.New("refund requires a single verified original sender. Mixed or unverified deposits need manual review")
+)
+
+// MatchedAmountRaw is the settled total, including all applied installments.
+// Older fixed-price checkouts may only have their original exact amount.
+func RefundLimitRaw(session models.PaymentSession) (*big.Int, error) {
+	raw := strings.TrimSpace(session.MatchedAmountRaw)
+	if raw == "" && !models.IsDonationLinkType(session.LinkType) && paymentSettlementPolicy(session) == models.PaymentSettlementPolicySingle {
+		raw = strings.TrimSpace(session.ExpectedAmountRaw)
+	}
+	if !positiveRawAmount(raw) {
+		return nil, ErrRefundPaymentInvalid
+	}
+	limit, _ := new(big.Int).SetString(raw, 10)
+	return limit, nil
+}
+
 func (r *RefundRepo) Create(ctx context.Context, refund *models.Refund) error {
+	return r.create(ctx, refund, nil)
+}
+
+func (r *RefundRepo) CreateWithHold(ctx context.Context, refund *models.Refund, session models.PaymentSession, ledger *LedgerRepo, guards ...OutboundPolicyGuard[models.Refund]) error {
+	if ledger == nil {
+		return ErrLedgerReservationRequired
+	}
+	return r.create(ctx, refund, &session, guards...)
+}
+
+func (r *RefundRepo) create(ctx context.Context, refund *models.Refund, session *models.PaymentSession, guards ...OutboundPolicyGuard[models.Refund]) error {
 	if refund == nil {
 		return gorm.ErrInvalidData
 	}
@@ -62,37 +96,144 @@ func (r *RefundRepo) Create(ctx context.Context, refund *models.Refund) error {
 	if refund.Status == "" {
 		refund.Status = models.RefundStatusPending
 	}
+	if refund.Status != models.RefundStatusPending {
+		return gorm.ErrInvalidData
+	}
+	if session != nil {
+		applyRefundSessionMetadata(refund, *session)
+	}
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := runOutboundPolicyGuards(ctx, tx, refund.MerchantID, refund.Chain, refund.Token, *refund, guards); err != nil {
+			return err
+		}
+		current, err := lockRefundPayment(ctx, tx, refund, session, false, "")
+		if err != nil {
+			return err
+		}
 		if err := tx.Create(refund).Error; err != nil {
 			return err
+		}
+		if session != nil {
+			if err := NewLedgerRepo(tx).CreateRefundHoldWithDB(ctx, tx, *refund, current); err != nil {
+				return err
+			}
 		}
 		return recordRefundLifecycleWithDB(ctx, tx, constants.WebhookEventRefundRequestedV1, *refund)
 	})
 }
 
-func (r *RefundRepo) CreateWithHold(ctx context.Context, refund *models.Refund, session models.PaymentSession, ledger *LedgerRepo) error {
-	if ledger == nil {
-		return ErrLedgerReservationRequired
+// Serialize the authoritative limit check with creation. A domain may hold
+// funds from many payments, so checking its available balance alone is unsafe.
+func lockRefundPayment(ctx context.Context, tx *gorm.DB, refund *models.Refund, expected *models.PaymentSession, recorded bool, destination string) (models.PaymentSession, error) {
+	var current models.PaymentSession
+	if refund.PaymentID == uuid.Nil || refund.MerchantID == uuid.Nil || refund.DomainID == uuid.Nil {
+		return current, ErrRefundPaymentInvalid
 	}
-	if refund == nil {
-		return gorm.ErrInvalidData
+	if !positiveRawAmount(refund.AmountRaw) {
+		return current, ErrRefundAmountInvalid
 	}
-	if refund.ID == uuid.Nil {
-		refund.ID = uuid.New()
+	err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+		Where(map[string]any{"id": refund.PaymentID, "merchant_id": refund.MerchantID, "domain_id": refund.DomainID}).
+		Take(&current).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return current, ErrRefundPaymentInvalid
 	}
-	if refund.Status == "" {
-		refund.Status = models.RefundStatusPending
+	if err != nil {
+		return current, err
 	}
-	applyRefundSessionMetadata(refund, session)
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(refund).Error; err != nil {
-			return err
+	if current.Status != models.PaymentStatusPaid || current.SelectedChainID == nil || !constants.IsSupportedChainID(*current.SelectedChainID) {
+		return current, ErrRefundPaymentInvalid
+	}
+	chain := *current.SelectedChainID
+	if expected != nil && (expected.ID != current.ID || expected.MerchantID != current.MerchantID ||
+		expected.DomainID != current.DomainID || expected.WalletID != current.WalletID ||
+		stringPtrValue(expected.TxUniqueHash) != stringPtrValue(current.TxUniqueHash) ||
+		expected.SelectedChainID == nil || *expected.SelectedChainID != chain ||
+		!paymentTokenMatches(chain, expected.SelectedToken, current.SelectedToken) ||
+		!strings.EqualFold(strings.TrimSpace(expected.SelectedSymbol), strings.TrimSpace(current.SelectedSymbol)) ||
+		expected.SelectedDecimals != current.SelectedDecimals) {
+		return current, ErrRefundPaymentInvalid
+	}
+	applyRefundSessionMetadata(refund, current)
+	_, symbol, decimals, err := ledgerRefundAssetFromSession(current)
+	if err != nil || !strings.EqualFold(strings.TrimSpace(refund.Chain), constants.ChainName(chain)) ||
+		!paymentTokenMatches(chain, refund.Token, current.SelectedToken) ||
+		!strings.EqualFold(strings.TrimSpace(refund.Symbol), symbol) || refund.Decimals != decimals {
+		return current, ErrRefundPaymentInvalid
+	}
+	if refund.WalletID != nil && *refund.WalletID != current.WalletID {
+		var source models.Wallet
+		err := tx.Select("id").Where(eq("merchant_id", current.MerchantID)).Take(&source, eq("id", *refund.WalletID)).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return current, ErrRefundPaymentInvalid
 		}
-		if err := NewLedgerRepo(tx).CreateRefundHoldWithDB(ctx, tx, *refund, session); err != nil {
-			return err
+		if err != nil {
+			return current, err
 		}
-		return recordRefundLifecycleWithDB(ctx, tx, constants.WebhookEventRefundRequestedV1, *refund)
-	})
+	}
+	limit, err := RefundLimitRaw(current)
+	if err != nil {
+		return current, err
+	}
+	total, err := NewRefundRepo(tx).ActiveTotalRawByPayment(ctx, current.ID)
+	if err != nil {
+		return current, err
+	}
+	if !recorded {
+		amount, _ := new(big.Int).SetString(refund.AmountRaw, 10)
+		total.Add(total, amount)
+	}
+	if total.Cmp(limit) > 0 {
+		return current, ErrRefundLimitExceeded
+	}
+	if err := verifyRefundSender(tx, current, limit, destination); err != nil {
+		return current, err
+	}
+	return current, nil
+}
+
+// The checkout's terminal transaction identifies only its final installment.
+// Never send the whole refund to that address if other payers contributed.
+func verifyRefundSender(tx *gorm.DB, session models.PaymentSession, limit *big.Int, destination string) error {
+	query := tx.Model(&models.Transaction{})
+	if paymentSettlementPolicy(session) == models.PaymentSettlementPolicyAggregate {
+		query = query.Clauses(joinOn("payment_deposit_allocations", "payment_deposit_allocations.transaction_unique_hash", "transactions.unique_hash")).
+			Where(eq("payment_deposit_allocations.payment_session_id", session.ID)).
+			Where(eq("payment_deposit_allocations.status", models.PaymentDepositAllocationStatusApplied)).
+			Where(eq("payment_deposit_allocations.reorged_at", nil))
+	} else if hash := stringPtrValue(session.TxUniqueHash); hash != "" {
+		query = query.Where(eq("unique_hash", hash))
+	} else {
+		// Older single-payment records may have no transaction link. The
+		// admin approval flow separately requires that link before broadcast.
+		return nil
+	}
+	var deposits []models.Transaction
+	if err := query.Find(&deposits).Error; err != nil {
+		return err
+	}
+	chain := *session.SelectedChainID
+	sender := NormalizeWalletLookupAddress(chain, destination)
+	total := new(big.Int)
+	for _, deposit := range deposits {
+		from := NormalizeWalletLookupAddress(chain, deposit.FromAddress)
+		if from == "" || (sender != "" && from != sender) ||
+			deposit.Status != models.TransactionStatusConfirmed || deposit.ReorgedAt != nil ||
+			(deposit.MerchantID != nil && *deposit.MerchantID != session.MerchantID) ||
+			(deposit.DomainID != nil && *deposit.DomainID != session.DomainID) ||
+			deposit.WalletID == nil || *deposit.WalletID != session.WalletID ||
+			!paymentSessionChainMatchesTransaction(session, deposit) ||
+			!paymentSessionAssetMatchesTransaction(session, deposit) || !positiveRawAmount(deposit.Amount) {
+			return ErrRefundDestination
+		}
+		sender = from
+		amount, _ := new(big.Int).SetString(deposit.Amount, 10)
+		total.Add(total, amount)
+	}
+	if total.Cmp(limit) != 0 {
+		return ErrRefundDestination
+	}
+	return nil
 }
 
 func (r *RefundRepo) ListByMerchant(ctx context.Context, merchantID uuid.UUID, limit int) ([]models.Refund, error) {
@@ -101,8 +242,8 @@ func (r *RefundRepo) ListByMerchant(ctx context.Context, merchantID uuid.UUID, l
 	}
 	var refunds []models.Refund
 	err := r.db.WithContext(ctx).
-		Where("merchant_id = ?", merchantID).
-		Order("created_at DESC").
+		Where(eq("merchant_id", merchantID)).
+		Order(desc("created_at")).
 		Limit(limit).
 		Find(&refunds).Error
 	return refunds, err
@@ -117,14 +258,14 @@ func (r *RefundRepo) ListPage(ctx context.Context, page, limit int, status strin
 	}
 	q := r.db.WithContext(ctx).Model(&models.Refund{})
 	if status != "" {
-		q = q.Where("status = ?", status)
+		q = q.Where(eq("status", status))
 	}
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	var refunds []models.Refund
-	err := q.Order("created_at DESC").Limit(limit).Offset((page - 1) * limit).Find(&refunds).Error
+	err := q.Order(desc("created_at")).Limit(limit).Offset((page - 1) * limit).Find(&refunds).Error
 	return refunds, total, err
 }
 
@@ -135,13 +276,13 @@ func (r *RefundRepo) ListByMerchantPage(ctx context.Context, merchantID uuid.UUI
 	if limit < 1 || limit > 100 {
 		limit = 20
 	}
-	q := r.db.WithContext(ctx).Model(&models.Refund{}).Where("merchant_id = ?", merchantID)
+	q := r.db.WithContext(ctx).Model(&models.Refund{}).Where(eq("merchant_id", merchantID))
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	var refunds []models.Refund
-	err := q.Order("created_at DESC").Limit(limit).Offset((page - 1) * limit).Find(&refunds).Error
+	err := q.Order(desc("created_at")).Limit(limit).Offset((page - 1) * limit).Find(&refunds).Error
 	return refunds, total, err
 }
 
@@ -152,19 +293,19 @@ func (r *RefundRepo) ListByDomainPage(ctx context.Context, merchantID, domainID 
 	if limit < 1 || limit > 100 {
 		limit = 20
 	}
-	q := r.db.WithContext(ctx).Model(&models.Refund{}).Where("merchant_id = ? AND domain_id = ?", merchantID, domainID)
+	q := r.db.WithContext(ctx).Model(&models.Refund{}).Where(clause.And(eq("merchant_id", merchantID), eq("domain_id", domainID)))
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	var refunds []models.Refund
-	err := q.Order("created_at DESC").Limit(limit).Offset((page - 1) * limit).Find(&refunds).Error
+	err := q.Order(desc("created_at")).Limit(limit).Offset((page - 1) * limit).Find(&refunds).Error
 	return refunds, total, err
 }
 
 func (r *RefundRepo) Find(ctx context.Context, id uuid.UUID) (*models.Refund, error) {
 	var refund models.Refund
-	if err := r.db.WithContext(ctx).First(&refund, "id = ?", id).Error; err != nil {
+	if err := r.db.WithContext(ctx).First(&refund, eq("id", id)).Error; err != nil {
 		return nil, err
 	}
 	return &refund, nil
@@ -173,7 +314,7 @@ func (r *RefundRepo) Find(ctx context.Context, id uuid.UUID) (*models.Refund, er
 func (r *RefundRepo) FindByDomain(ctx context.Context, merchantID, domainID, id uuid.UUID) (*models.Refund, error) {
 	var refund models.Refund
 	if err := r.db.WithContext(ctx).
-		Where("merchant_id = ? AND domain_id = ? AND id = ?", merchantID, domainID, id).
+		Where(clause.And(eq("merchant_id", merchantID), eq("domain_id", domainID), eq("id", id))).
 		First(&refund).Error; err != nil {
 		return nil, err
 	}
@@ -187,8 +328,8 @@ func (r *RefundRepo) FindByDomainIdempotencyKey(ctx context.Context, merchantID,
 	}
 	var refund models.Refund
 	if err := r.db.WithContext(ctx).
-		Where("merchant_id = ? AND domain_id = ? AND idempotency_key = ?", merchantID, domainID, key).
-		Order("created_at DESC").
+		Where(clause.And(eq("merchant_id", merchantID), eq("domain_id", domainID), eq("idempotency_key", key))).
+		Order(desc("created_at")).
 		First(&refund).Error; err != nil {
 		return nil, err
 	}
@@ -196,72 +337,30 @@ func (r *RefundRepo) FindByDomainIdempotencyKey(ctx context.Context, merchantID,
 }
 
 func (r *RefundRepo) ActiveTotalRawByPayment(ctx context.Context, paymentID uuid.UUID) (*big.Int, error) {
-	var raw string
-	err := r.db.WithContext(ctx).
-		Model(&models.Refund{}).
-		Select("COALESCE(SUM(amount_raw::numeric), 0)::text").
-		Where("payment_id = ? AND status IN ?", paymentID, []string{
-			models.RefundStatusPending,
-			models.RefundStatusProcessing,
-			models.RefundStatusApproved,
-			models.RefundStatusSucceeded,
-		}).
-		Where("amount_raw ~ '^[0-9]+$'").
-		Scan(&raw).Error
+	// A failed broadcast still reserves funds until a definitive chain result.
+	var amounts []string
+	err := r.db.WithContext(ctx).Model(&models.Refund{}).
+		Where(eq("payment_id", paymentID)).
+		Where(clause.Or(
+			in("status", []string{models.RefundStatusPending, models.RefundStatusProcessing, models.RefundStatusApproved, models.RefundStatusSucceeded}),
+			clause.And(eq("status", models.RefundStatusFailed), nonBlank("tx_hash"), eq("finalized_at", nil)),
+		)).Pluck("amount_raw", &amounts).Error
 	if err != nil {
 		return nil, err
 	}
-	if raw == "" {
-		raw = "0"
-	}
-	total, ok := new(big.Int).SetString(raw, 10)
-	if !ok {
-		return nil, gorm.ErrInvalidData
+	total := new(big.Int)
+	for _, raw := range amounts {
+		if !positiveRawAmount(raw) {
+			return nil, gorm.ErrInvalidData
+		}
+		amount, _ := new(big.Int).SetString(raw, 10)
+		total.Add(total, amount)
 	}
 	return total, nil
 }
 
-func (r *RefundRepo) SumActiveAmountRawByMerchantSince(ctx context.Context, merchantID uuid.UUID, chain string, token *string, symbol string, since time.Time) (*big.Int, error) {
-	type amountRow struct {
-		AmountRaw string
-	}
-	query := r.db.WithContext(ctx).
-		Model(&models.Refund{}).
-		Select("amount_raw").
-		Where("merchant_id = ? AND created_at >= ? AND status IN ?", merchantID, since, []string{
-			models.RefundStatusPending,
-			models.RefundStatusProcessing,
-			models.RefundStatusApproved,
-			models.RefundStatusSucceeded,
-		}).
-		Where("LOWER(chain) = ?", strings.ToLower(strings.TrimSpace(chain)))
-
-	tokenValue := ""
-	if token != nil {
-		tokenValue = strings.TrimSpace(*token)
-	}
-	if tokenValue != "" {
-		query = query.Where("LOWER(COALESCE(token, '')) = ?", strings.ToLower(tokenValue))
-	} else {
-		query = query.Where("COALESCE(token, '') = ''")
-		if strings.TrimSpace(symbol) != "" {
-			query = query.Where("UPPER(symbol) = ?", strings.ToUpper(strings.TrimSpace(symbol)))
-		}
-	}
-
-	var rows []amountRow
-	if err := query.Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	total := big.NewInt(0)
-	for _, row := range rows {
-		value, ok := new(big.Int).SetString(strings.TrimSpace(row.AmountRaw), 10)
-		if !ok || value.Sign() < 0 {
-			return nil, gorm.ErrInvalidData
-		}
-		total.Add(total, value)
-	}
-	return total, nil
+func (r *RefundRepo) SumActiveAmountRawByMerchantSince(ctx context.Context, merchantID uuid.UUID, chain string, token *string, symbol string, since time.Time, excludeIDs ...uuid.UUID) (*big.Int, error) {
+	return sumOutboundVelocity(ctx, r.db, &models.Refund{}, []string{models.RefundStatusPending, models.RefundStatusProcessing, models.RefundStatusApproved, models.RefundStatusSucceeded}, merchantID, chain, token, symbol, since, excludeIDs)
 }
 
 func (r *RefundRepo) ListProcessingWithTxHash(ctx context.Context, limit int) ([]models.Refund, error) {
@@ -270,9 +369,9 @@ func (r *RefundRepo) ListProcessingWithTxHash(ctx context.Context, limit int) ([
 	}
 	var refunds []models.Refund
 	err := r.db.WithContext(ctx).
-		Where("status = ?", models.RefundStatusProcessing).
-		Where("tx_hash <> ''").
-		Order("updated_at ASC").
+		Where(eq("status", models.RefundStatusProcessing)).
+		Where(ne("tx_hash", "")).
+		Order(asc("updated_at")).
 		Limit(limit).
 		Find(&refunds).Error
 	return refunds, err
@@ -284,11 +383,14 @@ func (r *RefundRepo) ClaimPending(ctx context.Context, id uuid.UUID, reviewedBy 
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var refund models.Refund
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&refund, "id = ? AND status = ?", id, models.RefundStatusPending).Error; err != nil {
+			First(&refund, clause.And(eq("id", id), eq("status", models.RefundStatusPending))).Error; err != nil {
+			return err
+		}
+		if _, err := lockRefundPayment(ctx, tx, &refund, nil, true, refund.ToAddress); err != nil {
 			return err
 		}
 		result := tx.Model(&models.Refund{}).
-			Where("id = ? AND status = ?", id, models.RefundStatusPending).
+			Where(clause.And(eq("id", id), eq("status", models.RefundStatusPending))).
 			Updates(map[string]any{
 				"status":      models.RefundStatusProcessing,
 				"reviewed_by": reviewedBy,
@@ -323,11 +425,10 @@ func (r *RefundRepo) ClaimPendingWithHoldAndSource(ctx context.Context, id uuid.
 		return nil, ErrLedgerReservationRequired
 	}
 	var claimed models.Refund
-	now := time.Now()
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var refund models.Refund
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&refund, "id = ? AND status = ?", id, models.RefundStatusPending).Error; err != nil {
+			First(&refund, clause.And(eq("id", id), eq("status", models.RefundStatusPending))).Error; err != nil {
 			return err
 		}
 		applyRefundSessionMetadata(&refund, session)
@@ -335,7 +436,12 @@ func (r *RefundRepo) ClaimPendingWithHoldAndSource(ctx context.Context, id uuid.
 		if walletID != uuid.Nil {
 			refund.WalletID = &walletID
 		}
-		if err := NewLedgerRepo(tx).CreateRefundHoldWithDB(ctx, tx, refund, session); err != nil {
+		current, err := lockRefundPayment(ctx, tx, &refund, &session, true, toAddress)
+		if err != nil {
+			return err
+		}
+		now := time.Now()
+		if err := NewLedgerRepo(tx).CreateRefundHoldWithDB(ctx, tx, refund, current); err != nil {
 			return err
 		}
 		if walletID != uuid.Nil {
@@ -358,7 +464,7 @@ func (r *RefundRepo) ClaimPendingWithHoldAndSource(ctx context.Context, id uuid.
 			updates["wallet_id"] = &walletID
 		}
 		result := tx.Model(&models.Refund{}).
-			Where("id = ? AND status = ?", id, models.RefundStatusPending).
+			Where(clause.And(eq("id", id), eq("status", models.RefundStatusPending))).
 			Updates(updates)
 		if result.Error != nil {
 			return result.Error
@@ -380,7 +486,7 @@ func (r *RefundRepo) ClaimPendingWithHoldAndSource(ctx context.Context, id uuid.
 	return &claimed, nil
 }
 
-func (r *RefundRepo) ClaimPendingWithHoldAndSourceForOutbound(ctx context.Context, id uuid.UUID, reviewedBy string, session models.PaymentSession, sourceWallet models.Wallet, toAddress string, ledger *LedgerRepo, outbound *OutboundTransactionRepo) (*models.Refund, *models.OutboundTransaction, error) {
+func (r *RefundRepo) ClaimPendingWithHoldAndSourceForOutbound(ctx context.Context, id uuid.UUID, reviewedBy string, session models.PaymentSession, sourceWallet models.Wallet, toAddress string, ledger *LedgerRepo, outbound *OutboundTransactionRepo, guards ...OutboundPolicyGuard[models.Refund]) (*models.Refund, *models.OutboundTransaction, error) {
 	if ledger == nil {
 		return nil, nil, ErrLedgerReservationRequired
 	}
@@ -389,11 +495,10 @@ func (r *RefundRepo) ClaimPendingWithHoldAndSourceForOutbound(ctx context.Contex
 	}
 	var claimed models.Refund
 	var outboundTx *models.OutboundTransaction
-	now := time.Now()
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var refund models.Refund
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&refund, "id = ? AND status = ?", id, models.RefundStatusPending).Error; err != nil {
+			First(&refund, clause.And(eq("id", id), eq("status", models.RefundStatusPending))).Error; err != nil {
 			return err
 		}
 		applyRefundSessionMetadata(&refund, session)
@@ -401,7 +506,16 @@ func (r *RefundRepo) ClaimPendingWithHoldAndSourceForOutbound(ctx context.Contex
 		if walletID != uuid.Nil {
 			refund.WalletID = &walletID
 		}
-		if err := NewLedgerRepo(tx).CreateRefundHoldWithDB(ctx, tx, refund, session); err != nil {
+		refund.ToAddress = strings.TrimSpace(toAddress)
+		if err := runOutboundPolicyGuards(ctx, tx, refund.MerchantID, refund.Chain, refund.Token, refund, guards); err != nil {
+			return err
+		}
+		current, err := lockRefundPayment(ctx, tx, &refund, &session, true, toAddress)
+		if err != nil {
+			return err
+		}
+		now := time.Now()
+		if err := NewLedgerRepo(tx).CreateRefundHoldWithDB(ctx, tx, refund, current); err != nil {
 			return err
 		}
 		if walletID != uuid.Nil {
@@ -409,7 +523,6 @@ func (r *RefundRepo) ClaimPendingWithHoldAndSourceForOutbound(ctx context.Contex
 				return err
 			}
 		}
-		refund.ToAddress = strings.TrimSpace(toAddress)
 		updates := map[string]any{
 			"status":      models.RefundStatusProcessing,
 			"reviewed_by": reviewedBy,
@@ -425,7 +538,7 @@ func (r *RefundRepo) ClaimPendingWithHoldAndSourceForOutbound(ctx context.Contex
 			updates["wallet_id"] = &walletID
 		}
 		result := tx.Model(&models.Refund{}).
-			Where("id = ? AND status = ?", id, models.RefundStatusPending).
+			Where(clause.And(eq("id", id), eq("status", models.RefundStatusPending))).
 			Updates(updates)
 		if result.Error != nil {
 			return result.Error
@@ -461,11 +574,11 @@ func (r *RefundRepo) RecordBroadcast(ctx context.Context, id uuid.UUID, reviewed
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var refund models.Refund
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&refund, "id = ? AND status = ?", id, models.RefundStatusProcessing).Error; err != nil {
+			First(&refund, clause.And(eq("id", id), eq("status", models.RefundStatusProcessing))).Error; err != nil {
 			return err
 		}
 		result := tx.Model(&models.Refund{}).
-			Where("id = ? AND status = ?", id, models.RefundStatusProcessing).
+			Where(clause.And(eq("id", id), eq("status", models.RefundStatusProcessing))).
 			Updates(map[string]any{
 				"reviewed_by":    reviewedBy,
 				"reviewed_at":    &now,
@@ -520,11 +633,11 @@ func (r *RefundRepo) MarkSucceeded(ctx context.Context, id uuid.UUID, reviewedBy
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var refund models.Refund
 		statuses := []string{models.RefundStatusProcessing, models.RefundStatusApproved}
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&refund, "id = ? AND status IN ?", id, statuses).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&refund, clause.And(eq("id", id), in("status", statuses))).Error; err != nil {
 			return err
 		}
 		result := tx.Model(&models.Refund{}).
-			Where("id = ? AND status IN ?", id, statuses).
+			Where(clause.And(eq("id", id), in("status", statuses))).
 			Updates(map[string]any{
 				"status":       models.RefundStatusSucceeded,
 				"reviewed_by":  reviewedBy,
@@ -563,14 +676,14 @@ func (r *RefundRepo) MarkSucceededWithLedger(ctx context.Context, id uuid.UUID, 
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var refund models.Refund
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
-			First(&refund, "id = ? AND status IN ?", id, []string{models.RefundStatusProcessing, models.RefundStatusApproved}).Error; err != nil {
+			First(&refund, clause.And(eq("id", id), in("status", []string{models.RefundStatusProcessing, models.RefundStatusApproved}))).Error; err != nil {
 			return err
 		}
 		if err := NewLedgerRepo(tx).PostRefundDebitWithDB(ctx, tx, refund, session, txHash); err != nil {
 			return err
 		}
 		result := tx.Model(&models.Refund{}).
-			Where("id = ? AND status IN ?", id, []string{models.RefundStatusProcessing, models.RefundStatusApproved}).
+			Where(clause.And(eq("id", id), in("status", []string{models.RefundStatusProcessing, models.RefundStatusApproved}))).
 			Updates(map[string]any{
 				"status":       models.RefundStatusSucceeded,
 				"reviewed_by":  reviewedBy,
@@ -602,11 +715,11 @@ func (r *RefundRepo) MarkRejected(ctx context.Context, id uuid.UUID, reviewedBy 
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var refund models.Refund
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&refund, "id = ? AND status = ?", id, models.RefundStatusPending).Error; err != nil {
+			First(&refund, clause.And(eq("id", id), eq("status", models.RefundStatusPending))).Error; err != nil {
 			return err
 		}
 		result := tx.Model(&models.Refund{}).
-			Where("id = ? AND status = ?", id, models.RefundStatusPending).
+			Where(clause.And(eq("id", id), eq("status", models.RefundStatusPending))).
 			Updates(map[string]any{
 				"status":      models.RefundStatusRejected,
 				"reviewed_by": reviewedBy,
@@ -637,11 +750,11 @@ func (r *RefundRepo) MarkFailed(ctx context.Context, id uuid.UUID, reviewedBy st
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var refund models.Refund
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&refund, "id = ? AND status IN ?", id, []string{models.RefundStatusPending, models.RefundStatusProcessing, models.RefundStatusApproved}).Error; err != nil {
+			First(&refund, clause.And(eq("id", id), in("status", []string{models.RefundStatusPending, models.RefundStatusProcessing, models.RefundStatusApproved}))).Error; err != nil {
 			return err
 		}
 		result := tx.Model(&models.Refund{}).
-			Where("id = ? AND status IN ?", id, []string{models.RefundStatusPending, models.RefundStatusProcessing, models.RefundStatusApproved}).
+			Where(clause.And(eq("id", id), in("status", []string{models.RefundStatusPending, models.RefundStatusProcessing, models.RefundStatusApproved}))).
 			Updates(map[string]any{
 				"status":      models.RefundStatusFailed,
 				"reviewed_by": reviewedBy,
@@ -677,11 +790,11 @@ func (r *RefundRepo) MarkFailedFinalWithLedgerRelease(ctx context.Context, id uu
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var refund models.Refund
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
-			First(&refund, "id = ? AND status IN ? AND tx_hash <> ''", id, []string{models.RefundStatusProcessing, models.RefundStatusApproved}).Error; err != nil {
+			First(&refund, clause.And(eq("id", id), in("status", []string{models.RefundStatusProcessing, models.RefundStatusApproved}), ne("tx_hash", ""))).Error; err != nil {
 			return err
 		}
 		result := tx.Model(&models.Refund{}).
-			Where("id = ? AND status IN ?", id, []string{models.RefundStatusProcessing, models.RefundStatusApproved}).
+			Where(clause.And(eq("id", id), in("status", []string{models.RefundStatusProcessing, models.RefundStatusApproved}))).
 			Updates(map[string]any{
 				"status":       models.RefundStatusFailed,
 				"reviewed_by":  reviewedBy,
@@ -711,7 +824,7 @@ func (r *RefundRepo) MarkFailedFinalWithLedgerRelease(ctx context.Context, id uu
 
 func (r *RefundRepo) SetProcessingError(ctx context.Context, id uuid.UUID, errText string) error {
 	result := r.db.WithContext(ctx).Model(&models.Refund{}).
-		Where("id = ? AND status = ?", id, models.RefundStatusProcessing).
+		Where(clause.And(eq("id", id), eq("status", models.RefundStatusProcessing))).
 		Update("error", errText)
 	if result.Error != nil {
 		return result.Error

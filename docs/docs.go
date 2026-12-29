@@ -343,6 +343,102 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/payment/cancel": {
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Requires payment:cancel. A repeated signed request with a fresh signature returns the canceled payment. Paid, expired, partially paid or confirming payments cannot be canceled.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Payment"
+                ],
+                "summary": "Cancel an unpaid checkout",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Domain API secret",
+                        "name": "X-API-Secret",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Unix timestamp",
+                        "name": "X-Gateway-Timestamp",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "HMAC-SHA256 request signature",
+                        "name": "X-Gateway-Signature",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "Payment track ID",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/types.V1PaymentCancelRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1PaymentInfoResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/payment/create": {
             "post": {
                 "security": [
@@ -423,6 +519,12 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/types.V1ErrorResponse"
                         }
+                    },
+                    "503": {
+                        "description": "Price or network temporarily unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
                     }
                 }
             }
@@ -467,7 +569,8 @@ const docTemplate = `{
                 ],
                 "description": "Returns paginated payment session history for the authenticated API domain.",
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "text/csv"
                 ],
                 "tags": [
                     "Payment"
@@ -486,6 +589,74 @@ const docTemplate = `{
                         "default": 20,
                         "description": "Items per page (max 100)",
                         "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "json",
+                            "csv"
+                        ],
+                        "type": "string",
+                        "description": "CSV exports one page with X-Total-Count, X-Page and X-Limit headers",
+                        "name": "format",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "created_at_desc",
+                            "created_at_asc"
+                        ],
+                        "type": "string",
+                        "description": "Stable creation order",
+                        "name": "sort",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact order ID",
+                        "name": "order_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact user ID",
+                        "name": "user_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Selected blockchain, including 0 for Bitcoin",
+                        "name": "chain_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Selected asset symbol",
+                        "name": "symbol",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive UTC date or RFC3339 timestamp",
+                        "name": "created_from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive UTC date or exclusive RFC3339 timestamp",
+                        "name": "created_to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive UTC date or RFC3339 timestamp",
+                        "name": "paid_from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive UTC date or exclusive RFC3339 timestamp",
+                        "name": "paid_to",
                         "in": "query"
                     },
                     {
@@ -511,6 +682,12 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/types.V1PaymentHistoryResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
                         }
                     },
                     "401": {
@@ -646,6 +823,170 @@ const docTemplate = `{
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/payment/link/deactivate": {
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Requires payment:cancel and a signed request. Pass the link's payment_link_id as product_id. Stops new uses of the link while keeping existing checkout sessions unchanged. A fresh signed request for the same inactive link also returns 200.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Payment"
+                ],
+                "summary": "Deactivate a payment or donation link",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Domain API secret",
+                        "name": "X-API-Secret",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Unix timestamp",
+                        "name": "X-Gateway-Timestamp",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "HMAC-SHA256 request signature",
+                        "name": "X-Gateway-Signature",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "Payment link identifier",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/types.V1PaymentLinkDeactivateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1PaymentLinkDeactivateResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/payment/links": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Requires read scope. Lists links for the authenticated merchant and domain, newest first. Omit is_active to include both active and inactive links.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Payment"
+                ],
+                "summary": "List payment and donation links",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 1,
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 20,
+                        "description": "Items per page, capped at 100",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Filter by active status",
+                        "name": "is_active",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1PaymentLinksResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
                         "schema": {
                             "$ref": "#/definitions/types.V1ErrorResponse"
                         }
@@ -794,11 +1135,84 @@ const docTemplate = `{
                     "Payment"
                 ],
                 "summary": "Payment statistics",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Exact order ID",
+                        "name": "order_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact user ID",
+                        "name": "user_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Selected blockchain, including 0 for Bitcoin",
+                        "name": "chain_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Selected asset symbol",
+                        "name": "symbol",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive UTC date or RFC3339 timestamp",
+                        "name": "created_from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive UTC date or exclusive RFC3339 timestamp",
+                        "name": "created_to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive UTC date or RFC3339 timestamp",
+                        "name": "paid_from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive UTC date or exclusive RFC3339 timestamp",
+                        "name": "paid_to",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "pending",
+                            "awaiting_payment",
+                            "paid",
+                            "expired",
+                            "canceled",
+                            "failed",
+                            "underpaid",
+                            "overpaid",
+                            "partial_paid"
+                        ],
+                        "type": "string",
+                        "description": "Filter by status",
+                        "name": "status",
+                        "in": "query"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/types.V1PaymentStatisticsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
                         }
                     },
                     "401": {
@@ -918,6 +1332,12 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Price or network temporarily unavailable",
                         "schema": {
                             "$ref": "#/definitions/types.V1ErrorResponse"
                         }
@@ -1669,6 +2089,201 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/webhook/deliveries": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Returns delivery metadata for the authenticated domain, newest first. Requires the read scope. Filters match exact identifiers. Payloads and destinations are omitted.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Webhook"
+                ],
+                "summary": "List webhook delivery attempts",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 1,
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 20,
+                        "description": "Items per page, capped at 100",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "pending",
+                            "processing",
+                            "failed",
+                            "succeeded",
+                            "dead_letter"
+                        ],
+                        "type": "string",
+                        "description": "Delivery status",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact event ID",
+                        "name": "event_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact resource ID",
+                        "name": "resource_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1WebhookDeliveriesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/webhook/replay": {
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Requires a signed request with webhook:manage scope. A failed delivery keeps its scheduled retry. A dead-letter delivery queues a replay unless a retry or replay is active. Completed or duplicate-suppressed deliveries cannot be replayed.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Webhook"
+                ],
+                "summary": "Queue a failed webhook delivery for replay",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "API secret returned when the domain was created or rotated",
+                        "name": "X-API-Secret",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Unix timestamp used in HMAC signature",
+                        "name": "X-Gateway-Timestamp",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "HMAC-SHA256 over method, path with query, timestamp and raw body",
+                        "name": "X-Gateway-Signature",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "Failed or dead-letter delivery ID",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/types.V1WebhookReplayRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Existing retry or replay",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1WebhookReplayResponse"
+                        }
+                    },
+                    "202": {
+                        "description": "Replay queued",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1WebhookReplayResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/types.V1ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/auth/oidc/callback": {
             "get": {
                 "description": "Exchanges the OIDC authorization code for tokens, fetches userinfo, and signs the merchant in.",
@@ -2043,6 +2658,12 @@ const docTemplate = `{
                         "schema": {
                             "type": "string"
                         }
+                    },
+                    "503": {
+                        "description": "Price or network temporarily unavailable",
+                        "schema": {
+                            "type": "string"
+                        }
                     }
                 }
             }
@@ -2186,6 +2807,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/types.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/types.ErrorResponse"
                         }
@@ -2692,6 +3319,12 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/types.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
                         "schema": {
                             "$ref": "#/definitions/types.ErrorResponse"
                         }
@@ -3291,6 +3924,102 @@ const docTemplate = `{
                 }
             }
         },
+        "types.V1ManagedPaymentLink": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "string",
+                    "example": "0"
+                },
+                "cancel_url": {
+                    "type": "string",
+                    "example": "https://example.com/cancel"
+                },
+                "chain_id": {
+                    "type": "integer",
+                    "example": 728126428
+                },
+                "created_at": {
+                    "type": "string",
+                    "example": "2026-06-28T12:00:00Z"
+                },
+                "currency": {
+                    "type": "string",
+                    "example": ""
+                },
+                "default_asset": {
+                    "$ref": "#/definitions/types.V1PaymentAssetSelection"
+                },
+                "default_chain_id": {
+                    "type": "integer",
+                    "example": 728126428
+                },
+                "default_symbol": {
+                    "type": "string",
+                    "example": "USDT"
+                },
+                "default_token": {
+                    "type": "string",
+                    "example": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+                },
+                "description": {
+                    "type": "string",
+                    "example": "Donation campaign"
+                },
+                "domain_id": {
+                    "type": "string",
+                    "example": "550e8400-e29b-41d4-a716-446655440000"
+                },
+                "is_active": {
+                    "type": "boolean",
+                    "example": true
+                },
+                "language": {
+                    "type": "string",
+                    "example": "tr"
+                },
+                "link_token": {
+                    "type": "string",
+                    "example": "b7d9f4b1c6a8e0d2f3a5b6c7d8e9f0a1b2c3"
+                },
+                "link_type": {
+                    "type": "string",
+                    "example": "donation"
+                },
+                "logo_url": {
+                    "type": "string",
+                    "example": "https://example.com/logo.png"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "Support us"
+                },
+                "payment_link_id": {
+                    "type": "string",
+                    "example": "550e8400-e29b-41d4-a716-446655440000"
+                },
+                "payment_url": {
+                    "type": "string",
+                    "example": "https://pay.example.com/payment-links/b7d9f4b1c6a8e0d2f3a5b6c7d8e9f0a1b2c3"
+                },
+                "success_url": {
+                    "type": "string",
+                    "example": "https://example.com/success"
+                },
+                "symbol": {
+                    "type": "string",
+                    "example": "USDT"
+                },
+                "token": {
+                    "type": "string",
+                    "example": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+                },
+                "x402_enabled": {
+                    "type": "boolean",
+                    "example": false
+                }
+            }
+        },
         "types.V1NetworkItem": {
             "type": "object",
             "properties": {
@@ -3298,13 +4027,29 @@ const docTemplate = `{
                     "type": "integer",
                     "example": 1
                 },
+                "deposits_enabled": {
+                    "type": "boolean",
+                    "example": true
+                },
                 "explorer": {
                     "type": "string",
                     "example": "https://etherscan.io"
                 },
+                "is_evm": {
+                    "type": "boolean",
+                    "example": true
+                },
                 "logo_url": {
                     "type": "string",
-                    "example": "https://assets.coingecko.com/coins/images/279/large/ethereum.png"
+                    "example": "/static/chains/ethereumchain.svg"
+                },
+                "maintenance_reason": {
+                    "type": "string",
+                    "example": "Provider upgrade"
+                },
+                "mode": {
+                    "type": "string",
+                    "example": "active"
                 },
                 "name": {
                     "type": "string",
@@ -3313,6 +4058,10 @@ const docTemplate = `{
                 "slug": {
                     "type": "string",
                     "example": "ethereum"
+                },
+                "withdrawals_enabled": {
+                    "type": "boolean",
+                    "example": true
                 }
             }
         },
@@ -3345,6 +4094,14 @@ const docTemplate = `{
                 "token": {
                     "type": "string",
                     "example": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+                }
+            }
+        },
+        "types.V1PaymentCancelRequest": {
+            "type": "object",
+            "properties": {
+                "track_id": {
+                    "type": "string"
                 }
             }
         },
@@ -3440,9 +4197,11 @@ const docTemplate = `{
                     "type": "integer",
                     "example": 1
                 },
-                "checkout_url": {
-                    "type": "string",
-                    "example": "https://pay.example.com/checkout/eyJhbGci"
+                "confirmations_required": {
+                    "type": "integer"
+                },
+                "confirmed_at": {
+                    "type": "string"
                 },
                 "created_at": {
                     "type": "string",
@@ -3457,10 +4216,6 @@ const docTemplate = `{
                     "example": 6
                 },
                 "deposit_address": {
-                    "type": "string",
-                    "example": "0xAbCdEf1234567890AbCdEf1234567890AbCdEf12"
-                },
-                "deposit_wallet": {
                     "type": "string",
                     "example": "0xAbCdEf1234567890AbCdEf1234567890AbCdEf12"
                 },
@@ -3492,6 +4247,9 @@ const docTemplate = `{
                     "type": "string",
                     "example": "2024-06-01T12:15:00Z"
                 },
+                "payable": {
+                    "type": "boolean"
+                },
                 "payment_id": {
                     "type": "string",
                     "example": "550e8400-e29b-41d4-a716-446655440000"
@@ -3507,13 +4265,11 @@ const docTemplate = `{
                 "product": {
                     "$ref": "#/definitions/types.V1PaymentProductSnapshot"
                 },
-                "selected_asset": {
-                    "type": "string",
-                    "example": "USDT"
+                "product_id": {
+                    "type": "string"
                 },
-                "selected_chain": {
-                    "type": "string",
-                    "example": "ethereum"
+                "settlement_policy": {
+                    "type": "string"
                 },
                 "shortfall_amount_raw": {
                     "type": "string",
@@ -3526,6 +4282,9 @@ const docTemplate = `{
                 "symbol": {
                     "type": "string",
                     "example": "USDT"
+                },
+                "terminal": {
+                    "type": "boolean"
                 },
                 "token": {
                     "type": "string",
@@ -3542,18 +4301,15 @@ const docTemplate = `{
                 "user_id": {
                     "type": "string",
                     "example": "customer_42"
+                },
+                "x402_enabled": {
+                    "type": "boolean"
                 }
             }
         },
-        "types.V1PaymentHistoryResponse": {
+        "types.V1PaymentHistoryData": {
             "type": "object",
             "properties": {
-                "data": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/types.V1PaymentDetail"
-                    }
-                },
                 "limit": {
                     "type": "integer",
                     "example": 20
@@ -3562,13 +4318,27 @@ const docTemplate = `{
                     "type": "integer",
                     "example": 1
                 },
-                "result": {
-                    "type": "string",
-                    "example": "ok"
+                "payments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/types.V1PaymentDetail"
+                    }
                 },
                 "total": {
                     "type": "integer",
                     "example": 48
+                }
+            }
+        },
+        "types.V1PaymentHistoryResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/types.V1PaymentHistoryData"
+                },
+                "result": {
+                    "type": "string",
+                    "example": "ok"
                 }
             }
         },
@@ -3654,6 +4424,32 @@ const docTemplate = `{
             "properties": {
                 "data": {
                     "$ref": "#/definitions/types.V1PaymentLinkDetail"
+                },
+                "result": {
+                    "type": "string",
+                    "example": "ok"
+                }
+            }
+        },
+        "types.V1PaymentLinkDeactivateRequest": {
+            "type": "object",
+            "required": [
+                "product_id"
+            ],
+            "properties": {
+                "product_id": {
+                    "description": "Use payment_link_id from the link creation or list response.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "550e8400-e29b-41d4-a716-446655440000"
+                }
+            }
+        },
+        "types.V1PaymentLinkDeactivateResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/types.V1ManagedPaymentLink"
                 },
                 "result": {
                     "type": "string",
@@ -3750,6 +4546,40 @@ const docTemplate = `{
                 "token": {
                     "type": "string",
                     "example": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+                }
+            }
+        },
+        "types.V1PaymentLinkPage": {
+            "type": "object",
+            "properties": {
+                "limit": {
+                    "type": "integer",
+                    "example": 20
+                },
+                "links": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/types.V1ManagedPaymentLink"
+                    }
+                },
+                "page": {
+                    "type": "integer",
+                    "example": 1
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "types.V1PaymentLinksResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/types.V1PaymentLinkPage"
+                },
+                "result": {
+                    "type": "string",
+                    "example": "ok"
                 }
             }
         },
@@ -4509,6 +5339,10 @@ const docTemplate = `{
                 "symbol": {
                     "type": "string",
                     "example": "USDT"
+                },
+                "token": {
+                    "type": "string",
+                    "example": "0xdAC17F958D2ee523a2206206994597C13D831ec7"
                 }
             }
         },
@@ -4616,6 +5450,142 @@ const docTemplate = `{
             "properties": {
                 "data": {
                     "$ref": "#/definitions/types.V1WalletListData"
+                },
+                "result": {
+                    "type": "string",
+                    "example": "ok"
+                }
+            }
+        },
+        "types.V1WebhookDeliveriesResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/types.V1WebhookDeliveryPage"
+                },
+                "result": {
+                    "type": "string",
+                    "example": "ok"
+                }
+            }
+        },
+        "types.V1WebhookDelivery": {
+            "type": "object",
+            "properties": {
+                "attempts": {
+                    "type": "integer"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "delivered_at": {
+                    "type": "string"
+                },
+                "delivery_id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "event_id": {
+                    "type": "string"
+                },
+                "event_type": {
+                    "type": "string",
+                    "example": "payment.succeeded.v1"
+                },
+                "event_version": {
+                    "type": "string",
+                    "example": "v1"
+                },
+                "failure_category": {
+                    "type": "string",
+                    "example": "timeout"
+                },
+                "next_retry_at": {
+                    "type": "string"
+                },
+                "original_delivery_id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "replay_count": {
+                    "type": "integer"
+                },
+                "resource_id": {
+                    "type": "string"
+                },
+                "resource_type": {
+                    "type": "string",
+                    "example": "payment"
+                },
+                "sequence": {
+                    "type": "integer"
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "processing",
+                        "failed",
+                        "succeeded",
+                        "dead_letter"
+                    ]
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "types.V1WebhookDeliveryPage": {
+            "type": "object",
+            "properties": {
+                "deliveries": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/types.V1WebhookDelivery"
+                    }
+                },
+                "limit": {
+                    "type": "integer",
+                    "example": 20
+                },
+                "page": {
+                    "type": "integer",
+                    "example": 1
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "types.V1WebhookReplayData": {
+            "type": "object",
+            "properties": {
+                "created": {
+                    "type": "boolean"
+                },
+                "delivery": {
+                    "$ref": "#/definitions/types.V1WebhookDelivery"
+                }
+            }
+        },
+        "types.V1WebhookReplayRequest": {
+            "type": "object",
+            "required": [
+                "delivery_id"
+            ],
+            "properties": {
+                "delivery_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "550e8400-e29b-41d4-a716-446655440000"
+                }
+            }
+        },
+        "types.V1WebhookReplayResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/types.V1WebhookReplayData"
                 },
                 "result": {
                     "type": "string",

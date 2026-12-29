@@ -69,6 +69,18 @@ func (r *Registry) Normalize(id string) string {
 	return strings.ToLower(strings.TrimSpace(id))
 }
 
+// NormalizeIdentifier preserves case-sensitive mint and contract addresses.
+// Symbols and aliases are normalized independently by Registry.Normalize.
+func NormalizeIdentifier(chainID constants.ChainID, identifier string) string {
+	identifier = strings.TrimSpace(identifier)
+	switch chainID {
+	case constants.Ethereum, constants.Avalanche, constants.Binance, constants.Base, constants.Arbitrum, constants.Unichain, constants.Chiliz, constants.ChilizSpicy:
+		return strings.ToLower(identifier)
+	default:
+		return identifier
+	}
+}
+
 func (r *Registry) canonicalKeyLocked(symbol string) string {
 	key := r.Normalize(symbol)
 	if canon, ok := r.symbolAliases[key]; ok {
@@ -121,7 +133,7 @@ func (r *Registry) registerLocked(a Asset) {
 		return
 	}
 	chainID := a.GetChainID()
-	identifier := r.Normalize(a.GetIdentifier())
+	identifier := NormalizeIdentifier(chainID, a.GetIdentifier())
 
 	if _, ok := r.assets[chainID]; !ok {
 		r.assets[chainID] = make(map[string]Asset)
@@ -180,20 +192,17 @@ func (r *Registry) Get(chainID constants.ChainID, identifier string) (Asset, boo
 		return nil, false
 	}
 
-	a, ok := chain[r.Normalize(identifier)]
+	a, ok := chain[NormalizeIdentifier(chainID, identifier)]
+	if !ok {
+		if native := r.natives[chainID]; native != nil && strings.EqualFold(native.GetIdentifier(), strings.TrimSpace(identifier)) {
+			return native, true
+		}
+	}
 	return a, ok
 }
 
 func (r *Registry) Exists(chainID constants.ChainID, identifier string) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	chain, ok := r.assets[chainID]
-	if !ok {
-		return false
-	}
-
-	_, ok = chain[r.Normalize(identifier)]
+	_, ok := r.Get(chainID, identifier)
 	return ok
 }
 
@@ -304,6 +313,7 @@ func sortAssets(list []Asset) {
 		if !strings.EqualFold(list[i].GetSymbol(), list[j].GetSymbol()) {
 			return strings.ToUpper(list[i].GetSymbol()) < strings.ToUpper(list[j].GetSymbol())
 		}
-		return strings.ToLower(list[i].GetIdentifier()) < strings.ToLower(list[j].GetIdentifier())
+		chainID := list[i].GetChainID()
+		return NormalizeIdentifier(chainID, list[i].GetIdentifier()) < NormalizeIdentifier(chainID, list[j].GetIdentifier())
 	})
 }

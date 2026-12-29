@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func TestWalletAddressReservationSerializesConcurrentIndexes(t *testing.T) {
@@ -157,7 +158,7 @@ func TestWalletAddressBackfillCreatesPoolRowsAndLookupParity(t *testing.T) {
 	}
 
 	var addressRow models.WalletAddress
-	if err := db.First(&addressRow, "chain_id = ? AND normalized_address = ?", constants.Ethereum, "0xabc123").Error; err != nil {
+	if err := db.First(&addressRow, clause.And(eq("chain_id", constants.Ethereum), eq("normalized_address", "0xabc123"))).Error; err != nil {
 		t.Fatalf("load wallet address row: %v", err)
 	}
 	if addressRow.LifecycleStatus != models.WalletAddressStatusAssigned || addressRow.HDAddressID != wallet.HDAddressId {
@@ -165,7 +166,7 @@ func TestWalletAddressBackfillCreatesPoolRowsAndLookupParity(t *testing.T) {
 	}
 
 	var reservation models.WalletAddressReservation
-	if err := db.First(&reservation, "wallet_id = ?", wallet.ID).Error; err != nil {
+	if err := db.First(&reservation, eq("wallet_id", wallet.ID)).Error; err != nil {
 		t.Fatalf("load reservation row: %v", err)
 	}
 	if reservation.LifecycleStatus != models.WalletAddressStatusAssigned || reservation.HDAddressID != wallet.HDAddressId {
@@ -224,7 +225,7 @@ func TestWalletAddressGapScanPersistsUsedIndexesAndAnomalies(t *testing.T) {
 	}
 
 	var updated models.WalletAddress
-	if err := db.First(&updated, "id = ?", row.ID).Error; err != nil {
+	if err := db.First(&updated, eq("id", row.ID)).Error; err != nil {
 		t.Fatalf("load updated address: %v", err)
 	}
 	if updated.LifecycleStatus != models.WalletAddressStatusUsed || updated.UsedAt == nil {
@@ -232,7 +233,7 @@ func TestWalletAddressGapScanPersistsUsedIndexesAndAnomalies(t *testing.T) {
 	}
 
 	var cursor models.WalletAddressGapScanCursor
-	if err := db.First(&cursor, "chain_id = ? AND hd_account_id = ? AND purpose = ?", constants.Ethereum, 77, models.WalletAddressPurposeCheckout).Error; err != nil {
+	if err := db.First(&cursor, clause.And(eq("chain_id", constants.Ethereum), eq("hd_account_id", 77), eq("purpose", models.WalletAddressPurposeCheckout))).Error; err != nil {
 		t.Fatalf("load cursor: %v", err)
 	}
 	var used []uint32
@@ -244,7 +245,7 @@ func TestWalletAddressGapScanPersistsUsedIndexesAndAnomalies(t *testing.T) {
 	}
 
 	var anomalies int64
-	if err := db.Model(&models.WalletAddressGapScanAnomaly{}).Where("chain_id = ? AND hd_account_id = ?", constants.Ethereum, 77).Count(&anomalies).Error; err != nil {
+	if err := db.Model(&models.WalletAddressGapScanAnomaly{}).Where(clause.And(eq("chain_id", constants.Ethereum), eq("hd_account_id", 77))).Count(&anomalies).Error; err != nil {
 		t.Fatalf("count anomalies: %v", err)
 	}
 	if anomalies != 2 {
@@ -275,7 +276,7 @@ func TestWalletAddressReservationInfersPurposeAndRejectsTerminalExisting(t *test
 		t.Fatalf("reservation purpose/policy = %s/%s, want static_deposit/reuse", reservation.Purpose, reservation.ReusePolicy)
 	}
 	if err := db.Model(&models.WalletAddressReservation{}).
-		Where("id = ?", reservation.ID).
+		Where(eq("id", reservation.ID)).
 		Update("lifecycle_status", models.WalletAddressStatusExpired).Error; err != nil {
 		t.Fatalf("expire reservation: %v", err)
 	}
@@ -337,7 +338,7 @@ func TestWalletAddressGapScanMergesCursorAndFeedsAllocator(t *testing.T) {
 	}
 
 	var updated models.WalletAddressGapScanCursor
-	if err := db.First(&updated, "id = ?", cursor.ID).Error; err != nil {
+	if err := db.First(&updated, eq("id", cursor.ID)).Error; err != nil {
 		t.Fatalf("load merged cursor: %v", err)
 	}
 	var used []uint32

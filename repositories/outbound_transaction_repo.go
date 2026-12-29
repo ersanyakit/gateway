@@ -48,8 +48,8 @@ func (r *OutboundTransactionRepo) CountByStatus(ctx context.Context, statuses ..
 	var rows []row
 	if err := r.db.WithContext(ctx).
 		Model(&models.OutboundTransaction{}).
-		Select("status, COUNT(*) AS count").
-		Where("status IN ?", statuses).
+		Clauses(project(field("status"), rowCount("count"))).
+		Where(in("status", statuses)).
 		Group("status").
 		Find(&rows).Error; err != nil {
 		return counts, err
@@ -99,7 +99,7 @@ func (r *OutboundTransactionRepo) Create(ctx context.Context, params OutboundTra
 	}
 
 	var existing models.OutboundTransaction
-	if err := r.db.WithContext(ctx).First(&existing, "idempotency_key = ?", prepared.IdempotencyKey).Error; err != nil {
+	if err := r.db.WithContext(ctx).First(&existing, eq("idempotency_key", prepared.IdempotencyKey)).Error; err != nil {
 		return nil, false, err
 	}
 	return &existing, false, nil
@@ -197,11 +197,11 @@ func (r *OutboundTransactionRepo) ClaimDue(ctx context.Context, resourceTypes []
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.
 			Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
-			Where("resource_type IN ?", resourceTypes).
-			Where("status IN ?", []string{models.OutboundStatusPrepared, models.OutboundStatusSigned, models.OutboundStatusBroadcastAttempted, models.OutboundStatusFailed}).
-			Where("(next_run_at IS NULL OR next_run_at <= ?)", now).
-			Where("(locked_until IS NULL OR locked_until < ?)", now).
-			Order("created_at ASC").
+			Where(in("resource_type", resourceTypes)).
+			Where(in("status", []string{models.OutboundStatusPrepared, models.OutboundStatusSigned, models.OutboundStatusBroadcastAttempted, models.OutboundStatusFailed})).
+			Where(clause.Or(eq("next_run_at", nil), lte("next_run_at", now))).
+			Where(clause.Or(eq("locked_until", nil), lt("locked_until", now))).
+			Order(asc("created_at")).
 			Limit(limit).
 			Find(&rows).Error; err != nil {
 			return err
@@ -214,7 +214,7 @@ func (r *OutboundTransactionRepo) ClaimDue(ctx context.Context, resourceTypes []
 			ids = append(ids, row.ID)
 		}
 		return tx.Model(&models.OutboundTransaction{}).
-			Where("id IN ?", ids).
+			Where(in("id", ids)).
 			Updates(map[string]any{
 				"locked_until": &lockUntil,
 				"updated_at":   now,
@@ -233,7 +233,7 @@ func (r *OutboundTransactionRepo) MarkBroadcastAttempted(ctx context.Context, id
 	now := time.Now()
 	return r.updateState(ctx, id, []string{models.OutboundStatusPrepared, models.OutboundStatusSigned, models.OutboundStatusFailed}, map[string]any{
 		"status":                 models.OutboundStatusBroadcastAttempted,
-		"attempts":               gorm.Expr("attempts + 1"),
+		"attempts":               increment("attempts"),
 		"broadcast_attempted_at": &now,
 		"error_category":         "",
 		"error_detail":           "",
@@ -363,7 +363,7 @@ func (r *OutboundTransactionRepo) CreateReplacementIntent(ctx context.Context, p
 		return nil, false, gorm.ErrInvalidDB
 	}
 	var parent models.OutboundTransaction
-	if err := r.db.WithContext(ctx).First(&parent, "id = ?", parentID).Error; err != nil {
+	if err := r.db.WithContext(ctx).First(&parent, eq("id", parentID)).Error; err != nil {
 		return nil, false, err
 	}
 	replacementID := uuid.New()
@@ -396,13 +396,13 @@ func (r *OutboundTransactionRepo) CreateReplacementIntent(ctx context.Context, p
 		"error_category":        "replacement_requires_operator",
 		"error_detail":          "chain replacement broadcast is not automated by the current chain interface",
 	}
-	if err := r.db.WithContext(ctx).Model(&models.OutboundTransaction{}).Where("id = ?", child.ID).Updates(updates).Error; err != nil {
+	if err := r.db.WithContext(ctx).Model(&models.OutboundTransaction{}).Where(eq("id", child.ID)).Updates(updates).Error; err != nil {
 		return nil, false, err
 	}
-	if err := r.db.WithContext(ctx).Model(&models.OutboundTransaction{}).Where("id = ?", parent.ID).Update("status", models.OutboundStatusReplaced).Error; err != nil {
+	if err := r.db.WithContext(ctx).Model(&models.OutboundTransaction{}).Where(eq("id", parent.ID)).Update("status", models.OutboundStatusReplaced).Error; err != nil {
 		return nil, false, err
 	}
-	if err := r.db.WithContext(ctx).First(child, "id = ?", child.ID).Error; err != nil {
+	if err := r.db.WithContext(ctx).First(child, eq("id", child.ID)).Error; err != nil {
 		return nil, false, err
 	}
 	return child, created, nil
@@ -412,9 +412,9 @@ func (r *OutboundTransactionRepo) updateState(ctx context.Context, id uuid.UUID,
 	if r == nil || r.db == nil {
 		return gorm.ErrInvalidDB
 	}
-	q := r.db.WithContext(ctx).Model(&models.OutboundTransaction{}).Where("id = ?", id)
+	q := r.db.WithContext(ctx).Model(&models.OutboundTransaction{}).Where(eq("id", id))
 	if len(allowed) > 0 {
-		q = q.Where("status IN ?", allowed)
+		q = q.Where(in("status", allowed))
 	}
 	result := q.Updates(updates)
 	if result.Error != nil {
@@ -433,9 +433,9 @@ func (r *OutboundTransactionRepo) updateResourceState(ctx context.Context, resou
 	}
 	q := r.db.WithContext(ctx).
 		Model(&models.OutboundTransaction{}).
-		Where("resource_type = ? AND resource_id = ?", resourceType, resourceID)
+		Where(clause.And(eq("resource_type", resourceType), eq("resource_id", resourceID)))
 	if len(allowed) > 0 {
-		q = q.Where("status IN ?", allowed)
+		q = q.Where(in("status", allowed))
 	}
 	result := q.Updates(updates)
 	if result.Error != nil {
@@ -491,13 +491,13 @@ func (r *OutboundTransactionRepo) ReserveResource(ctx context.Context, req Outbo
 	var out models.OutboundChainResourceReservation
 	created := false
 	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", prepared.ResourceKey).Error; err != nil {
+		if err := lockTransactionKey(ctx, tx, prepared.ResourceKey); err != nil {
 			return err
 		}
 		var existing models.OutboundChainResourceReservation
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("resource_key = ? AND status IN ?", prepared.ResourceKey, blockingReservationStatuses(prepared.ResourceType)).
-			Order("created_at ASC").
+			Where(clause.And(eq("resource_key", prepared.ResourceKey), in("status", blockingReservationStatuses(prepared.ResourceType)))).
+			Order(asc("created_at")).
 			First(&existing).Error
 		if err == nil {
 			if existing.OutboundTransactionID == prepared.OutboundTransactionID {
@@ -526,7 +526,7 @@ func (r *OutboundTransactionRepo) ConsumeResource(ctx context.Context, reservati
 	txHash = strings.TrimSpace(txHash)
 	now := time.Now()
 	return r.db.WithContext(ctx).Model(&models.OutboundChainResourceReservation{}).
-		Where("id = ? AND status = ?", reservationID, models.OutboundResourceReservationReserved).
+		Where(clause.And(eq("id", reservationID), eq("status", models.OutboundResourceReservationReserved))).
 		Updates(map[string]any{
 			"status":      models.OutboundResourceReservationConsumed,
 			"consumed_at": &now,
@@ -538,7 +538,7 @@ func (r *OutboundTransactionRepo) ConsumeResource(ctx context.Context, reservati
 func (r *OutboundTransactionRepo) ReleaseResource(ctx context.Context, reservationID uuid.UUID) error {
 	now := time.Now()
 	return r.db.WithContext(ctx).Model(&models.OutboundChainResourceReservation{}).
-		Where("id = ? AND status = ?", reservationID, models.OutboundResourceReservationReserved).
+		Where(clause.And(eq("id", reservationID), eq("status", models.OutboundResourceReservationReserved))).
 		Updates(map[string]any{
 			"status":      models.OutboundResourceReservationReleased,
 			"released_at": &now,

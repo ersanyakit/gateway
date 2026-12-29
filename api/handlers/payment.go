@@ -63,6 +63,7 @@ type paymentWalletRepository interface {
 }
 
 type paymentSessionRepository interface {
+	DB() *gorm.DB
 	Create(context.Context, *models.PaymentSession) error
 	FindByID(context.Context, uuid.UUID) (*models.PaymentSession, error)
 	FindByToken(context.Context, string) (*models.PaymentSession, error)
@@ -229,8 +230,11 @@ func HandlePaymentCreate(deps PaymentHandlerDeps) fiber.Handler {
 
 func handlePaymentCreate(deps PaymentHandlerDeps, mode paymentCreateMode) fiber.Handler {
 	return func(c fiber.Ctx) error {
+		var domain *models.Domain
+		var err error
 		if deps.RequireSignature {
-			if _, err := v1ResolveSignedDomainForScope(c, deps.DomainRepo, models.DomainAPIScopePaymentCreate); err != nil {
+			domain, err = v1ResolveSignedDomainForScope(c, deps.DomainRepo, models.DomainAPIScopePaymentCreate)
+			if err != nil {
 				return paymentCreateError(c, mode, fiber.StatusUnauthorized, err.Error())
 			}
 		}
@@ -244,9 +248,11 @@ func handlePaymentCreate(deps PaymentHandlerDeps, mode paymentCreateMode) fiber.
 			return paymentCreateError(c, mode, fiber.StatusBadRequest, err.Error())
 		}
 
-		domain, err := resolvePaymentDomain(c, deps.DomainRepo, params)
-		if err != nil {
-			return paymentCreateError(c, mode, fiber.StatusUnauthorized, err.Error())
+		if !deps.RequireSignature {
+			domain, err = resolvePaymentDomain(c, deps.DomainRepo, params)
+			if err != nil {
+				return paymentCreateError(c, mode, fiber.StatusUnauthorized, err.Error())
+			}
 		}
 		if params.ChainID != nil {
 			chainID := constants.ChainID(*params.ChainID)
@@ -262,6 +268,9 @@ func handlePaymentCreate(deps PaymentHandlerDeps, mode paymentCreateMode) fiber.
 		}
 
 		idempotencyKey := paymentIdempotencyKey(c, params)
+		if len(idempotencyKey) > v1CreateMetadataMaxLen {
+			return paymentCreateError(c, mode, fiber.StatusBadRequest, "Idempotency-Key must be at most 180 bytes")
+		}
 		var idempotencyRecord *models.IdempotencyKey
 		if deps.IdempotencyRepo != nil && idempotencyKey != "" {
 			requestHash, err := deps.IdempotencyRepo.RequestHash(params)
@@ -298,6 +307,9 @@ func handlePaymentCreate(deps PaymentHandlerDeps, mode paymentCreateMode) fiber.
 		selection, err := preparePaymentCreateAssetSelection(params.Context, deps.AssetRegistry, deps.PriceOracle, params, expiresAt, now)
 		if err != nil {
 			failPaymentCreateIdempotency(params.Context, deps.IdempotencyRepo, idempotencyRecord, err)
+			if errors.Is(err, errCheckoutPriceUnavailable) {
+				return paymentCreateError(c, mode, fiber.StatusServiceUnavailable, errCheckoutPriceUnavailable.Error())
+			}
 			return paymentCreateError(c, mode, fiber.StatusBadRequest, err.Error())
 		}
 
@@ -338,31 +350,30 @@ func handlePaymentCreate(deps PaymentHandlerDeps, mode paymentCreateMode) fiber.
 			session.RequiredMemo = valueOrDefault(params.RequiredMemo, "")
 			session.RequiredMemoNormalized = requiredMemo
 		}
-		if err := deps.PaymentRepo.Create(params.Context, session); err != nil {
-			failPaymentCreateIdempotency(params.Context, deps.IdempotencyRepo, idempotencyRecord, err)
-			return paymentCreateError(c, mode, fiber.StatusInternalServerError, "payment session create failed: "+err.Error())
-		}
-
-		if selection != nil {
-			session, err = applyPaymentCreateAssetSelection(params.Context, deps.PaymentRepo, session, *wallet, selection)
-			if err != nil {
-				failPaymentCreateIdempotency(params.Context, deps.IdempotencyRepo, idempotencyRecord, err)
-				return paymentCreateError(c, mode, fiber.StatusInternalServerError, "asset selection failed: "+err.Error())
+		// Quote, session and replay response must commit together. A failed
+		// selection must never leave a second payable checkout on retry.
+		var response fiber.Map
+		failure := "payment session create failed"
+		complete := func(saved *models.PaymentSession, keys paymentIdempotencyRepository) error {
+			session = saved
+			checkoutURL := baseURL(c) + "/checkout/" + session.SessionToken
+			response = paymentCreateResponseBody(mode, *session, checkoutURL, wallet.ID, now)
+			if idempotencyRecord == nil {
+				return nil
 			}
-		}
-
-		checkoutURL := baseURL(c) + "/checkout/" + session.SessionToken
-		response := paymentCreateResponseBody(mode, *session, checkoutURL, wallet.ID, now)
-		if idempotencyRecord != nil {
+			failure = "idempotency response encoding failed"
 			body, err := json.Marshal(response)
 			if err != nil {
-				failPaymentCreateIdempotency(params.Context, deps.IdempotencyRepo, idempotencyRecord, err)
-				return paymentCreateError(c, mode, fiber.StatusInternalServerError, "idempotency response encoding failed")
+				return err
 			}
-			if err := deps.IdempotencyRepo.Complete(params.Context, idempotencyRecord.ID, session.ID, string(body)); err != nil {
-				log.Printf("payment idempotency complete record_id=%s payment_id=%s error=%v", idempotencyRecord.ID, session.ID, err)
-				return paymentCreateError(c, mode, fiber.StatusInternalServerError, "idempotency completion failed")
-			}
+			failure = "idempotency completion failed"
+			return keys.Complete(params.Context, idempotencyRecord.ID, session.ID, string(body))
+		}
+		err = persistCheckout(params.Context, deps.PaymentRepo, deps.IdempotencyRepo, session, *wallet, selection, complete)
+		if err != nil {
+			failPaymentCreateIdempotency(params.Context, deps.IdempotencyRepo, idempotencyRecord, err)
+			log.Printf("payment creation failed stage=%q error=%v", failure, err)
+			return paymentCreateError(c, mode, fiber.StatusInternalServerError, failure)
 		}
 		return c.Status(fiber.StatusCreated).JSON(response)
 	}
@@ -447,6 +458,36 @@ func preparePaymentCreateAssetSelection(ctx context.Context, registry *asset.Reg
 		quotedAt:          now,
 		quoteExpiresAt:    quoteExpiresAt,
 	}, nil
+}
+
+// persistCheckout commits the session, any selected quote and the optional
+// idempotent response together for all three checkout entry points.
+func persistCheckout(ctx context.Context, payments paymentSessionRepository, keys paymentIdempotencyRepository,
+	session *models.PaymentSession, wallet models.Wallet, selection *paymentCreateAssetSelection,
+	complete func(*models.PaymentSession, paymentIdempotencyRepository) error) error {
+	write := func(repo paymentSessionRepository, records paymentIdempotencyRepository) error {
+		if err := repo.Create(ctx, session); err != nil {
+			return err
+		}
+		saved := session
+		if selection != nil {
+			var err error
+			saved, err = applyPaymentCreateAssetSelection(ctx, repo, session, wallet, selection)
+			if err != nil {
+				return fmt.Errorf("asset selection failed: %w", err)
+			}
+		}
+		if complete != nil {
+			return complete(saved, records)
+		}
+		return nil
+	}
+	if db := payments.DB(); db != nil {
+		return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			return write(repositories.NewPaymentRepo(tx), repositories.NewIdempotencyRepo(tx))
+		})
+	}
+	return write(payments, keys)
 }
 
 func applyPaymentCreateAssetSelection(ctx context.Context, repo paymentSessionRepository, session *models.PaymentSession, wallet models.Wallet, selection *paymentCreateAssetSelection) (*models.PaymentSession, error) {
@@ -900,6 +941,7 @@ func checkoutMutationPostRequired(c fiber.Ctx) error {
 // @Failure 400 {string} string "HTML checkout page with validation error"
 // @Failure 404 {string} string "HTML error page"
 // @Failure 410 {string} string "HTML error page"
+// @Failure 503 {string} string "Price or network temporarily unavailable"
 // @Router /checkout/{token}/select [post]
 func HandleCheckoutSelectAsset(deps PaymentHandlerDeps) fiber.Handler {
 	return func(c fiber.Ctx) error {
@@ -972,6 +1014,9 @@ func HandleCheckoutSelectAsset(deps PaymentHandlerDeps) fiber.Handler {
 		if !models.IsDonationLinkType(session.LinkType) {
 			var quotePrice, quoteSource string
 			amountRaw, quotePrice, quoteSource, err = checkoutExpectedQuote(c.Context(), deps.PriceOracle, *session, assetInfo)
+			if errors.Is(err, errCheckoutPriceUnavailable) {
+				return renderCheckoutWithErrorStatus(c, deps, session, fiber.StatusServiceUnavailable, checkoutPriceUnavailableMessage(lang))
+			}
 			if err != nil {
 				return renderCheckoutWithError(c, deps, session, err.Error())
 			}
@@ -1283,13 +1328,20 @@ func HandleCheckoutCancel(deps PaymentHandlerDeps) fiber.Handler {
 			return renderCheckoutStateResultWithDeps(c, fiber.StatusOK, checkoutPayerState(*session, time.Now()), deps, session)
 		}
 		if !paymentSessionTerminal(*session) {
-			session, _, err = deps.PaymentRepo.Cancel(c.Context(), session.SessionToken)
+			var changed bool
+			session, changed, err = deps.PaymentRepo.Cancel(c.Context(), session.SessionToken)
 			if err != nil {
 				return renderPaymentError(c, fiber.StatusInternalServerError, "Could not cancel this checkout.")
 			}
-			deliverPaymentWebhook(c.Context(), deps, session)
+			if changed {
+				notifyPaymentCancellation(c.Context(), deps, session)
+			}
 		}
-		if session.CancelURL != "" {
+		// A concurrent settlement or expiry wins over a stale cancel page.
+		if session.Status != models.PaymentStatusCanceled {
+			return c.Redirect().To(checkoutLocalizedURL(session.SessionToken, "/pay", lang, ""))
+		}
+		if session.CancelURL != "" && types.ValidCheckoutReturnURL(session.CancelURL) {
 			return c.Redirect().To(session.CancelURL)
 		}
 		title := "Payment canceled"
@@ -1321,7 +1373,7 @@ func HandleCheckoutSuccessReturn(deps PaymentHandlerDeps) fiber.Handler {
 		if session.Status != models.PaymentStatusPaid {
 			return c.Redirect().To(checkoutLocalizedURL(session.SessionToken, "/pay", lang, ""))
 		}
-		if session.SuccessURL != "" {
+		if session.SuccessURL != "" && types.ValidCheckoutReturnURL(session.SuccessURL) {
 			return c.Redirect().To(session.SuccessURL)
 		}
 		title := "Payment complete"
@@ -1575,6 +1627,15 @@ func checkoutExpectedAmountRaw(ctx context.Context, oracle pricing.PriceOracle, 
 	return amountRaw, err
 }
 
+var errCheckoutPriceUnavailable = errors.New("We couldn't get a price for this asset. Please try again later.")
+
+func checkoutPriceUnavailableMessage(lang string) string {
+	if lang == "en" {
+		return errCheckoutPriceUnavailable.Error()
+	}
+	return "Bu varlık için şu anda kur alınamıyor. Lütfen daha sonra tekrar deneyin."
+}
+
 func checkoutExpectedQuote(ctx context.Context, oracle pricing.PriceOracle, session models.PaymentSession, assetInfo asset.Asset) (string, string, string, error) {
 	amount := strings.TrimSpace(session.Amount)
 	currency := strings.ToUpper(strings.TrimSpace(session.Currency))
@@ -1587,18 +1648,18 @@ func checkoutExpectedQuote(ctx context.Context, oracle pricing.PriceOracle, sess
 		return raw, "1", "fixed", err
 	}
 	if oracle == nil {
-		return "", "", "", errors.New("price provider is not configured")
+		return "", "", "", errCheckoutPriceUnavailable
 	}
 	fiatAmount, ok := new(big.Rat).SetString(amount)
 	if !ok || fiatAmount.Sign() <= 0 {
 		return "", "", "", errors.New("invalid payment amount")
 	}
 	price, err := oracle.Price(ctx, symbol, currency)
-	if err != nil {
-		return "", "", "", err
-	}
-	if price == nil || price.Sign() <= 0 {
-		return "", "", "", errors.New("price provider returned an invalid price")
+	if err != nil || price == nil || price.Sign() <= 0 {
+		// Transport errors can contain a provider URL and request parameters.
+		// Keep them out of both public responses and stored retry records.
+		log.Printf("checkout price unavailable symbol=%q currency=%q error_type=%T", symbol, currency, err)
+		return "", "", "", errCheckoutPriceUnavailable
 	}
 	tokenAmount := new(big.Rat).Quo(fiatAmount, price)
 	raw, err := ratToRawCeil(tokenAmount, assetInfo.GetDecimals())

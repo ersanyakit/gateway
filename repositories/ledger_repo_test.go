@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func TestReverseLedgerDirection(t *testing.T) {
@@ -145,94 +146,212 @@ func TestLedgerPostingFunctionsUseStableIdempotencyGuards(t *testing.T) {
 	}
 }
 
-func TestLedgerBalanceQueriesExcludeVoidedAndNonNumericRows(t *testing.T) {
-	sourceBytes, err := os.ReadFile("ledger_repo.go")
-	if err != nil {
-		t.Fatal(err)
+func TestLedgerAmountWriteGuardUsesUnsignedDecimalDigits(t *testing.T) {
+	for _, amount := range []string{"+1", "0", "", "0000", "1e3", "1.5", "-1", " 1", "1 "} {
+		if positiveRawAmount(amount) {
+			t.Fatalf("accepted invalid ledger amount %q", amount)
+		}
 	}
-	source := string(sourceBytes)
-	for _, functionName := range []string{"MerchantBalances", "PlatformBalances", "DomainBalances", "WalletBalances", "WalletBalancesByWalletIDs", "WalletIDsWithPositiveAvailableBalance"} {
-		body := extractLedgerFunctionBody(t, source, functionName)
-		for _, token := range []string{
-			"status IN ('pending', 'posted')",
-			"amount_raw ~ '^[0-9]+$'",
-			"CASE WHEN direction = 'credit' THEN amount_raw::numeric ELSE -amount_raw::numeric END",
-		} {
-			if !strings.Contains(body, token) {
-				t.Fatalf("%s missing ledger balance query guard %q", functionName, token)
-			}
+	for _, amount := range []string{"001", "184467440737095516170000000000000000001"} {
+		if !positiveRawAmount(amount) {
+			t.Fatalf("rejected valid ledger amount %q", amount)
 		}
 	}
 }
 
-func TestLedgerBalanceQueriesPreserveExpectedTenantScope(t *testing.T) {
-	sourceBytes, err := os.ReadFile("ledger_repo.go")
+func TestLedgerBalancesObserveTenantScopeAndExactAmounts(t *testing.T) {
+	db := openMoneyEventOutboxPostgresTestDB(t)
+	if err := db.AutoMigrate(&models.LedgerEntry{}, &models.LedgerBalanceProjection{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	repo := NewLedgerRepo(db)
+	merchant, otherMerchant := uuid.New(), uuid.New()
+	domain, otherDomain := uuid.New(), uuid.New()
+	wallet, otherWallet, thirdWallet := uuid.New(), uuid.New(), uuid.New()
+	const huge = "184467440737095516170000000000000000000"
+	const available = models.LedgerAccountMerchantAvailable
+	entries := []models.LedgerEntry{
+		testLedgerEntry("large", merchant, &domain, &wallet, available, models.LedgerDirectionCredit, models.LedgerStatusPosted, huge),
+		testLedgerEntry("debit", merchant, &domain, &wallet, available, models.LedgerDirectionDebit, models.LedgerStatusPending, "1"),
+		testLedgerEntry("second", merchant, &domain, &otherWallet, available, models.LedgerDirectionCredit, models.LedgerStatusPosted, "4"),
+		testLedgerEntry("other-domain", merchant, &otherDomain, &thirdWallet, available, models.LedgerDirectionCredit, models.LedgerStatusPosted, "3"),
+		testLedgerEntry("other-merchant", otherMerchant, &domain, &wallet, available, models.LedgerDirectionCredit, models.LedgerStatusPosted, "2"),
+		testLedgerEntry("voided", merchant, &domain, &wallet, available, models.LedgerDirectionCredit, models.LedgerStatusVoided, "9"),
+		testLedgerEntry("bad", merchant, &domain, &wallet, available, models.LedgerDirectionCredit, models.LedgerStatusPosted, "abc"),
+		testLedgerEntry("clearing", otherMerchant, &domain, &wallet, models.LedgerAccountPlatformClearing, models.LedgerDirectionDebit, models.LedgerStatusPosted, "2"),
+	}
+	if err := db.Create(&entries).Error; err != nil {
+		t.Fatal(err)
+	}
+	checkBalances := func(t *testing.T) {
+		t.Helper()
+		check := func(rows []LedgerBalanceRow, err error, want string) {
+			t.Helper()
+			if err != nil || len(rows) != 1 || rows[0].Account != available || rows[0].BalanceRaw != want {
+				t.Fatalf("got balances %#v, err %v, want available %s", rows, err, want)
+			}
+		}
+		rows, err := repo.WalletBalances(ctx, merchant, domain, wallet)
+		check(rows, err, "184467440737095516169999999999999999999")
+		rows, err = repo.DomainBalances(ctx, merchant, domain)
+		check(rows, err, "184467440737095516170000000000000000003")
+		rows, err = repo.MerchantBalances(ctx, merchant)
+		check(rows, err, "184467440737095516170000000000000000006")
+		rows, err = repo.PlatformBalances(ctx)
+		check(rows, err, "184467440737095516170000000000000000008")
+		rows, err = repo.WalletBalancesByWalletIDs(ctx, []uuid.UUID{otherWallet, otherWallet, uuid.Nil})
+		check(rows, err, "4")
+	}
+	t.Run("journal", checkBalances)
+	if _, err := repo.RebuildBalanceProjections(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("projection", checkBalances)
+	var platform models.LedgerBalanceProjection
+	if err := db.Where(eq("scope_type", models.LedgerBalanceProjectionScopePlatform)).First(&platform).Error; err != nil {
+		t.Fatal(err)
+	}
+	if platform.SourceLedgerEntryCount != 5 {
+		t.Fatalf("platform projection based on %d entries, want 5", platform.SourceLedgerEntryCount)
+	}
+}
+
+func TestLedgerBase58TokenIdentityIsCaseSensitive(t *testing.T) {
+	db := openMoneyEventOutboxPostgresTestDB(t)
+	if err := db.AutoMigrate(&models.LedgerEntry{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	repo := NewLedgerRepo(db)
+	merchantID, domainID, walletID := uuid.New(), uuid.New(), uuid.New()
+	token, other := "TBase58Token", "TBase58token"
+	entry := testLedgerEntry("credit", merchantID, &domainID, &walletID, models.LedgerAccountMerchantAvailable, models.LedgerDirectionCredit, models.LedgerStatusPosted, "10")
+	entry.ChainID, entry.Token = constants.TRON, &token
+	if err := db.Create(&entry).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.ensureAvailableBalance(ctx, db, merchantID, &domainID, constants.TRON, &token, "10"); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.ensureAvailableBalance(ctx, db, merchantID, &domainID, constants.TRON, &other, "1"); !errors.Is(err, ErrInsufficientAvailableBalance) {
+		t.Fatalf("incorrect TRON token credited, err = %v", err)
+	}
+}
+
+func TestLedgerLegacyBase58ProjectionRebuildAndIncrementalRefresh(t *testing.T) {
+	db := openMoneyEventOutboxPostgresTestDB(t)
+	if err := db.AutoMigrate(&models.LedgerEntry{}, &models.LedgerBalanceProjection{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	repo := NewLedgerRepo(db)
+	merchantID, domainID, walletID := uuid.New(), uuid.New(), uuid.New()
+	first, second := "MintAbc", "mintabc"
+	entry := func(key string, token *string, amount string) models.LedgerEntry {
+		row := testLedgerEntry(key, merchantID, &domainID, &walletID, models.LedgerAccountMerchantAvailable, models.LedgerDirectionCredit, models.LedgerStatusPosted, amount)
+		row.ChainID, row.Token, row.Symbol, row.Decimals = constants.Solana, token, "USDC", 6
+		return row
+	}
+	one, two := entry("one", &first, "10"), entry("two", &second, "20")
+	if err := db.Create(&[]models.LedgerEntry{one, two}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Simulate pre-upgrade projection rows in every scope. The historical
+	// lowercase key combined two different mints into a single asset.
+	for _, key := range ledgerProjectionKeys(one) {
+		key.TokenFingerprint = second
+		legacy := key.projection("30", 2, time.Now().Add(-time.Hour))
+		if err := db.Create(&legacy).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(wantFirst, wantSecond string) {
+		t.Helper()
+		assert := func(rows []LedgerBalanceRow, err error) {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+			actual := map[string]string{}
+			for _, row := range rows {
+				actual[stringPtrValue(row.Token)] = row.BalanceRaw
+			}
+			if len(rows) != 2 || actual[first] != wantFirst || actual[second] != wantSecond {
+				t.Fatalf("balances=%v (%d rows), want %s=%s %s=%s", actual, len(rows), first, wantFirst, second, wantSecond)
+			}
+		}
+		assert(repo.PlatformBalances(ctx))
+		assert(repo.MerchantBalances(ctx, merchantID))
+		assert(repo.DomainBalances(ctx, merchantID, domainID))
+		assert(repo.WalletBalances(ctx, merchantID, domainID, walletID))
+		assert(repo.WalletBalancesByWalletIDs(ctx, []uuid.UUID{walletID}))
+		assert(repo.BalanceProjections(ctx, models.LedgerBalanceProjectionScopeWallet,
+			ledgerBalanceProjectionScopeKey(models.LedgerBalanceProjectionScopeWallet, merchantID, &domainID, &walletID)))
+	}
+	appendEntry := func(row models.LedgerEntry) {
+		t.Helper()
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			return repo.appendLedgerEntries(ctx, tx, []models.LedgerEntry{row})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("10", "20")
+	appendEntry(entry("three", &first, "5"))
+	check("15", "20")
+	for range 2 {
+		written, err := repo.RebuildBalanceProjections(ctx)
+		if err != nil || written != 8 {
+			t.Fatalf("rebuilt=%d err=%v", written, err)
+		}
+		requirePostgresCount(t, db, &models.LedgerBalanceProjection{}, eq("token_fingerprint", second), 0)
+		for _, mint := range []string{first, second} {
+			requirePostgresCount(t, db, &models.LedgerBalanceProjection{}, clause.And(eq("token", mint), eq("token_fingerprint", "exact:"+mint)), 4)
+		}
+		check("15", "20")
+	}
+	appendEntry(entry("four", &second, "6"))
+	check("15", "26")
+}
+
+func TestLedgerConcurrentDomainsRefreshSharedProjections(t *testing.T) {
+	db := openMoneyEventOutboxPostgresTestDB(t)
+	if err := db.AutoMigrate(&models.LedgerEntry{}, &models.LedgerBalanceProjection{}); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.DB()
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := string(sourceBytes)
-
-	merchantBody := extractLedgerFunctionBody(t, source, "MerchantBalances")
-	for _, token := range []string{
-		"WHERE merchant_id = ?",
-		"GROUP BY merchant_id, chain_id, token, symbol, decimals, account",
-	} {
-		if !strings.Contains(merchantBody, token) {
-			t.Fatalf("MerchantBalances missing merchant aggregate token %q", token)
+	pool.SetMaxOpenConns(6)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	repo := NewLedgerRepo(db)
+	merchant := uuid.New()
+	const workers = 6
+	start := make(chan struct{})
+	errs := make(chan error, workers)
+	for range workers {
+		go func() {
+			tx := ledgerTestTransaction(merchant, uuid.New(), uuid.New(), uuid.NewString(), "10")
+			<-start
+			errs <- repo.PostStandaloneDepositAvailable(ctx, tx)
+		}()
+	}
+	close(start)
+	for range workers {
+		if err := <-errs; err != nil {
+			t.Error(err)
 		}
 	}
-	if strings.Contains(merchantBody, "GROUP BY merchant_id, domain_id") {
-		t.Fatal("MerchantBalances must aggregate merchant balances across domains")
+	rows, err := repo.MerchantBalances(ctx, merchant)
+	if err != nil || ledgerRowsByAccount(rows)[models.LedgerAccountMerchantAvailable] != "60" {
+		t.Fatalf("merchant balances %#v, err %v", rows, err)
 	}
-
-	platformBody := extractLedgerFunctionBody(t, source, "PlatformBalances")
-	for _, token := range []string{
-		"account IN ('merchant_pending', 'merchant_available', 'withdrawal_transit', 'refund_transit', 'sweep_transit')",
-		"GROUP BY chain_id, token, symbol, decimals, account",
-	} {
-		if !strings.Contains(platformBody, token) {
-			t.Fatalf("PlatformBalances missing platform aggregate token %q", token)
-		}
-	}
-	if strings.Contains(platformBody, "merchant_id") || strings.Contains(platformBody, "platform_clearing") {
-		t.Fatal("PlatformBalances must aggregate across merchants and exclude platform clearing")
-	}
-
-	for _, tc := range []struct {
-		name     string
-		required []string
-	}{
-		{
-			name: "DomainBalances",
-			required: []string{
-				"SELECT merchant_id,\n\t\t       domain_id,",
-				"WHERE merchant_id = ?\n\t\t  AND domain_id = ?",
-				"GROUP BY merchant_id, domain_id, chain_id, token, symbol, decimals, account",
-			},
-		},
-		{
-			name: "WalletBalances",
-			required: []string{
-				"SELECT merchant_id,\n\t\t       domain_id,\n\t\t       wallet_id,",
-				"WHERE merchant_id = ?\n\t\t  AND domain_id = ?\n\t\t  AND wallet_id = ?",
-				"GROUP BY merchant_id, domain_id, wallet_id, chain_id, token, symbol, decimals, account",
-			},
-		},
-		{
-			name: "WalletBalancesByWalletIDs",
-			required: []string{
-				"SELECT merchant_id,\n\t\t       domain_id,\n\t\t       wallet_id,",
-				"WHERE wallet_id IN ?",
-				"GROUP BY merchant_id, domain_id, wallet_id, chain_id, token, symbol, decimals, account",
-			},
-		},
-	} {
-		body := extractLedgerFunctionBody(t, source, tc.name)
-		for _, token := range tc.required {
-			if !strings.Contains(body, token) {
-				t.Fatalf("%s missing scoped ledger query token %q", tc.name, token)
-			}
-		}
+	rows, err = repo.PlatformBalances(ctx)
+	if err != nil || ledgerRowsByAccount(rows)[models.LedgerAccountMerchantAvailable] != "60" {
+		t.Fatalf("platform balances %#v, err %v", rows, err)
 	}
 }
 
@@ -249,7 +368,7 @@ func TestLedgerEntryAppendOnlyMutationsAreRejected(t *testing.T) {
 
 	err := db.WithContext(ctx).
 		Model(&models.LedgerEntry{}).
-		Where("id = ?", row.ID).
+		Where(eq("id", row.ID)).
 		Update("status", models.LedgerStatusVoided).Error
 	if !errors.Is(err, models.ErrLedgerEntryAppendOnly) {
 		t.Fatalf("ledger update err = %v, want ErrLedgerEntryAppendOnly", err)
@@ -261,7 +380,7 @@ func TestLedgerEntryAppendOnlyMutationsAreRejected(t *testing.T) {
 	if err := db.WithContext(ctx).
 		Set(models.LedgerEntryMutationContextKey, true).
 		Model(&models.LedgerEntry{}).
-		Where("id = ?", row.ID).
+		Where(eq("id", row.ID)).
 		Update("description", "migration repair").Error; err != nil {
 		t.Fatalf("explicit migration-context ledger update: %v", err)
 	}
@@ -398,6 +517,11 @@ func TestLedgerRepoWalletIDsWithPositiveAvailableBalanceFiltersAssetAndPaginates
 		t.Fatalf("native page 3 ids=%v total=%d, want [%s] total=3", ids, total, lockedWalletID)
 	}
 
+	ids, total, err = repo.WalletIDsWithPositiveAvailableBalance(ctx, constants.Ethereum, nil, int(^uint(0)>>1), 50)
+	if err != nil || total != 3 || len(ids) != 0 {
+		t.Fatalf("out-of-range page ids=%v total=%d err=%v", ids, total, err)
+	}
+
 	ids, total, err = repo.WalletIDsWithPositiveAvailableBalance(ctx, constants.Ethereum, &token, 1, 50)
 	if err != nil {
 		t.Fatal(err)
@@ -466,7 +590,7 @@ func TestLedgerRepoPostingIdempotencyAndNegativeBalanceGuard(t *testing.T) {
 	if err := repo.PostStandaloneDepositAvailable(ctx, depositTx); err != nil {
 		t.Fatalf("duplicate standalone deposit: %v", err)
 	}
-	requireLedgerCount(t, db, 2, "idempotency_key = ?", "deposit-standalone-available:"+depositTx.UniqueHash)
+	requireLedgerCount(t, db, 2, eq("idempotency_key", "deposit-standalone-available:"+depositTx.UniqueHash))
 
 	withdrawal := models.WithdrawalRequest{
 		ID:         uuid.New(),
@@ -485,14 +609,14 @@ func TestLedgerRepoPostingIdempotencyAndNegativeBalanceGuard(t *testing.T) {
 	if err := repo.CreateWithdrawalHold(ctx, withdrawal); err != nil {
 		t.Fatalf("duplicate withdrawal hold: %v", err)
 	}
-	requireLedgerCount(t, db, 2, "idempotency_key = ?", withdrawalHoldKey(withdrawal.ID))
+	requireLedgerCount(t, db, 2, eq("idempotency_key", withdrawalHoldKey(withdrawal.ID)))
 	if err := repo.PostWithdrawalDebit(ctx, withdrawal, prefix+":withdrawal-tx"); err != nil {
 		t.Fatalf("post withdrawal debit: %v", err)
 	}
 	if err := repo.PostWithdrawalDebit(ctx, withdrawal, prefix+":withdrawal-tx"); err != nil {
 		t.Fatalf("duplicate withdrawal debit: %v", err)
 	}
-	requireLedgerCount(t, db, 2, "idempotency_key = ?", withdrawalDebitKey(withdrawal.ID))
+	requireLedgerCount(t, db, 2, eq("idempotency_key", withdrawalDebitKey(withdrawal.ID)))
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		return NewLedgerRepo(tx).RequireWithdrawalHoldForRequestWithDB(ctx, tx, withdrawal)
 	})
@@ -502,7 +626,7 @@ func TestLedgerRepoPostingIdempotencyAndNegativeBalanceGuard(t *testing.T) {
 	if err := repo.VoidWithdrawalHold(ctx, withdrawal.ID); err != nil {
 		t.Fatalf("void consumed withdrawal hold should no-op: %v", err)
 	}
-	requireLedgerCount(t, db, 0, "idempotency_key = ?", withdrawalReleaseKey(withdrawal.ID))
+	requireLedgerCount(t, db, 0, eq("idempotency_key", withdrawalReleaseKey(withdrawal.ID)))
 
 	chainID := constants.Ethereum
 	session := models.PaymentSession{
@@ -528,18 +652,18 @@ func TestLedgerRepoPostingIdempotencyAndNegativeBalanceGuard(t *testing.T) {
 	if err := repo.CreateRefundHold(ctx, refund, session); err != nil {
 		t.Fatalf("duplicate refund hold: %v", err)
 	}
-	requireLedgerCount(t, db, 2, "idempotency_key = ?", refundHoldKey(refund.ID))
+	requireLedgerCount(t, db, 2, eq("idempotency_key", refundHoldKey(refund.ID)))
 	if err := repo.PostRefundDebit(ctx, refund, session, prefix+":refund-tx"); err != nil {
 		t.Fatalf("post refund debit: %v", err)
 	}
 	if err := repo.PostRefundDebit(ctx, refund, session, prefix+":refund-tx"); err != nil {
 		t.Fatalf("duplicate refund debit: %v", err)
 	}
-	requireLedgerCount(t, db, 2, "idempotency_key = ?", refundDebitKey(refund.ID))
+	requireLedgerCount(t, db, 2, eq("idempotency_key", refundDebitKey(refund.ID)))
 	if err := repo.VoidRefundHold(ctx, refund.ID); err != nil {
 		t.Fatalf("void consumed refund hold should no-op: %v", err)
 	}
-	requireLedgerCount(t, db, 0, "idempotency_key = ?", refundReleaseKey(refund.ID))
+	requireLedgerCount(t, db, 0, eq("idempotency_key", refundReleaseKey(refund.ID)))
 
 	reversalTx := ledgerTestTransaction(merchantID, domainID, walletID, prefix+":reversal", "7")
 	originalCredit := testLedgerEntryWithType(prefix+":original-credit", merchantID, &domainID, &walletID, models.LedgerEntryTypeDepositAvailable, models.LedgerAccountMerchantAvailable, models.LedgerDirectionCredit, models.LedgerStatusPosted, "7")
@@ -557,8 +681,8 @@ func TestLedgerRepoPostingIdempotencyAndNegativeBalanceGuard(t *testing.T) {
 	if err := repo.PostTransactionReversal(ctx, reversalTx); err != nil {
 		t.Fatalf("duplicate transaction reversal: %v", err)
 	}
-	requireLedgerCount(t, db, 1, "entry_type = ? AND reference = ?", models.LedgerEntryTypeReorgReversal, originalCredit.ID.String())
-	requireLedgerCount(t, db, 1, "entry_type = ? AND reference = ?", models.LedgerEntryTypeReorgReversal, originalDebit.ID.String())
+	requireLedgerCount(t, db, 1, clause.And(eq("entry_type", models.LedgerEntryTypeReorgReversal), eq("reference", originalCredit.ID.String())))
+	requireLedgerCount(t, db, 1, clause.And(eq("entry_type", models.LedgerEntryTypeReorgReversal), eq("reference", originalDebit.ID.String())))
 
 	adjustment := testLedgerEntryWithType(prefix+":adjustment", merchantID, &domainID, &walletID, models.LedgerEntryTypeAdjustment, models.LedgerAccountMerchantAvailable, models.LedgerDirectionCredit, models.LedgerStatusPosted, "1")
 	if err := db.WithContext(ctx).Create(&adjustment).Error; err != nil {
@@ -585,7 +709,7 @@ func TestLedgerRepoPostingIdempotencyAndNegativeBalanceGuard(t *testing.T) {
 	if !errors.Is(err, ErrInsufficientAvailableBalance) {
 		t.Fatalf("poor withdrawal err = %v, want ErrInsufficientAvailableBalance", err)
 	}
-	requireLedgerCount(t, db, 0, "idempotency_key = ?", withdrawalHoldKey(poorWithdrawal.ID))
+	requireLedgerCount(t, db, 0, eq("idempotency_key", withdrawalHoldKey(poorWithdrawal.ID)))
 }
 
 func TestLedgerRepoSweepHoldIsIdempotentAndReleasable(t *testing.T) {
@@ -621,7 +745,7 @@ func TestLedgerRepoSweepHoldIsIdempotentAndReleasable(t *testing.T) {
 	if err := repo.CreateSweepHold(ctx, job, depositTx); err != nil {
 		t.Fatalf("duplicate sweep hold: %v", err)
 	}
-	requireLedgerCount(t, db, 2, "idempotency_key = ?", sweepHoldKey(job.ID))
+	requireLedgerCount(t, db, 2, eq("idempotency_key", sweepHoldKey(job.ID)))
 
 	rows, err := repo.DomainBalances(ctx, merchantID, domainID)
 	if err != nil {
@@ -638,9 +762,9 @@ func TestLedgerRepoSweepHoldIsIdempotentAndReleasable(t *testing.T) {
 	if err := repo.VoidSweepHold(ctx, job.ID); err != nil {
 		t.Fatalf("duplicate void sweep hold: %v", err)
 	}
-	requireLedgerCount(t, db, 2, "sweep_job_id = ? AND entry_type = ? AND status = ?", job.ID, models.LedgerEntryTypeSweepHold, models.LedgerStatusPending)
-	requireLedgerCount(t, db, 0, "sweep_job_id = ? AND entry_type = ? AND status = ?", job.ID, models.LedgerEntryTypeSweepHold, models.LedgerStatusVoided)
-	requireLedgerCount(t, db, 2, "sweep_job_id = ? AND entry_type = ? AND idempotency_key = ?", job.ID, models.LedgerEntryTypeSweepRelease, sweepHoldReleaseKey(job.ID))
+	requireLedgerCount(t, db, 2, clause.And(eq("sweep_job_id", job.ID), eq("entry_type", models.LedgerEntryTypeSweepHold), eq("status", models.LedgerStatusPending)))
+	requireLedgerCount(t, db, 0, clause.And(eq("sweep_job_id", job.ID), eq("entry_type", models.LedgerEntryTypeSweepHold), eq("status", models.LedgerStatusVoided)))
+	requireLedgerCount(t, db, 2, clause.And(eq("sweep_job_id", job.ID), eq("entry_type", models.LedgerEntryTypeSweepRelease), eq("idempotency_key", sweepHoldReleaseKey(job.ID))))
 	rows, err = repo.DomainBalances(ctx, merchantID, domainID)
 	if err != nil {
 		t.Fatal(err)
@@ -681,7 +805,7 @@ func TestLedgerRepoSweepHoldRejectsAssetMismatch(t *testing.T) {
 	if err := repo.CreateSweepHold(ctx, wrongChainJob, depositTx); err == nil || !strings.Contains(err.Error(), "sweep job chain mismatch") {
 		t.Fatalf("wrong chain hold err = %v, want chain mismatch", err)
 	}
-	requireLedgerCount(t, db, 0, "idempotency_key = ?", sweepHoldKey(wrongChainJob.ID))
+	requireLedgerCount(t, db, 0, eq("idempotency_key", sweepHoldKey(wrongChainJob.ID)))
 
 	token := "0xtoken"
 	wrongTokenJob := models.SweepJob{
@@ -697,7 +821,7 @@ func TestLedgerRepoSweepHoldRejectsAssetMismatch(t *testing.T) {
 	if err := repo.CreateSweepHold(ctx, wrongTokenJob, depositTx); err == nil || !strings.Contains(err.Error(), "sweep job token mismatch") {
 		t.Fatalf("wrong token hold err = %v, want token mismatch", err)
 	}
-	requireLedgerCount(t, db, 0, "idempotency_key = ?", sweepHoldKey(wrongTokenJob.ID))
+	requireLedgerCount(t, db, 0, eq("idempotency_key", sweepHoldKey(wrongTokenJob.ID)))
 }
 
 func TestLedgerRepoSweepReleaseRestoresAvailableAfterSuccess(t *testing.T) {
@@ -733,7 +857,7 @@ func TestLedgerRepoSweepReleaseRestoresAvailableAfterSuccess(t *testing.T) {
 	if err := repo.PostSweepRelease(ctx, job, depositTx, " "); err == nil || !strings.Contains(err.Error(), "sweep transaction hash is required") {
 		t.Fatalf("empty sweep release err = %v, want tx hash required", err)
 	}
-	requireLedgerCount(t, db, 0, "idempotency_key = ?", sweepReleaseKey(job.ID))
+	requireLedgerCount(t, db, 0, eq("idempotency_key", sweepReleaseKey(job.ID)))
 
 	if err := repo.PostSweepRelease(ctx, job, depositTx, "0xsweep"); err != nil {
 		t.Fatalf("post sweep release: %v", err)
@@ -741,11 +865,11 @@ func TestLedgerRepoSweepReleaseRestoresAvailableAfterSuccess(t *testing.T) {
 	if err := repo.PostSweepRelease(ctx, job, depositTx, "0xsweep"); err != nil {
 		t.Fatalf("duplicate sweep release: %v", err)
 	}
-	requireLedgerCount(t, db, 2, "idempotency_key = ?", sweepReleaseKey(job.ID))
+	requireLedgerCount(t, db, 2, eq("idempotency_key", sweepReleaseKey(job.ID)))
 	if err := repo.VoidSweepHold(ctx, job.ID); err != nil {
 		t.Fatalf("void released sweep hold should no-op: %v", err)
 	}
-	requireLedgerCount(t, db, 0, "idempotency_key = ?", sweepHoldReleaseKey(job.ID))
+	requireLedgerCount(t, db, 0, eq("idempotency_key", sweepHoldReleaseKey(job.ID)))
 
 	rows, err := repo.DomainBalances(ctx, merchantID, domainID)
 	if err != nil {
@@ -794,14 +918,14 @@ func TestLedgerRepoSweepReleaseRejectsMismatchedTransaction(t *testing.T) {
 	if !errors.Is(err, ErrLedgerReservationRequired) {
 		t.Fatalf("PostSweepRelease amount mismatch err = %v, want ErrLedgerReservationRequired", err)
 	}
-	requireLedgerCount(t, db, 0, "idempotency_key = ?", sweepReleaseKey(job.ID))
+	requireLedgerCount(t, db, 0, eq("idempotency_key", sweepReleaseKey(job.ID)))
 
 	mismatchedTx := ledgerTestTransaction(merchantID, domainID, otherWalletID, prefix+":other-deposit", "100")
 	err = repo.PostSweepRelease(ctx, job, mismatchedTx, "0xsweep")
 	if err == nil || !strings.Contains(err.Error(), "sweep job transaction mismatch") {
 		t.Fatalf("PostSweepRelease mismatch err = %v, want transaction mismatch", err)
 	}
-	requireLedgerCount(t, db, 0, "idempotency_key = ?", sweepReleaseKey(job.ID))
+	requireLedgerCount(t, db, 0, eq("idempotency_key", sweepReleaseKey(job.ID)))
 }
 
 func TestLedgerRepoWithdrawalHoldRequirementRejectsMismatchedAmount(t *testing.T) {
@@ -850,6 +974,17 @@ func TestLedgerRepoWithdrawalHoldRequirementRejectsMismatchedAmount(t *testing.T
 	}
 }
 
+func TestLedgerRejectsHoldPairFromDifferentGenerations(t *testing.T) {
+	merchantID, domainID, walletID := uuid.New(), uuid.New(), uuid.New()
+	rows := []models.LedgerEntry{
+		testLedgerEntry("generation-1", merchantID, &domainID, &walletID, models.LedgerAccountMerchantAvailable, models.LedgerDirectionDebit, models.LedgerStatusPending, "10"),
+		testLedgerEntry("generation-2", merchantID, &domainID, &walletID, models.LedgerAccountSweepTransit, models.LedgerDirectionCredit, models.LedgerStatusPending, "10"),
+	}
+	if err := validateHoldReleaseRows(rows, models.LedgerAccountSweepTransit); !errors.Is(err, ErrLedgerReservationRequired) {
+		t.Fatalf("mixed generations accepted, err = %v", err)
+	}
+}
+
 func TestLedgerRepoVoidWithdrawalHoldRejectsIncompleteHoldPair(t *testing.T) {
 	db := openMoneyEventOutboxPostgresTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}); err != nil {
@@ -871,7 +1006,7 @@ func TestLedgerRepoVoidWithdrawalHoldRejectsIncompleteHoldPair(t *testing.T) {
 	if !errors.Is(err, ErrLedgerReservationRequired) {
 		t.Fatalf("void incomplete withdrawal hold err = %v, want ErrLedgerReservationRequired", err)
 	}
-	requireLedgerCount(t, db, 0, "withdrawal_id = ? AND entry_type = ?", withdrawalID, models.LedgerEntryTypeWithdrawalRelease)
+	requireLedgerCount(t, db, 0, clause.And(eq("withdrawal_id", withdrawalID), eq("entry_type", models.LedgerEntryTypeWithdrawalRelease)))
 }
 
 func TestLedgerRepoConcurrentWithdrawalHoldsPreventOverdraw(t *testing.T) {
@@ -972,18 +1107,18 @@ func TestLedgerRepoPostTransactionReversalSkipsReversalVoidedAndUnrelatedRows(t 
 	}
 
 	key := "reorg-reversal:" + original.ID.String()
-	requireLedgerCount(t, db, 1, "idempotency_key = ?", key)
+	requireLedgerCount(t, db, 1, eq("idempotency_key", key))
 	var reversal models.LedgerEntry
-	if err := db.WithContext(ctx).First(&reversal, "idempotency_key = ?", key).Error; err != nil {
+	if err := db.WithContext(ctx).First(&reversal, eq("idempotency_key", key)).Error; err != nil {
 		t.Fatalf("load reversal row: %v", err)
 	}
 	if reversal.Direction != models.LedgerDirectionDebit || reversal.Account != original.Account || reversal.Reference != original.ID.String() {
 		t.Fatalf("reversal row = %#v", reversal)
 	}
 	for _, skipped := range []models.LedgerEntry{existingReversal, voided, unrelated} {
-		requireLedgerCount(t, db, 0, "idempotency_key = ?", "reorg-reversal:"+skipped.ID.String())
+		requireLedgerCount(t, db, 0, eq("idempotency_key", "reorg-reversal:"+skipped.ID.String()))
 	}
-	requireLedgerCount(t, db, 2, "transaction_unique_hash = ? AND entry_type = ?", txModel.UniqueHash, models.LedgerEntryTypeReorgReversal)
+	requireLedgerCount(t, db, 2, clause.And(eq("transaction_unique_hash", txModel.UniqueHash), eq("entry_type", models.LedgerEntryTypeReorgReversal)))
 }
 
 func TestLedgerRepoReorgedSweepHoldCannotFundRecoveryWithdrawal(t *testing.T) {
@@ -1040,13 +1175,13 @@ func TestLedgerRepoReorgedSweepHoldCannotFundRecoveryWithdrawal(t *testing.T) {
 		t.Fatalf("recovery withdrawal creation error = %v, want ErrInsufficientAvailableBalance", err)
 	}
 	var withdrawalCount int64
-	if err := db.WithContext(ctx).Model(&models.WithdrawalRequest{}).Where("id = ?", request.ID).Count(&withdrawalCount).Error; err != nil {
+	if err := db.WithContext(ctx).Model(&models.WithdrawalRequest{}).Where(eq("id", request.ID)).Count(&withdrawalCount).Error; err != nil {
 		t.Fatal(err)
 	}
 	if withdrawalCount != 0 {
 		t.Fatalf("orphan-funded recovery withdrawal persisted: count=%d", withdrawalCount)
 	}
-	requireLedgerCount(t, db, 0, "withdrawal_id = ? AND entry_type = ?", request.ID, models.LedgerEntryTypeWithdrawalHold)
+	requireLedgerCount(t, db, 0, clause.And(eq("withdrawal_id", request.ID), eq("entry_type", models.LedgerEntryTypeWithdrawalHold)))
 	if err := repo.VoidSweepHold(ctx, job.ID); err != nil {
 		t.Fatalf("idempotent void after reorg reversal: %v", err)
 	}
@@ -1054,11 +1189,11 @@ func TestLedgerRepoReorgedSweepHoldCannotFundRecoveryWithdrawal(t *testing.T) {
 		t.Fatalf("sweep release after hold reversal err = %v, want ErrLedgerReservationRequired", err)
 	}
 
-	requireLedgerCount(t, db, 0, "sweep_job_id = ? AND entry_type = ?", job.ID, models.LedgerEntryTypeSweepRelease)
+	requireLedgerCount(t, db, 0, clause.And(eq("sweep_job_id", job.ID), eq("entry_type", models.LedgerEntryTypeSweepRelease)))
 	var holds []models.LedgerEntry
 	if err := db.WithContext(ctx).
-		Where("sweep_job_id = ? AND entry_type = ?", job.ID, models.LedgerEntryTypeSweepHold).
-		Order("account ASC").Find(&holds).Error; err != nil {
+		Where(clause.And(eq("sweep_job_id", job.ID), eq("entry_type", models.LedgerEntryTypeSweepHold))).
+		Order(asc("account")).Find(&holds).Error; err != nil {
 		t.Fatal(err)
 	}
 	if len(holds) != 2 {
@@ -1066,8 +1201,7 @@ func TestLedgerRepoReorgedSweepHoldCannotFundRecoveryWithdrawal(t *testing.T) {
 	}
 	for _, hold := range holds {
 		requireLedgerCount(t, db, 1,
-			"reference = ? AND entry_type IN ? AND status <> ?",
-			hold.ID.String(), ledgerHoldConsumerTypes(models.LedgerEntryTypeSweepRelease), models.LedgerStatusVoided,
+			clause.And(eq("reference", hold.ID.String()), in("entry_type", ledgerHoldConsumerTypes(models.LedgerEntryTypeSweepRelease)), ne("status", models.LedgerStatusVoided)),
 		)
 	}
 	rows, err := repo.DomainBalances(ctx, merchantID, domainID)
@@ -1129,7 +1263,7 @@ func TestLedgerRepoConcurrentReorgAndRecoveryRetriesConsumeSweepHoldOnce(t *test
 			t.Fatalf("concurrent reversal: %v", err)
 		}
 	}
-	requireLedgerCount(t, db, 4, "transaction_unique_hash = ? AND entry_type = ?", depositTx.UniqueHash, models.LedgerEntryTypeReorgReversal)
+	requireLedgerCount(t, db, 4, clause.And(eq("transaction_unique_hash", depositTx.UniqueHash), eq("entry_type", models.LedgerEntryTypeReorgReversal)))
 
 	request := models.WithdrawalRequest{
 		ID: uuid.New(), MerchantID: merchantID, DomainID: &domainID, WalletID: walletID,
@@ -1155,7 +1289,7 @@ func TestLedgerRepoConcurrentReorgAndRecoveryRetriesConsumeSweepHoldOnce(t *test
 			t.Fatalf("concurrent recovery retry error = %v, want ErrInsufficientAvailableBalance", err)
 		}
 	}
-	requireLedgerCount(t, db, 0, "sweep_job_id = ? AND entry_type = ?", job.ID, models.LedgerEntryTypeSweepRelease)
+	requireLedgerCount(t, db, 0, clause.And(eq("sweep_job_id", job.ID), eq("entry_type", models.LedgerEntryTypeSweepRelease)))
 }
 
 func TestReorgedPendingSweepCanonicalReappearanceCreatesFreshHoldGenerationAndReleasesOnce(t *testing.T) {
@@ -1214,7 +1348,7 @@ func TestReorgedPendingSweepCanonicalReappearanceCreatesFreshHoldGenerationAndRe
 	if err := ledger.PostTransactionReversal(ctx, txModel); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Model(&models.Transaction{}).Where("id = ?", txModel.ID).Updates(map[string]any{
+	if err := db.Model(&models.Transaction{}).Where(eq("id", txModel.ID)).Updates(map[string]any{
 		"status": models.TransactionStatusReorged, "event_type": constants.WebhookEventTransactionReorged,
 		"reorged_at": &reorgedAt, "correction_reason": "pending sweep test reorg",
 	}).Error; err != nil {
@@ -1227,8 +1361,8 @@ func TestReorgedPendingSweepCanonicalReappearanceCreatesFreshHoldGenerationAndRe
 	if fenced.Status != models.SweepJobStatusDeadLetter || fenced.LastError != sweepSourceReorgRevivalReason || fenced.NextRunAt != nil || fenced.LockedUntil != nil {
 		t.Fatalf("pending reorg fence = %#v", fenced)
 	}
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, "event_id = ?", job.ID.String()+":"+constants.WebhookEventSweepDeadLetteredV1, 1)
-	if err := db.Model(&models.Block{}).Where("hash = ?", txModel.BlockHash).Updates(map[string]any{
+	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", job.ID.String()+":"+constants.WebhookEventSweepDeadLetteredV1), 1)
+	if err := db.Model(&models.Block{}).Where(eq("hash", txModel.BlockHash)).Updates(map[string]any{
 		"canonical": false, "status": models.BlockStatusReorged, "reorged_at": &reorgedAt,
 	}).Error; err != nil {
 		t.Fatal(err)
@@ -1256,7 +1390,7 @@ func TestReorgedPendingSweepCanonicalReappearanceCreatesFreshHoldGenerationAndRe
 	// Only deposit value is restored. The old operational hold remains neutral
 	// and terminally consumed by its reorg reversal.
 	assertSweepLedgerAccounts(t, ledger, ctx, merchantID, domainID, "100", "0")
-	requireLedgerCount(t, db, 0, "sweep_job_id = ? AND entry_type = ? AND description LIKE ?", job.ID, models.LedgerEntryTypeAdjustment, "Canonical reappearance restoration%")
+	requireLedgerCount(t, db, 0, clause.And(eq("sweep_job_id", job.ID), eq("entry_type", models.LedgerEntryTypeAdjustment), clause.Like{Column: column("description"), Value: "Canonical reappearance restoration%"}))
 
 	revived, queued, err := sweeps.EnqueueForTransaction(ctx, *finalTx)
 	if err != nil || !queued || revived.ID != job.ID || revived.Status != models.SweepJobStatusPending {
@@ -1286,7 +1420,7 @@ func TestReorgedPendingSweepCanonicalReappearanceCreatesFreshHoldGenerationAndRe
 			t.Fatalf("concurrent revived sweep hold: %v", err)
 		}
 	}
-	requireLedgerCount(t, db, 2, "sweep_job_id = ? AND entry_type = ? AND idempotency_key = ?", job.ID, models.LedgerEntryTypeSweepHold, sweepHoldGenerationKey(job.ID, 2))
+	requireLedgerCount(t, db, 2, clause.And(eq("sweep_job_id", job.ID), eq("entry_type", models.LedgerEntryTypeSweepHold), eq("idempotency_key", sweepHoldGenerationKey(job.ID, 2))))
 	assertSweepLedgerAccounts(t, ledger, ctx, merchantID, domainID, "0", "100")
 
 	if err := sweeps.MarkSucceeded(ctx, job.ID, "0xrevived-sweep-success"); err != nil {
@@ -1298,7 +1432,7 @@ func TestReorgedPendingSweepCanonicalReappearanceCreatesFreshHoldGenerationAndRe
 	if err := ledger.PostSweepRelease(ctx, claimed[0], *finalTx, "0xrevived-sweep-success"); err != nil {
 		t.Fatalf("repeat revived sweep release: %v", err)
 	}
-	requireLedgerCount(t, db, 2, "sweep_job_id = ? AND entry_type = ? AND idempotency_key = ?", job.ID, models.LedgerEntryTypeSweepRelease, sweepReleaseKey(job.ID))
+	requireLedgerCount(t, db, 2, clause.And(eq("sweep_job_id", job.ID), eq("entry_type", models.LedgerEntryTypeSweepRelease), eq("idempotency_key", sweepReleaseKey(job.ID))))
 	assertSweepLedgerAccounts(t, ledger, ctx, merchantID, domainID, "100", "0")
 	assertSweepLifecycleEvents(t, db, job.ID,
 		constants.WebhookEventSweepRequestedV1,
@@ -1306,7 +1440,7 @@ func TestReorgedPendingSweepCanonicalReappearanceCreatesFreshHoldGenerationAndRe
 		constants.WebhookEventSweepRequestedV1,
 		constants.WebhookEventSweepSucceededV1,
 	)
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, "event_id = ?", job.ID.String()+":"+constants.WebhookEventSweepRequestedV1+":occurrence:2", 1)
+	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", job.ID.String()+":"+constants.WebhookEventSweepRequestedV1+":occurrence:2"), 1)
 }
 
 func TestReorgedSucceededSweepMovesToOperatorReconciliationWithoutBlindRevival(t *testing.T) {
@@ -1358,7 +1492,7 @@ func TestReorgedSucceededSweepMovesToOperatorReconciliationWithoutBlindRevival(t
 	canonicalTx.Status = models.TransactionStatusConfirmed
 	canonicalTx.FinalizedAt = &now
 	canonicalTx.ReorgedAt = nil
-	if err := db.Model(&models.Transaction{}).Where("id = ?", txModel.ID).Updates(map[string]any{
+	if err := db.Model(&models.Transaction{}).Where(eq("id", txModel.ID)).Updates(map[string]any{
 		"status": canonicalTx.Status, "finalized_at": canonicalTx.FinalizedAt, "reorged_at": nil,
 	}).Error; err != nil {
 		t.Fatal(err)
@@ -1377,8 +1511,8 @@ func TestReorgedSucceededSweepMovesToOperatorReconciliationWithoutBlindRevival(t
 	if err := ledger.CreateSweepHold(ctx, *stillFenced, canonicalTx); !errors.Is(err, ErrLedgerReservationRequired) {
 		t.Fatalf("succeeded sweep created another hold: %v", err)
 	}
-	requireLedgerCount(t, db, 2, "sweep_job_id = ? AND entry_type = ?", job.ID, models.LedgerEntryTypeSweepHold)
-	requireLedgerCount(t, db, 2, "sweep_job_id = ? AND entry_type = ?", job.ID, models.LedgerEntryTypeSweepRelease)
+	requireLedgerCount(t, db, 2, clause.And(eq("sweep_job_id", job.ID), eq("entry_type", models.LedgerEntryTypeSweepHold)))
+	requireLedgerCount(t, db, 2, clause.And(eq("sweep_job_id", job.ID), eq("entry_type", models.LedgerEntryTypeSweepRelease)))
 
 	if err := sweeps.RecordOperatorRecovery(ctx, job.ID, models.SweepRecoveryActionMarkSuccess, "canonical sweep broadcast confirmed", "0xold-sweep", nil); err != nil {
 		t.Fatalf("record succeeded sweep reconciliation: %v", err)
@@ -1397,9 +1531,9 @@ func TestReorgedSucceededSweepMovesToOperatorReconciliationWithoutBlindRevival(t
 		constants.WebhookEventSweepSucceededV1,
 	)
 	resolutionEventID := job.ID.String() + ":" + constants.WebhookEventSweepSucceededV1 + ":occurrence:2"
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, "event_id = ?", resolutionEventID, 1)
+	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", resolutionEventID), 1)
 	var resolution models.MoneyEventOutbox
-	if err := db.First(&resolution, "event_id = ?", resolutionEventID).Error; err != nil {
+	if err := db.First(&resolution, eq("event_id", resolutionEventID)).Error; err != nil {
 		t.Fatal(err)
 	}
 	var resolutionPayload webhooksvc.LifecyclePayload
@@ -1541,7 +1675,7 @@ func TestLedgerRepoRebuildBalanceProjectionsNormalizesTokenVariants(t *testing.T
 	var count int64
 	if err := db.WithContext(ctx).
 		Model(&models.LedgerBalanceProjection{}).
-		Where("scope_type = ? AND scope_key = ? AND token_fingerprint = ? AND account = ?", models.LedgerBalanceProjectionScopeWallet, scopeKey, "0xabc", models.LedgerAccountMerchantAvailable).
+		Where(clause.And(eq("scope_type", models.LedgerBalanceProjectionScopeWallet), eq("scope_key", scopeKey), eq("token_fingerprint", "0xabc"), eq("account", models.LedgerAccountMerchantAvailable))).
 		Count(&count).Error; err != nil {
 		t.Fatalf("count token projection rows: %v", err)
 	}
@@ -1550,7 +1684,7 @@ func TestLedgerRepoRebuildBalanceProjectionsNormalizesTokenVariants(t *testing.T
 	}
 	var projection models.LedgerBalanceProjection
 	if err := db.WithContext(ctx).
-		First(&projection, "scope_type = ? AND scope_key = ? AND token_fingerprint = ? AND account = ?", models.LedgerBalanceProjectionScopeWallet, scopeKey, "0xabc", models.LedgerAccountMerchantAvailable).Error; err != nil {
+		First(&projection, clause.And(eq("scope_type", models.LedgerBalanceProjectionScopeWallet), eq("scope_key", scopeKey), eq("token_fingerprint", "0xabc"), eq("account", models.LedgerAccountMerchantAvailable))).Error; err != nil {
 		t.Fatalf("load token projection row: %v", err)
 	}
 	if projection.Token == nil || *projection.Token != "0xabc" || projection.BalanceRaw != "40" {
@@ -1589,7 +1723,7 @@ func TestLedgerRepoOpenInvariantReconciliationJobsDedupesByScope(t *testing.T) {
 		t.Fatalf("duplicate created jobs = %d, want 0", created)
 	}
 	var job models.ReconciliationJob
-	if err := db.WithContext(ctx).First(&job, "resource_type = ? AND resource_id = ?", "ledger_invariant", key).Error; err != nil {
+	if err := db.WithContext(ctx).First(&job, clause.And(eq("resource_type", "ledger_invariant"), eq("resource_id", key))).Error; err != nil {
 		t.Fatalf("load reconciliation job: %v", err)
 	}
 	if job.Status != models.ReconciliationStatusOpen || job.MerchantID == nil || *job.MerchantID != merchantID || job.DomainID == nil || *job.DomainID != domainID {
@@ -1685,14 +1819,14 @@ func ledgerTestTransaction(merchantID, domainID, walletID uuid.UUID, uniqueHash 
 	}
 }
 
-func requireLedgerCount(t *testing.T, db *gorm.DB, want int64, query string, args ...any) {
+func requireLedgerCount(t *testing.T, db *gorm.DB, want int64, query clause.Expression) {
 	t.Helper()
 	var count int64
-	if err := db.Model(&models.LedgerEntry{}).Where(query, args...).Count(&count).Error; err != nil {
+	if err := db.Model(&models.LedgerEntry{}).Where(query).Count(&count).Error; err != nil {
 		t.Fatalf("count ledger entries: %v", err)
 	}
 	if count != want {
-		t.Fatalf("ledger entry count for %q args=%v = %d, want %d", query, args, count, want)
+		t.Fatalf("ledger entry count for %v = %d, want %d", query, count, want)
 	}
 }
 

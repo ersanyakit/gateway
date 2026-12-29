@@ -50,8 +50,8 @@ func TestDepositRepoConsumesMatchedChainFactIdempotently(t *testing.T) {
 	if second.ID != first.ID || second.ChainFactEventID != first.ChainFactEventID {
 		t.Fatalf("duplicate returned %#v, want existing %#v", second, first)
 	}
-	requirePostgresCount(t, db, &models.Deposit{}, "chain_fact_event_id = ?", first.ChainFactEventID, 1)
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, "event_type = ?", "deposit.finalized.v1", 0)
+	requirePostgresCount(t, db, &models.Deposit{}, eq("chain_fact_event_id", first.ChainFactEventID), 1)
+	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_type", "deposit.finalized.v1"), 0)
 }
 
 func TestDepositRepoRejectsChainFactWithoutWallet(t *testing.T) {
@@ -68,8 +68,8 @@ func TestDepositRepoRejectsChainFactWithoutWallet(t *testing.T) {
 	if deposit != nil || created {
 		t.Fatalf("deposit=%#v created=%v, want no insert", deposit, created)
 	}
-	requirePostgresCount(t, db, &models.Deposit{}, "chain_fact_event_id = ?", "1:0xunmatched:log:7", 0)
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, "event_type = ?", "deposit.finalized.v1", 0)
+	requirePostgresCount(t, db, &models.Deposit{}, eq("chain_fact_event_id", "1:0xunmatched:log:7"), 0)
+	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_type", "deposit.finalized.v1"), 0)
 }
 
 func TestDepositRepoFinalizedDepositEmitsOutboxOnce(t *testing.T) {
@@ -103,8 +103,8 @@ func TestDepositRepoFinalizedDepositEmitsOutboxOnce(t *testing.T) {
 	if second.ID != first.ID {
 		t.Fatalf("duplicate returned %#v, want existing %#v", second, first)
 	}
-	requirePostgresCount(t, db, &models.Deposit{}, "chain_fact_event_id = ?", first.ChainFactEventID, 1)
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, "event_type = ?", "deposit.finalized.v1", 1)
+	requirePostgresCount(t, db, &models.Deposit{}, eq("chain_fact_event_id", first.ChainFactEventID), 1)
+	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_type", "deposit.finalized.v1"), 1)
 }
 
 func TestDepositRepoConcurrentFinalizedFactCreatesDepositAndOutboxOnce(t *testing.T) {
@@ -167,8 +167,8 @@ func TestDepositRepoConcurrentFinalizedFactCreatesDepositAndOutboxOnce(t *testin
 	if created != 1 {
 		t.Fatalf("created count = %d, want exactly one", created)
 	}
-	requirePostgresCount(t, db, &models.Deposit{}, "chain_fact_event_id = ?", fact.EventID, 1)
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, "event_type = ?", "deposit.finalized.v1", 1)
+	requirePostgresCount(t, db, &models.Deposit{}, eq("chain_fact_event_id", fact.EventID), 1)
+	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_type", "deposit.finalized.v1"), 1)
 }
 
 func TestDepositRepoCarriesObservationAndMemoMetadata(t *testing.T) {
@@ -201,7 +201,7 @@ func TestDepositRepoCarriesObservationAndMemoMetadata(t *testing.T) {
 	if deposit.Memo != "ORDER-42" || deposit.MemoNormalized != "order-42" || deposit.MemoStatus != models.DepositMemoStatusPresent {
 		t.Fatalf("deposit memo fields = %#v", deposit)
 	}
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, "event_type = ?", "deposit.finalized.v1", 0)
+	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_type", "deposit.finalized.v1"), 0)
 }
 
 func TestBuildDepositAllowsOnlyMempoolWithoutBlock(t *testing.T) {

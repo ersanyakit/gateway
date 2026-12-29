@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func TestWalletAddressLookupBackfillAndFindWallet(t *testing.T) {
@@ -87,7 +88,7 @@ func TestWalletRepoFindByChainAddressBackfillsLookup(t *testing.T) {
 
 	var rows int64
 	if err := db.Model(&models.WalletAddressLookup{}).
-		Where("chain_id = ? AND normalized_address = ?", constants.Ethereum, "0xabc123").
+		Where(clause.And(eq("chain_id", constants.Ethereum), eq("normalized_address", "0xabc123"))).
 		Count(&rows).Error; err != nil {
 		t.Fatalf("count lookup rows: %v", err)
 	}

@@ -10,6 +10,7 @@ import (
 const (
 	DomainAPIScopeRead              = "read"
 	DomainAPIScopePaymentCreate     = "payment:create"
+	DomainAPIScopePaymentCancel     = "payment:cancel"
 	DomainAPIScopeWalletCreate      = "wallet:create"
 	DomainAPIScopePayoutCreate      = "payout:create"
 	DomainAPIScopeRefundCreate      = "refund:create"
@@ -83,6 +84,7 @@ func DefaultDomainAPIScopes() []string {
 	return []string{
 		DomainAPIScopeRead,
 		DomainAPIScopePaymentCreate,
+		DomainAPIScopePaymentCancel,
 		DomainAPIScopeWalletCreate,
 		DomainAPIScopePayoutCreate,
 		DomainAPIScopeRefundCreate,

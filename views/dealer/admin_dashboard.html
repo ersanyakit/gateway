@@ -4,7 +4,7 @@
   <header class="admin-workbench-header overflow-hidden rounded-[28px] border border-line bg-white/90 p-3 shadow-soft sm:p-4">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div>
-        <span class="inline-flex rounded-full border border-line bg-accent/5 px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-[0.08em] text-accentHover">Admin Panel</span>
+        <span class="inline-flex rounded-full border border-line bg-accentSoft px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-[0.08em] text-accentHover">Admin Panel</span>
         <h1 class="m-0 mt-2 text-[26px] font-black leading-tight text-ink sm:text-[30px]">Platform yönetimi</h1>
         <p class="m-0 mt-1 text-[13px] font-semibold text-muted">{{.MerchantEmail}}</p>
       </div>
@@ -305,7 +305,7 @@
         <form method="post" action="{{.AdminTestDepositURL}}" class="grid gap-4">
           <label class="grid gap-1.5">
             <span class="text-xs font-black uppercase tracking-[0.06em] text-muted">Wallet <span class="text-red-500">*</span></span>
-            <select class="min-h-11 rounded-2xl border border-line bg-wash px-4 text-sm font-semibold text-ink outline-none focus:border-accent focus:bg-white focus:ring-4 focus:ring-pink-50" name="wallet_id" required data-rich-select="wallet" data-placeholder="Wallet seç">
+            <select class="min-h-11 rounded-2xl border border-line bg-wash px-4 text-sm font-semibold text-ink outline-none focus:border-accent focus:bg-white focus:ring-4 focus:ring-accentSoft" name="wallet_id" required data-rich-select="wallet" data-placeholder="Wallet seç">
               <option value="">Wallet seç</option>
               {{range .AdminWallets}}
               <option value="{{.ID}}"
@@ -327,7 +327,7 @@
 
           <label class="grid gap-1.5">
             <span class="text-xs font-black uppercase tracking-[0.06em] text-muted">Asset <span class="text-red-500">*</span></span>
-            <select class="min-h-11 rounded-2xl border border-line bg-wash px-4 text-sm font-semibold text-ink outline-none focus:border-accent focus:bg-white focus:ring-4 focus:ring-pink-50" name="asset" required data-rich-select="asset" data-placeholder="Asset seç">
+            <select class="min-h-11 rounded-2xl border border-line bg-wash px-4 text-sm font-semibold text-ink outline-none focus:border-accent focus:bg-white focus:ring-4 focus:ring-accentSoft" name="asset" required data-rich-select="asset" data-placeholder="Asset seç">
               <option value="">Asset seç</option>
               {{range .AdminAssets}}
               <option value="{{.Value}}" data-balance-key="{{.AssetKey}}" data-primary="{{.Symbol}}" data-meta="{{.Chain}} · {{if .Token}}token{{else}}native{{end}}" data-chip="{{.Decimals}} dec" data-avatar="{{.Symbol}}" data-search="{{.Label}} {{.Symbol}} {{.Chain}} {{.Token}}">{{.Label}}</option>
@@ -337,7 +337,7 @@
 
           <label class="grid gap-1.5">
             <span class="text-xs font-black uppercase tracking-[0.06em] text-muted">Tutar <span class="text-red-500">*</span></span>
-            <input class="min-h-11 rounded-2xl border border-line bg-wash px-4 text-sm font-semibold text-ink outline-none focus:border-accent focus:bg-white focus:ring-4 focus:ring-pink-50" name="amount" inputmode="decimal" type="text" placeholder="Örn. 100 veya 0.25" required>
+            <input class="min-h-11 rounded-2xl border border-line bg-wash px-4 text-sm font-semibold text-ink outline-none focus:border-accent focus:bg-white focus:ring-4 focus:ring-accentSoft" name="amount" inputmode="decimal" type="text" placeholder="Örn. 100 veya 0.25" required>
           </label>
 
           <button class="inline-flex min-h-11 items-center justify-center rounded-full bg-accent px-6 text-sm font-extrabold text-white shadow-glow hover:bg-accentHover" type="submit">Test deposit oluştur ve webhook gönder</button>
@@ -1015,15 +1015,15 @@
       <form class="flex flex-wrap items-end gap-2" method="get" action="/admin/deposits">
         <label class="grid gap-1">
           <span class="text-[10px] font-black uppercase tracking-[0.06em] text-muted">From adresi</span>
-          <input class="min-h-9 w-48 rounded-xl border border-line bg-wash px-3 text-xs font-semibold text-ink outline-none focus:border-accent focus:ring-2 focus:ring-pink-100" name="from" type="text" value="{{.AdminDepositFromFilter}}" placeholder="0x... veya adres">
+          <input class="min-h-9 w-48 rounded-xl border border-line bg-wash px-3 text-xs font-semibold text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accentSoft" name="from" type="text" value="{{.AdminDepositFromFilter}}" placeholder="0x... veya adres">
         </label>
         <label class="grid gap-1">
           <span class="text-[10px] font-black uppercase tracking-[0.06em] text-muted">To adresi</span>
-          <input class="min-h-9 w-48 rounded-xl border border-line bg-wash px-3 text-xs font-semibold text-ink outline-none focus:border-accent focus:ring-2 focus:ring-pink-100" name="to" type="text" value="{{.AdminDepositToFilter}}" placeholder="0x... veya adres">
+          <input class="min-h-9 w-48 rounded-xl border border-line bg-wash px-3 text-xs font-semibold text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accentSoft" name="to" type="text" value="{{.AdminDepositToFilter}}" placeholder="0x... veya adres">
         </label>
         <label class="grid gap-1">
           <span class="text-[10px] font-black uppercase tracking-[0.06em] text-muted">TX Hash</span>
-          <input class="min-h-9 w-52 rounded-xl border border-line bg-wash px-3 text-xs font-semibold text-ink outline-none focus:border-accent focus:ring-2 focus:ring-pink-100" name="hash" type="text" value="{{.AdminDepositHashFilter}}" placeholder="0x tam hash">
+          <input class="min-h-9 w-52 rounded-xl border border-line bg-wash px-3 text-xs font-semibold text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accentSoft" name="hash" type="text" value="{{.AdminDepositHashFilter}}" placeholder="0x tam hash">
         </label>
         <label class="grid gap-1">
           <span class="text-[10px] font-black uppercase tracking-[0.06em] text-muted">Limit</span>
@@ -2477,24 +2477,24 @@
           <h3 class="m-0 text-base font-black text-ink">Yeni admin hesabı oluştur</h3>
           <p class="m-0 mt-1 text-xs font-semibold text-muted">Şifreli giriş kullanan admin ilk girişinde Google Authenticator kurulum ekranına yönlendirilir.</p>
         </div>
-        <span class="inline-flex rounded-full bg-[#fff3fc] px-3 py-1 text-xs font-extrabold uppercase tracking-[0.06em] text-accentHover">Yeni</span>
+        <span class="inline-flex rounded-full bg-accentSoft px-3 py-1 text-xs font-extrabold uppercase tracking-[0.06em] text-accentHover">Yeni</span>
       </div>
       <form class="grid gap-4 sm:grid-cols-[1fr_1fr_1fr_160px_auto]" method="post" action="/admin/admins">
         <label class="grid gap-1.5">
           <span class="text-xs font-black uppercase tracking-[0.06em] text-muted">Ad Soyad</span>
-          <input class="min-h-10 rounded-2xl border border-line bg-wash px-3 text-sm font-semibold text-ink outline-none focus:border-accent focus:ring-4 focus:ring-pink-50" name="name" type="text" placeholder="John Doe">
+          <input class="min-h-10 rounded-2xl border border-line bg-wash px-3 text-sm font-semibold text-ink outline-none focus:border-accent focus:ring-4 focus:ring-accentSoft" name="name" type="text" placeholder="John Doe">
         </label>
         <label class="grid gap-1.5">
           <span class="text-xs font-black uppercase tracking-[0.06em] text-muted">E-posta <span class="text-red-500">*</span></span>
-          <input class="min-h-10 rounded-2xl border border-line bg-wash px-3 text-sm font-semibold text-ink outline-none focus:border-accent focus:ring-4 focus:ring-pink-50" name="email" type="email" required placeholder="admin@ornek.com">
+          <input class="min-h-10 rounded-2xl border border-line bg-wash px-3 text-sm font-semibold text-ink outline-none focus:border-accent focus:ring-4 focus:ring-accentSoft" name="email" type="email" required placeholder="admin@ornek.com">
         </label>
         <label class="grid gap-1.5">
           <span class="text-xs font-black uppercase tracking-[0.06em] text-muted">Şifre <span class="text-red-500">*</span></span>
-          <input class="min-h-10 rounded-2xl border border-line bg-wash px-3 text-sm font-semibold text-ink outline-none focus:border-accent focus:ring-4 focus:ring-pink-50" name="password" type="password" required minlength="8" placeholder="En az 8 karakter">
+          <input class="min-h-10 rounded-2xl border border-line bg-wash px-3 text-sm font-semibold text-ink outline-none focus:border-accent focus:ring-4 focus:ring-accentSoft" name="password" type="password" required minlength="8" placeholder="En az 8 karakter">
         </label>
         <label class="grid gap-1.5">
           <span class="text-xs font-black uppercase tracking-[0.06em] text-muted">Rol</span>
-          <select class="min-h-10 rounded-2xl border border-line bg-wash px-3 text-sm font-semibold text-ink outline-none focus:border-accent focus:ring-4 focus:ring-pink-50" name="role">
+          <select class="min-h-10 rounded-2xl border border-line bg-wash px-3 text-sm font-semibold text-ink outline-none focus:border-accent focus:ring-4 focus:ring-accentSoft" name="role">
             <option value="operator">operator</option>
             <option value="security">security</option>
             <option value="viewer">viewer</option>
@@ -2618,7 +2618,7 @@
                 <td class="text-xs font-semibold text-ink">{{.Chain}}</td>
                 <td class="text-xs text-muted">{{.Token}}</td>
                 <td><code class="block max-w-[320px] truncate" title="{{.Address}}">{{.Address}}</code>{{if .Label}}<span class="block text-xs text-muted">{{.Label}}</span>{{end}}</td>
-                <td>{{if .IsActive}}<span class="badge badge-green">Aktif</span>{{else}}<span class="badge badge-gray">Pasif</span>{{end}}</td>
+                <td>{{if not .IsActive}}<span class="badge badge-gray">Pasif</span>{{else if .RequiresAddressReview}}<span class="badge badge-amber">Adres doğrulaması gerekli</span><span class="block text-xs text-muted">EVM dışındaki ağlar için adresi güvenilir kaynaktan özgün harfleriyle yeniden ekleyin.</span>{{else}}<span class="badge badge-green">Aktif</span>{{end}}</td>
                 <td>
                   <form method="post" action="/admin/security/outbound-whitelist/{{.ID}}/toggle" onsubmit="return confirm('Whitelist durumu güncellensin mi?')">
                     <input type="hidden" name="active" value="{{if .IsActive}}false{{else}}true{{end}}">

@@ -73,8 +73,8 @@ func (r *WithdrawalRequestRepo) CountByStatus(ctx context.Context, statuses ...s
 	var rows []row
 	if err := r.db.WithContext(ctx).
 		Model(&models.WithdrawalRequest{}).
-		Select("status, COUNT(*) AS count").
-		Where("status IN ?", statuses).
+		Clauses(project(field("status"), rowCount("count"))).
+		Where(in("status", statuses)).
 		Group("status").
 		Find(&rows).Error; err != nil {
 		return counts, err
@@ -103,9 +103,12 @@ func (r *WithdrawalRequestRepo) Create(ctx context.Context, request *models.With
 	})
 }
 
-func (r *WithdrawalRequestRepo) CreateWithHold(ctx context.Context, request *models.WithdrawalRequest, ledger *LedgerRepo) error {
+func (r *WithdrawalRequestRepo) CreateWithHold(ctx context.Context, request *models.WithdrawalRequest, ledger *LedgerRepo, guards ...OutboundPolicyGuard[models.WithdrawalRequest]) error {
 	if ledger == nil {
 		return ErrLedgerReservationRequired
+	}
+	if request == nil {
+		return gorm.ErrInvalidData
 	}
 	if request.ID == uuid.Nil {
 		request.ID = uuid.New()
@@ -114,6 +117,9 @@ func (r *WithdrawalRequestRepo) CreateWithHold(ctx context.Context, request *mod
 		request.Status = models.WithdrawalStatusPending
 	}
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := runOutboundPolicyGuards(ctx, tx, request.MerchantID, request.Chain, request.Token, *request, guards); err != nil {
+			return err
+		}
 		if err := tx.Create(request).Error; err != nil {
 			return err
 		}
@@ -124,9 +130,12 @@ func (r *WithdrawalRequestRepo) CreateWithHold(ctx context.Context, request *mod
 	})
 }
 
-func (r *WithdrawalRequestRepo) CreateRecoverWithHold(ctx context.Context, request *models.WithdrawalRequest, ledger *LedgerRepo) error {
+func (r *WithdrawalRequestRepo) CreateRecoverWithHold(ctx context.Context, request *models.WithdrawalRequest, ledger *LedgerRepo, guards ...OutboundPolicyGuard[models.WithdrawalRequest]) error {
 	if ledger == nil {
 		return ErrLedgerReservationRequired
+	}
+	if request == nil {
+		return gorm.ErrInvalidData
 	}
 	if request.ID == uuid.Nil {
 		request.ID = uuid.New()
@@ -135,6 +144,9 @@ func (r *WithdrawalRequestRepo) CreateRecoverWithHold(ctx context.Context, reque
 		request.Status = models.WithdrawalStatusPending
 	}
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := runOutboundPolicyGuards(ctx, tx, request.MerchantID, request.Chain, request.Token, *request, guards); err != nil {
+			return err
+		}
 		if err := tx.Create(request).Error; err != nil {
 			return err
 		}
@@ -162,8 +174,8 @@ func (r *WithdrawalRequestRepo) ListByMerchant(ctx context.Context, merchantID u
 	var requests []models.WithdrawalRequest
 	err := r.db.WithContext(ctx).
 		Preload("Wallet").
-		Where("merchant_id = ?", merchantID).
-		Order("created_at DESC").
+		Where(eq("merchant_id", merchantID)).
+		Order(desc("created_at")).
 		Limit(limit).
 		Find(&requests).Error
 	return requests, err
@@ -177,13 +189,13 @@ func (r *WithdrawalRequestRepo) ListByMerchantPage(ctx context.Context, merchant
 		limit = 20
 	}
 	var total int64
-	if err := r.db.WithContext(ctx).Model(&models.WithdrawalRequest{}).Where("merchant_id = ?", merchantID).Count(&total).Error; err != nil {
+	if err := r.db.WithContext(ctx).Model(&models.WithdrawalRequest{}).Where(eq("merchant_id", merchantID)).Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	var requests []models.WithdrawalRequest
 	err := r.db.WithContext(ctx).
-		Where("merchant_id = ?", merchantID).
-		Order("created_at DESC").
+		Where(eq("merchant_id", merchantID)).
+		Order(desc("created_at")).
 		Limit(limit).Offset((page - 1) * limit).
 		Find(&requests).Error
 	return requests, total, err
@@ -196,14 +208,14 @@ func (r *WithdrawalRequestRepo) ListByDomainPage(ctx context.Context, merchantID
 	if limit < 1 || limit > 200 {
 		limit = 20
 	}
-	base := r.db.WithContext(ctx).Where("merchant_id = ? AND domain_id = ?", merchantID, domainID)
+	base := r.db.WithContext(ctx).Where(clause.And(eq("merchant_id", merchantID), eq("domain_id", domainID)))
 	var total int64
 	if err := base.Model(&models.WithdrawalRequest{}).Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	var requests []models.WithdrawalRequest
 	err := base.
-		Order("created_at DESC").
+		Order(desc("created_at")).
 		Limit(limit).Offset((page - 1) * limit).
 		Find(&requests).Error
 	return requests, total, err
@@ -213,9 +225,9 @@ func (r *WithdrawalRequestRepo) List(ctx context.Context, status string, limit i
 	if limit <= 0 || limit > 200 {
 		limit = 100
 	}
-	query := r.db.WithContext(ctx).Preload("Merchant").Preload("Wallet").Order("created_at DESC").Limit(limit)
+	query := r.db.WithContext(ctx).Preload("Merchant").Preload("Wallet").Order(desc("created_at")).Limit(limit)
 	if status != "" {
-		query = query.Where("status = ?", status)
+		query = query.Where(eq("status", status))
 	}
 	var requests []models.WithdrawalRequest
 	err := query.Find(&requests).Error
@@ -233,7 +245,7 @@ func (r *WithdrawalRequestRepo) ListPage(ctx context.Context, page, limit int, s
 	var total int64
 	countQuery := r.db.WithContext(ctx).Model(&models.WithdrawalRequest{})
 	if status != "" {
-		countQuery = countQuery.Where("status = ?", status)
+		countQuery = countQuery.Where(eq("status", status))
 	}
 	if err := countQuery.Count(&total).Error; err != nil {
 		return nil, 0, err
@@ -241,9 +253,9 @@ func (r *WithdrawalRequestRepo) ListPage(ctx context.Context, page, limit int, s
 	var requests []models.WithdrawalRequest
 	query := r.db.WithContext(ctx).Preload("Merchant").Preload("Wallet")
 	if status != "" {
-		query = query.Where("status = ?", status)
+		query = query.Where(eq("status", status))
 	}
-	err := query.Order("created_at DESC").Limit(limit).Offset((page - 1) * limit).Find(&requests).Error
+	err := query.Order(desc("created_at")).Limit(limit).Offset((page - 1) * limit).Find(&requests).Error
 	return requests, total, err
 }
 
@@ -254,9 +266,9 @@ func (r *WithdrawalRequestRepo) ListProcessingWithTxHash(ctx context.Context, li
 	var requests []models.WithdrawalRequest
 	err := r.db.WithContext(ctx).
 		Preload("Merchant").Preload("Wallet").
-		Where("status = ?", models.WithdrawalStatusProcessing).
-		Where("tx_hash <> ''").
-		Order("updated_at ASC").
+		Where(eq("status", models.WithdrawalStatusProcessing)).
+		Where(ne("tx_hash", "")).
+		Order(asc("updated_at")).
 		Limit(limit).
 		Find(&requests).Error
 	return requests, err
@@ -264,7 +276,7 @@ func (r *WithdrawalRequestRepo) ListProcessingWithTxHash(ctx context.Context, li
 
 func (r *WithdrawalRequestRepo) Find(ctx context.Context, id uuid.UUID) (*models.WithdrawalRequest, error) {
 	var request models.WithdrawalRequest
-	err := r.db.WithContext(ctx).Preload("Merchant").Preload("Wallet").First(&request, "id = ?", id).Error
+	err := r.db.WithContext(ctx).Preload("Merchant").Preload("Wallet").First(&request, eq("id", id)).Error
 	if err != nil {
 		return nil, err
 	}
@@ -276,7 +288,7 @@ func (r *WithdrawalRequestRepo) FindByDomain(ctx context.Context, merchantID, do
 	err := r.db.WithContext(ctx).
 		Preload("Merchant").
 		Preload("Wallet").
-		Where("merchant_id = ? AND domain_id = ? AND id = ?", merchantID, domainID, id).
+		Where(clause.And(eq("merchant_id", merchantID), eq("domain_id", domainID), eq("id", id))).
 		First(&request).Error
 	if err != nil {
 		return nil, err
@@ -293,8 +305,8 @@ func (r *WithdrawalRequestRepo) FindByDomainIdempotencyKey(ctx context.Context, 
 	err := r.db.WithContext(ctx).
 		Preload("Merchant").
 		Preload("Wallet").
-		Where("merchant_id = ? AND domain_id = ? AND idempotency_key = ?", merchantID, domainID, key).
-		Order("created_at DESC").
+		Where(clause.And(eq("merchant_id", merchantID), eq("domain_id", domainID), eq("idempotency_key", key))).
+		Order(desc("created_at")).
 		First(&request).Error
 	if err != nil {
 		return nil, err
@@ -302,47 +314,10 @@ func (r *WithdrawalRequestRepo) FindByDomainIdempotencyKey(ctx context.Context, 
 	return &request, nil
 }
 
-func (r *WithdrawalRequestRepo) SumActiveAmountRawByMerchantSince(ctx context.Context, merchantID uuid.UUID, chain string, token *string, symbol string, since time.Time) (*big.Int, error) {
-	type amountRow struct {
-		AmountRaw string
-	}
-	query := r.db.WithContext(ctx).
-		Model(&models.WithdrawalRequest{}).
-		Select("amount_raw").
-		Where("merchant_id = ? AND created_at >= ? AND status IN ?", merchantID, since, []string{
-			models.WithdrawalStatusPending,
-			models.WithdrawalStatusProcessing,
-			models.WithdrawalStatusApproved,
-			models.WithdrawalStatusFinalized,
-		}).
-		Where("LOWER(chain) = ?", strings.ToLower(strings.TrimSpace(chain)))
-
-	tokenValue := ""
-	if token != nil {
-		tokenValue = strings.TrimSpace(*token)
-	}
-	if tokenValue != "" {
-		query = query.Where("LOWER(COALESCE(token, '')) = ?", strings.ToLower(tokenValue))
-	} else {
-		query = query.Where("COALESCE(token, '') = ''")
-		if strings.TrimSpace(symbol) != "" {
-			query = query.Where("UPPER(symbol) = ?", strings.ToUpper(strings.TrimSpace(symbol)))
-		}
-	}
-
-	var rows []amountRow
-	if err := query.Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	total := big.NewInt(0)
-	for _, row := range rows {
-		value, ok := new(big.Int).SetString(strings.TrimSpace(row.AmountRaw), 10)
-		if !ok || value.Sign() < 0 {
-			return nil, gorm.ErrInvalidData
-		}
-		total.Add(total, value)
-	}
-	return total, nil
+func (r *WithdrawalRequestRepo) SumActiveAmountRawByMerchantSince(ctx context.Context, merchantID uuid.UUID, chain string, token *string, symbol string, since time.Time, excludeIDs ...uuid.UUID) (*big.Int, error) {
+	return sumOutboundVelocity(ctx, r.db, &models.WithdrawalRequest{}, []string{
+		models.WithdrawalStatusPending, models.WithdrawalStatusProcessing, models.WithdrawalStatusApproved, models.WithdrawalStatusFinalized,
+	}, merchantID, chain, token, symbol, since, excludeIDs)
 }
 
 func (r *WithdrawalRequestRepo) RecordBroadcast(ctx context.Context, id uuid.UUID, reviewedBy string, txHash string) error {
@@ -354,11 +329,11 @@ func (r *WithdrawalRequestRepo) RecordBroadcast(ctx context.Context, id uuid.UUI
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var request models.WithdrawalRequest
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&request, "id = ? AND status = ?", id, models.WithdrawalStatusProcessing).Error; err != nil {
+			First(&request, clause.And(eq("id", id), eq("status", models.WithdrawalStatusProcessing))).Error; err != nil {
 			return err
 		}
 		result := tx.Model(&models.WithdrawalRequest{}).
-			Where("id = ? AND status = ?", id, models.WithdrawalStatusProcessing).
+			Where(clause.And(eq("id", id), eq("status", models.WithdrawalStatusProcessing))).
 			Updates(map[string]any{
 				"reviewed_by":    reviewedBy,
 				"reviewed_at":    &now,
@@ -390,7 +365,7 @@ func (r *WithdrawalRequestRepo) FinalizeProcessingWithLedger(ctx context.Context
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var request models.WithdrawalRequest
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
-			First(&request, "id = ? AND status = ? AND tx_hash <> ''", id, models.WithdrawalStatusProcessing).Error; err != nil {
+			First(&request, clause.And(eq("id", id), eq("status", models.WithdrawalStatusProcessing), ne("tx_hash", ""))).Error; err != nil {
 			return err
 		}
 		if err := NewLedgerRepo(tx).PostWithdrawalDebitWithDB(ctx, tx, request, request.TxHash); err != nil {
@@ -398,7 +373,7 @@ func (r *WithdrawalRequestRepo) FinalizeProcessingWithLedger(ctx context.Context
 		}
 		now := time.Now()
 		result := tx.Model(&models.WithdrawalRequest{}).
-			Where("id = ? AND status = ?", id, models.WithdrawalStatusProcessing).
+			Where(clause.And(eq("id", id), eq("status", models.WithdrawalStatusProcessing))).
 			Updates(map[string]any{
 				"status":       models.WithdrawalStatusFinalized,
 				"reviewed_at":  &now,
@@ -430,11 +405,11 @@ func (r *WithdrawalRequestRepo) MarkApproved(ctx context.Context, id uuid.UUID, 
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var request models.WithdrawalRequest
 		statuses := []string{models.WithdrawalStatusPending, models.WithdrawalStatusProcessing}
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&request, "id = ? AND status IN ?", id, statuses).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&request, clause.And(eq("id", id), in("status", statuses))).Error; err != nil {
 			return err
 		}
 		result := tx.Model(&models.WithdrawalRequest{}).
-			Where("id = ? AND status IN ?", id, statuses).
+			Where(clause.And(eq("id", id), in("status", statuses))).
 			Updates(map[string]any{
 				"status":         models.WithdrawalStatusFinalized,
 				"reviewed_by":    reviewedBy,
@@ -468,11 +443,11 @@ func (r *WithdrawalRequestRepo) MarkRejected(ctx context.Context, id uuid.UUID, 
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var request models.WithdrawalRequest
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&request, "id = ? AND status = ?", id, models.WithdrawalStatusPending).Error; err != nil {
+			First(&request, clause.And(eq("id", id), eq("status", models.WithdrawalStatusPending))).Error; err != nil {
 			return err
 		}
 		result := tx.Model(&models.WithdrawalRequest{}).
-			Where("id = ? AND status = ?", id, models.WithdrawalStatusPending).
+			Where(clause.And(eq("id", id), eq("status", models.WithdrawalStatusPending))).
 			Updates(map[string]any{
 				"status":      models.WithdrawalStatusRejected,
 				"reviewed_by": reviewedBy,
@@ -503,11 +478,11 @@ func (r *WithdrawalRequestRepo) MarkFailed(ctx context.Context, id uuid.UUID, re
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var request models.WithdrawalRequest
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&request, "id = ? AND status IN ?", id, []string{models.WithdrawalStatusPending, models.WithdrawalStatusProcessing}).Error; err != nil {
+			First(&request, clause.And(eq("id", id), in("status", []string{models.WithdrawalStatusPending, models.WithdrawalStatusProcessing}))).Error; err != nil {
 			return err
 		}
 		result := tx.Model(&models.WithdrawalRequest{}).
-			Where("id = ? AND status IN ?", id, []string{models.WithdrawalStatusPending, models.WithdrawalStatusProcessing}).
+			Where(clause.And(eq("id", id), in("status", []string{models.WithdrawalStatusPending, models.WithdrawalStatusProcessing}))).
 			Updates(map[string]any{
 				"status":      models.WithdrawalStatusFailed,
 				"reviewed_by": reviewedBy,
@@ -543,11 +518,11 @@ func (r *WithdrawalRequestRepo) MarkFailedFinalWithLedgerRelease(ctx context.Con
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var request models.WithdrawalRequest
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
-			First(&request, "id = ? AND status = ? AND tx_hash <> ''", id, models.WithdrawalStatusProcessing).Error; err != nil {
+			First(&request, clause.And(eq("id", id), eq("status", models.WithdrawalStatusProcessing), ne("tx_hash", ""))).Error; err != nil {
 			return err
 		}
 		result := tx.Model(&models.WithdrawalRequest{}).
-			Where("id = ? AND status = ?", id, models.WithdrawalStatusProcessing).
+			Where(clause.And(eq("id", id), eq("status", models.WithdrawalStatusProcessing))).
 			Updates(map[string]any{
 				"status":       models.WithdrawalStatusFailed,
 				"reviewed_by":  reviewedBy,
@@ -577,7 +552,7 @@ func (r *WithdrawalRequestRepo) MarkFailedFinalWithLedgerRelease(ctx context.Con
 
 func (r *WithdrawalRequestRepo) SetProcessingError(ctx context.Context, id uuid.UUID, errText string) error {
 	result := r.db.WithContext(ctx).Model(&models.WithdrawalRequest{}).
-		Where("id = ? AND status = ?", id, models.WithdrawalStatusProcessing).
+		Where(clause.And(eq("id", id), eq("status", models.WithdrawalStatusProcessing))).
 		Update("error", errText)
 	if result.Error != nil {
 		return result.Error
@@ -594,7 +569,7 @@ func (r *WithdrawalRequestRepo) LockPending(ctx context.Context, id uuid.UUID) (
 		Clauses(clause.Locking{Strength: "UPDATE"}).
 		Preload("Merchant").
 		Preload("Wallet").
-		First(&request, "id = ? AND status = ?", id, models.WithdrawalStatusPending).Error
+		First(&request, clause.And(eq("id", id), eq("status", models.WithdrawalStatusPending))).Error
 	if err != nil {
 		return nil, err
 	}
@@ -614,18 +589,18 @@ func (r *WithdrawalRequestRepo) ApproveWithTransfer(ctx context.Context, id uuid
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Preload("Merchant").
 			Preload("Wallet").
-			First(&request, "id = ? AND status = ?", id, models.WithdrawalStatusPending).Error; err != nil {
+			First(&request, clause.And(eq("id", id), eq("status", models.WithdrawalStatusPending))).Error; err != nil {
 			return err
 		}
 
 		lockKey := withdrawalWalletChainLockKey(request.WalletID, request.Chain)
-		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", lockKey).Error; err != nil {
+		if err := lockTransactionKey(ctx, tx, lockKey); err != nil {
 			return err
 		}
 
 		var activeCount int64
 		if err := tx.Model(&models.WithdrawalRequest{}).
-			Where("wallet_id = ? AND chain = ? AND status = ? AND id <> ?", request.WalletID, request.Chain, models.WithdrawalStatusProcessing, request.ID).
+			Where(clause.And(eq("wallet_id", request.WalletID), eq("chain", request.Chain), eq("status", models.WithdrawalStatusProcessing), ne("id", request.ID))).
 			Count(&activeCount).Error; err != nil {
 			return err
 		}
@@ -638,7 +613,7 @@ func (r *WithdrawalRequestRepo) ApproveWithTransfer(ctx context.Context, id uuid
 
 		now := time.Now()
 		result := tx.Model(&models.WithdrawalRequest{}).
-			Where("id = ? AND status = ?", id, models.WithdrawalStatusPending).
+			Where(clause.And(eq("id", id), eq("status", models.WithdrawalStatusPending))).
 			Updates(map[string]any{
 				"status":      models.WithdrawalStatusProcessing,
 				"reviewed_by": reviewedBy,
@@ -703,7 +678,7 @@ func (r *WithdrawalRequestRepo) ApproveWithTransfer(ctx context.Context, id uuid
 	return &request, nil
 }
 
-func (r *WithdrawalRequestRepo) ApproveForOutbound(ctx context.Context, id uuid.UUID, reviewedBy string, ledger *LedgerRepo, outbound *OutboundTransactionRepo) (*models.WithdrawalRequest, *models.OutboundTransaction, error) {
+func (r *WithdrawalRequestRepo) ApproveForOutbound(ctx context.Context, id uuid.UUID, reviewedBy string, ledger *LedgerRepo, outbound *OutboundTransactionRepo, guards ...OutboundPolicyGuard[models.WithdrawalRequest]) (*models.WithdrawalRequest, *models.OutboundTransaction, error) {
 	if ledger == nil {
 		return nil, nil, ErrLedgerReservationRequired
 	}
@@ -717,18 +692,21 @@ func (r *WithdrawalRequestRepo) ApproveForOutbound(ctx context.Context, id uuid.
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Preload("Merchant").
 			Preload("Wallet").
-			First(&request, "id = ? AND status = ?", id, models.WithdrawalStatusPending).Error; err != nil {
+			First(&request, clause.And(eq("id", id), eq("status", models.WithdrawalStatusPending))).Error; err != nil {
 			return err
 		}
 
+		if err := runOutboundPolicyGuards(ctx, tx, request.MerchantID, request.Chain, request.Token, request, guards); err != nil {
+			return err
+		}
 		lockKey := withdrawalWalletChainLockKey(request.WalletID, request.Chain)
-		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", lockKey).Error; err != nil {
+		if err := lockTransactionKey(ctx, tx, lockKey); err != nil {
 			return err
 		}
 
 		var activeCount int64
 		if err := tx.Model(&models.WithdrawalRequest{}).
-			Where("wallet_id = ? AND chain = ? AND status = ? AND id <> ?", request.WalletID, request.Chain, models.WithdrawalStatusProcessing, request.ID).
+			Where(clause.And(eq("wallet_id", request.WalletID), eq("chain", request.Chain), eq("status", models.WithdrawalStatusProcessing), ne("id", request.ID))).
 			Count(&activeCount).Error; err != nil {
 			return err
 		}
@@ -741,7 +719,7 @@ func (r *WithdrawalRequestRepo) ApproveForOutbound(ctx context.Context, id uuid.
 
 		now := time.Now()
 		result := tx.Model(&models.WithdrawalRequest{}).
-			Where("id = ? AND status = ?", id, models.WithdrawalStatusPending).
+			Where(clause.And(eq("id", id), eq("status", models.WithdrawalStatusPending))).
 			Updates(map[string]any{
 				"status":      models.WithdrawalStatusProcessing,
 				"reviewed_by": reviewedBy,

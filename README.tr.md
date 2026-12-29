@@ -8,6 +8,14 @@ Proje sadece bir checkout sayfası değildir. Hosted checkout, static deposit ad
 
 Kapsadığı ana arama niyetleri: `crypto payment gateway`, `multi-chain payment gateway`, `cryptocurrency payment processor`, `wallet provider API`, `merchant crypto checkout`, `static deposit address`, `blockchain payment gateway`, `HMAC webhook payment API`, `Go payment gateway`, `PostgreSQL ledger reconciliation`.
 
+[Altı kripto ödeme sisteminin karşılaştırması ve Gateway bulguları](docs/audits/kripto-odeme-karsilastirmasi.md) · [Entegrasyon kılavuzu](docs/integration-guide.md) · [Veritabanı bakım adımları](docs/production-migration-discipline.md)
+
+## Bu sürüme geçiş
+
+Eski sürümü durdurduktan sonra [şema ve bakiye bakım adımlarını](docs/production-migration-discipline.md) uygulayın. EVM dışı çekim adreslerini ve token kimliklerini, genel izinler dahil, orijinal kaynaktan doğrulayıp yeniden girin. Eski kaydı aktif yapmak tek başına yeterli olmaz.
+
+Eski `/merchant.create` işlemi parolaları küçük harfe dönüştürüyordu. Bu şekilde oluşturulmuş hesaplarda kayıtlı küçük harfli biçimle giriş yapıp parolayı yenileyin veya parola sıfırlayın. Yeni girişler büyük ve küçük harflere duyarlıdır. Geliştirmede ilk yönetici için oluşturulan `.bootstrap_admin_password` dosyasının üzerine yazılmaz. Yeni, boş bir veritabanında önceki kurulumun parola dosyası varsa `ADMIN_PASSWORD` belirleyin.
+
 ## Bu Proje Ne Yapar?
 
 Gateway, merchant ve wallet ekiplerinin kripto para ödeme altyapısını sıfırdan kurmak zorunda kalmadan kontrollü şekilde canlıya çıkabilmesi için tasarlanmıştır:
@@ -547,6 +555,10 @@ Payment endpoint'leri:
 
 - `POST /api/v1/payment/create`
 - `POST /api/v1/payment/white-label`
+- `POST /api/v1/payment/link/create`
+- `GET /api/v1/payment/links`
+- `POST /api/v1/payment/link/deactivate`
+- `POST /api/v1/payment/cancel`
 - `POST /api/v1/payment/static-address`
 - `GET /api/v1/payment/static-addresses`
 - `GET /api/v1/payment/info`
@@ -554,6 +566,10 @@ Payment endpoint'leri:
 - `GET /api/v1/payment/statistics`
 - `GET /api/v1/payment/currencies`
 - `GET /api/v1/payment/status-table`
+- `GET /api/v1/webhook/deliveries`
+- `POST /api/v1/webhook/replay`
+
+Geçmişte tarih, sipariş, kullanıcı, ağ, varlık ve durum filtreleri kullanılabilir. `format=csv` ile geçerli sayfayı indirebilirsiniz. İmzalı iptal için `payment:cancel`, bildirim tekrarı için `webhook:manage` izni gerekir.
 
 Payout endpoint'leri:
 

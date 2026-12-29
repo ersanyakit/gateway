@@ -16,18 +16,28 @@ func TestMigrationArtifactsUseGORMModels(t *testing.T) {
 	if err != nil {
 		t.Fatalf("latest id: %v", err)
 	}
-	if latest != "202607180014_canonical_block_money_event_sequence_invariants" {
-		t.Fatalf("latest id = %q, want canonical block and money-event sequence migration", latest)
+	if latest != "202612290015_outbound_whitelist_address_case" {
+		t.Fatalf("latest id = %q, want whitelist address case migration", latest)
 	}
 
 	artifacts := Artifacts()
-	modelTypes := map[reflect.Type]bool{}
-	for _, model := range artifacts[len(artifacts)-1].Models {
-		modelTypes[reflect.TypeOf(model)] = true
-	}
-	for _, want := range []any{&models.Block{}, &models.MoneyEventOutbox{}, &models.WebhookDelivery{}, &models.NetworkOperationalState{}} {
-		if !modelTypes[reflect.TypeOf(want)] {
-			t.Fatalf("latest migration artifact missing model %T", want)
+	for id, expected := range map[string][]any{
+		canonicalBlockMoneyEventSequenceMigrationID: {&models.Block{}, &models.MoneyEventOutbox{}, &models.WebhookDelivery{}, &models.NetworkOperationalState{}},
+		latest: {&models.OutboundAddressWhitelist{}},
+	} {
+		modelTypes := map[reflect.Type]bool{}
+		for _, artifact := range artifacts {
+			if artifact.ID != id {
+				continue
+			}
+			for _, model := range artifact.Models {
+				modelTypes[reflect.TypeOf(model)] = true
+			}
+		}
+		for _, want := range expected {
+			if !modelTypes[reflect.TypeOf(want)] {
+				t.Fatalf("migration %s missing model %T", id, want)
+			}
 		}
 	}
 }
@@ -35,14 +45,14 @@ func TestMigrationArtifactsUseGORMModels(t *testing.T) {
 func TestCanonicalBlockMigrationGatesAffectedNetworksBeforeReconciliation(t *testing.T) {
 	steps := canonicalBlockMoneyEventSequencePreflight()
 	position := make(map[string]int, len(steps))
-	byName := make(map[string]SQLStep, len(steps))
+	byName := make(map[string]GORMStep, len(steps))
 	for index, step := range steps {
 		position[step.Name] = index
 		byName[step.Name] = step
 	}
 
 	ensure, ok := byName["ensure_network_operational_state_gate_schema"]
-	if !ok || !strings.Contains(strings.Join(ensure.Statements, "\n"), "CREATE TABLE IF NOT EXISTS network_operational_states") {
+	if !ok || ensure.Apply == nil {
 		t.Fatal("canonical migration must safely create the durable gate table before AutoMigrate")
 	}
 	gate, ok := byName["gate_ambiguous_chains_for_authoritative_replay"]
@@ -55,39 +65,33 @@ func TestCanonicalBlockMigrationGatesAffectedNetworksBeforeReconciliation(t *tes
 	if strings.Join(gate.RequiredTables, ",") != "blocks,network_operational_states" {
 		t.Fatalf("gate required tables = %v, want blocks and network_operational_states", gate.RequiredTables)
 	}
-	gateSQL := strings.Join(gate.Statements, "\n")
+	if gate.Apply == nil || position[ensure.Name] >= position[gate.Name] {
+		t.Fatal("the safety gate must be available before enforcing maintenance")
+	}
 	for _, token := range []string{
-		"LOCK TABLE network_operational_states",
-		"HAVING COUNT(*) > 1",
-		"'maintenance'",
 		canonicalBlockMoneyEventSequenceMigrationID,
 		"authoritative scanner replay",
 		"money-state reconciliation",
 		"operator must acknowledge",
-		"'" + canonicalBlockMaintenanceUpdatedBy + "'",
-		"ON CONFLICT (chain_id) DO UPDATE",
 	} {
-		if !strings.Contains(gateSQL, token) {
-			t.Fatalf("maintenance gate SQL missing %q", token)
+		if !strings.Contains(canonicalBlockMaintenanceReason, token) {
+			t.Fatalf("maintenance gate reason missing %q", token)
 		}
-	}
-	if strings.Contains(gateSQL, "mode = 'active'") {
-		t.Fatal("canonical migration must never automatically reactivate a gated network")
 	}
 }
 
 func TestMigrationArtifactsValidatePreAutoMigrateSteps(t *testing.T) {
 	artifact := Artifacts()[len(Artifacts())-1]
-	artifact.PreAutoMigrate = []SQLStep{{
-		Name:           "missing_sql",
+	artifact.PreAutoMigrate = []GORMStep{{
+		Name:           "missing_action",
 		Dialect:        "postgres",
 		RequiredTables: []string{"blocks"},
 	}}
 	if err := ValidateArtifacts([]Artifact{artifact}); err == nil {
-		t.Fatal("pre-auto-migrate step without SQL should be invalid")
+		t.Fatal("pre-auto-migrate step without a GORM action should be invalid")
 	}
 
-	artifact = Artifacts()[len(Artifacts())-1]
+	artifact.PreAutoMigrate = canonicalBlockMoneyEventSequencePreflight()
 	artifact.PreAutoMigrate[0].RequiredTables = []string{""}
 	if err := ValidateArtifacts([]Artifact{artifact}); err == nil {
 		t.Fatal("pre-auto-migrate step with blank required table should be invalid")

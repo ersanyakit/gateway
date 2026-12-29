@@ -1,0 +1,39 @@
+/* Keep the wave on the control. No extra child nodes or overflow clipping
+   that might interfere with copy buttons, badges or popovers. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-gw-held] { box-shadow: none !important; }
+  [data-gw-inline] { display: inline-block; }
+  [data-gw-wave="static"] { position: relative; }
+
+  [data-gw-wave]::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    border-radius: inherit;
+    background: currentColor;
+    opacity: 0;
+    animation: gw-press-wave 700ms ease-out;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and (max-width: 1023px),
+       (prefers-reduced-motion: no-preference) and (pointer: coarse) {
+  [data-gw-wave]::before {
+    --gw-start: 12%;
+    animation-duration: 400ms;
+  }
+}
+
+@keyframes gw-press-wave {
+  from {
+    clip-path: circle(var(--gw-start, 0%) at var(--gw-point));
+    opacity: .12;
+  }
+  35% { opacity: .12; }
+  to {
+    clip-path: circle(var(--gw-radius) at var(--gw-point));
+    opacity: 0;
+  }
+}

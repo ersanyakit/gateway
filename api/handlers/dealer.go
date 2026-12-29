@@ -36,6 +36,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
@@ -542,15 +543,16 @@ type DealerOutboundPolicyView struct {
 }
 
 type DealerOutboundWhitelistView struct {
-	ID        string
-	Scope     string
-	Chain     string
-	Token     string
-	Address   string
-	Label     string
-	IsActive  bool
-	UpdatedBy string
-	UpdatedAt string
+	RequiresAddressReview bool
+	ID                    string
+	Scope                 string
+	Chain                 string
+	Token                 string
+	Address               string
+	Label                 string
+	IsActive              bool
+	UpdatedBy             string
+	UpdatedAt             string
 }
 
 type DealerPageURL struct {
@@ -1709,6 +1711,9 @@ func parseDealerProductForm(c fiber.Ctx, deps DealerDeps, merchant *models.Merch
 	form.language = normalizeLanguage(c.FormValue("language"))
 	form.successURL = strings.TrimSpace(c.FormValue("success_url"))
 	form.cancelURL = strings.TrimSpace(c.FormValue("cancel_url"))
+	if !types.ValidCheckoutReturnURL(form.successURL) || !types.ValidCheckoutReturnURL(form.cancelURL) {
+		return form, errors.New("Geçersiz ödeme dönüş adresi.")
+	}
 	form.x402Enabled = parseBooleanFormValue(c.FormValue("x402_enabled"))
 	form.logoURL = strings.TrimSpace(c.FormValue("logo_url"))
 	defaultAsset := strings.TrimSpace(c.FormValue("default_asset"))
@@ -1827,6 +1832,9 @@ func HandleDealerInvoiceCreate(deps DealerDeps) fiber.Handler {
 		var selection *paymentCreateAssetSelection
 		if params.ChainID != nil {
 			selection, err = preparePaymentCreateAssetSelection(c.Context(), deps.AssetRegistry, deps.PriceOracle, params, expiresAt, now)
+			if errors.Is(err, errCheckoutPriceUnavailable) {
+				return redirectWithError(c, merchantDashboardLinksURL, checkoutPriceUnavailableMessage("tr"))
+			}
 			if err != nil {
 				return redirectWithError(c, merchantDashboardLinksURL, "Asset seçilemedi: "+err.Error())
 			}
@@ -1861,14 +1869,9 @@ func HandleDealerInvoiceCreate(deps DealerDeps) fiber.Handler {
 			Status:     models.PaymentStatusPending,
 			ExpiresAt:  &expiresAt,
 		}
-		if err := deps.PaymentRepo.Create(c.Context(), session); err != nil {
+		if err := persistCheckout(c.Context(), deps.PaymentRepo, nil, session, *wallet, selection, nil); err != nil {
 			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "invoice.create", "failed", "payment", orderID, err.Error())
 			return redirectWithError(c, merchantDashboardLinksURL, "Invoice oluşturulamadı: "+err.Error())
-		}
-		if selection != nil {
-			if _, selectionErr := applyPaymentCreateAssetSelection(c.Context(), deps.PaymentRepo, session, *wallet, selection); selectionErr != nil {
-				return redirectWithError(c, merchantDashboardLinksURL, "Asset seçilemedi: "+selectionErr.Error())
-			}
 		}
 
 		checkoutURL := baseURL(c) + "/checkout/" + session.SessionToken
@@ -1902,6 +1905,9 @@ func HandlePaymentLink(deps DealerDeps) fiber.Handler {
 
 		orderID := "plink-" + product.ID.String() + "-" + uuid.NewString()
 		userID := valueOrDefault(stringPtr(strings.TrimSpace(c.Query("user_id"))), "guest")
+		if !utf8.ValidString(userID) || utf8.RuneCountInString(userID) > 128 || strings.ContainsRune(userID, 0) {
+			return renderPaymentLinkError(c, "Kullanıcı kimliği geçersiz.")
+		}
 		merchantID := product.MerchantID.String()
 		domainID := product.DomainID.String()
 		productID := product.ID.String()
@@ -1929,6 +1935,14 @@ func HandlePaymentLink(deps DealerDeps) fiber.Handler {
 				Token:    optionalStringPtr(valueOrDefault(product.DefaultToken, "")),
 			}
 			selection, err = preparePaymentCreateAssetSelection(c.Context(), deps.AssetRegistry, deps.PriceOracle, params, expiresAtValue(expiresAt), now)
+			if errors.Is(err, errCheckoutPriceUnavailable) {
+				title := "Kur alınamıyor"
+				if language == "en" {
+					title = "Price unavailable"
+				}
+				return c.Status(fiber.StatusServiceUnavailable).Render("gateway/payment_result",
+					checkoutPaymentResultViewData(c, language, deps.AssetRegistry, checkoutResultBrand{}, nil, title, checkoutPriceUnavailableMessage(language), "error", "error"))
+			}
 			if err != nil {
 				return renderPaymentLinkError(c, "Varsayılan asset seçilemedi: "+err.Error())
 			}
@@ -1961,14 +1975,11 @@ func HandlePaymentLink(deps DealerDeps) fiber.Handler {
 			Status:          models.PaymentStatusPending,
 			ExpiresAt:       expiresAt,
 		}
-		if err := deps.PaymentRepo.Create(c.Context(), session); err != nil {
-			return renderPaymentLinkError(c, "Checkout oluşturulamadı: "+err.Error())
+		if err := persistCheckout(c.Context(), deps.PaymentRepo, nil, session, *wallet, selection, nil); err != nil {
+			log.Printf("payment link checkout failed product=%s error=%v", product.ID, err)
+			return renderPaymentLinkError(c, "Checkout oluşturulamadı.")
 		}
-		if selection != nil {
-			if _, selectionErr := applyPaymentCreateAssetSelection(c.Context(), deps.PaymentRepo, session, *wallet, selection); selectionErr != nil {
-				return renderPaymentLinkError(c, "Varsayılan asset seçilemedi: "+selectionErr.Error())
-			}
-		}
+
 		return c.Redirect().To("/checkout/" + session.SessionToken + "?lang=" + url.QueryEscape(language))
 	}
 }
@@ -2136,7 +2147,7 @@ func HandleDealerWithdrawalCreate(deps DealerDeps) fiber.Handler {
 			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "withdrawal.create", "failed", "withdrawal", request.ID.String(), err.Error())
 			return redirectWithError(c, "/merchant/dashboard/withdrawals", err.Error())
 		}
-		if err := deps.WithdrawalRepo.CreateWithHold(c.Context(), request, deps.LedgerRepo); err != nil {
+		if err := deps.WithdrawalRepo.CreateWithHold(c.Context(), request, deps.LedgerRepo, withdrawalVelocityGuard(deps.OutboundPolicyRepo != nil, false)); err != nil {
 			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "withdrawal.create", "failed", "withdrawal", walletIDRaw, err.Error())
 			return redirectWithError(c, "/merchant/dashboard/withdrawals", "Çekim talebi oluşturulamadı: "+err.Error())
 		}
@@ -3122,15 +3133,16 @@ func dealerOutboundWhitelistViews(rows []models.OutboundAddressWhitelist) []Deal
 			token = *row.Token
 		}
 		views = append(views, DealerOutboundWhitelistView{
-			ID:        row.ID.String(),
-			Scope:     scope,
-			Chain:     emptyDefault(row.Chain, "all"),
-			Token:     token,
-			Address:   row.Address,
-			Label:     row.Label,
-			IsActive:  row.IsActive,
-			UpdatedBy: row.UpdatedBy,
-			UpdatedAt: formatPanelTime(row.UpdatedAt),
+			RequiresAddressReview: !row.CasePreserved && !models.OutboundAddressCaseInsensitive(row.Chain),
+			ID:                    row.ID.String(),
+			Scope:                 scope,
+			Chain:                 emptyDefault(row.Chain, "all"),
+			Token:                 token,
+			Address:               row.Address,
+			Label:                 row.Label,
+			IsActive:              row.IsActive,
+			UpdatedBy:             row.UpdatedBy,
+			UpdatedAt:             formatPanelTime(row.UpdatedAt),
 		})
 	}
 	return views
@@ -3905,14 +3917,14 @@ func HandleAdminRecoverFunds(deps DealerDeps) fiber.Handler {
 			}
 			return redirectWithError(c, recoverURL, err.Error())
 		}
-		if err := deps.WithdrawalRepo.CreateRecoverWithHold(c.Context(), request, deps.LedgerRepo); err != nil {
+		if err := deps.WithdrawalRepo.CreateRecoverWithHold(c.Context(), request, deps.LedgerRepo, withdrawalVelocityGuard(deps.OutboundPolicyRepo != nil, false)); err != nil {
 			if deps.ActivityLogRepo != nil {
 				logDealerActivity(c, deps.ActivityLogRepo, nil, "admin", adminEmail, "admin.recover_funds", "failed", "wallet", walletID, err.Error())
 			}
 			return redirectWithError(c, recoverURL, "Ledger rezervasyonu başarısız: "+err.Error())
 		}
 
-		approvedRequest, outboundTx, err := deps.WithdrawalRepo.ApproveForOutbound(c.Context(), request.ID, adminEmail, deps.LedgerRepo, deps.OutboundRepo)
+		approvedRequest, outboundTx, err := deps.WithdrawalRepo.ApproveForOutbound(c.Context(), request.ID, adminEmail, deps.LedgerRepo, deps.OutboundRepo, withdrawalVelocityGuard(deps.OutboundPolicyRepo != nil, true))
 		if err != nil {
 			if deps.ActivityLogRepo != nil {
 				logDealerActivity(c, deps.ActivityLogRepo, &sourceWallet.MerchantID, "admin", adminEmail, "admin.recover_funds", "failed", "withdrawal", request.ID.String(), err.Error())
@@ -3985,12 +3997,13 @@ func outboundMakerCheckerRequired() bool {
 }
 
 func adminBalanceResultForAddress(results []models.BalanceResult, address string) (models.BalanceResult, bool) {
+	// Only non-EVM chains reach the batch balance path.
 	for _, result := range results {
-		if strings.EqualFold(strings.TrimSpace(result.Address), strings.TrimSpace(address)) {
+		if strings.TrimSpace(result.Address) == strings.TrimSpace(address) {
 			return result, true
 		}
 	}
-	if len(results) == 1 {
+	if len(results) == 1 && strings.TrimSpace(results[0].Address) == "" {
 		return results[0], true
 	}
 	return models.BalanceResult{}, false
@@ -4310,6 +4323,9 @@ func HandleAdminTestPaymentLinkCreate(deps DealerDeps) fiber.Handler {
 			CancelURL:   strings.TrimSpace(c.FormValue("cancel_url")),
 			IsActive:    true,
 		}
+		if !types.ValidCheckoutReturnURL(product.SuccessURL) || !types.ValidCheckoutReturnURL(product.CancelURL) {
+			return redirectWithError(c, "/admin/tests", "Geçersiz ödeme dönüş adresi.")
+		}
 		if err := deps.ProductRepo.Create(c.Context(), product); err != nil {
 			logDealerActivity(c, deps.ActivityLogRepo, &domain.MerchantID, "admin", adminEmail, "test_link.create", "failed", "product", name, err.Error())
 			return redirectWithError(c, "/admin/tests", "Test payment link oluşturulamadı: "+err.Error())
@@ -4581,7 +4597,7 @@ func HandleAdminWithdrawalApprove(deps DealerDeps) fiber.Handler {
 			logDealerActivity(c, deps.ActivityLogRepo, &request.MerchantID, "admin", adminEmail, "withdrawal.approve", "failed", "withdrawal", id.String(), err.Error())
 			return redirectWithError(c, "/admin/withdrawals", err.Error())
 		}
-		approvedRequest, outboundTx, err := deps.WithdrawalRepo.ApproveForOutbound(c.Context(), id, adminEmail, deps.LedgerRepo, deps.OutboundRepo)
+		approvedRequest, outboundTx, err := deps.WithdrawalRepo.ApproveForOutbound(c.Context(), id, adminEmail, deps.LedgerRepo, deps.OutboundRepo, withdrawalVelocityGuard(deps.OutboundPolicyRepo != nil, true))
 		if err != nil {
 			logDealerActivity(c, deps.ActivityLogRepo, &request.MerchantID, "admin", adminEmail, "withdrawal.approve", "failed", "withdrawal", id.String(), err.Error())
 			if approvedRequest != nil && approvedRequest.Status == models.WithdrawalStatusProcessing {
@@ -4722,7 +4738,7 @@ func HandleAdminRefundApprove(deps DealerDeps) fiber.Handler {
 		if err != nil {
 			return redirectWithError(c, "/admin/refunds", "Bayi reserve cüzdanı hazırlanamadı: "+err.Error())
 		}
-		claimedRefund, outboundTx, err := deps.RefundRepo.ClaimPendingWithHoldAndSourceForOutbound(c.Context(), id, adminEmail, *session, *reserveWallet, toAddress, deps.LedgerRepo, deps.OutboundRepo)
+		claimedRefund, outboundTx, err := deps.RefundRepo.ClaimPendingWithHoldAndSourceForOutbound(c.Context(), id, adminEmail, *session, *reserveWallet, toAddress, deps.LedgerRepo, deps.OutboundRepo, refundVelocityGuard(deps.OutboundPolicyRepo != nil, true))
 		if err != nil {
 			logDealerActivity(c, deps.ActivityLogRepo, &refund.MerchantID, "admin", adminEmail, "refund.approve", "failed", "refund", id.String(), err.Error())
 			return redirectWithError(c, "/admin/refunds", "Refund başka bir işlem tarafından alınmış, artık pending değil veya ledger rezervasyonu yapılamadı: "+err.Error())
@@ -6986,7 +7002,7 @@ func adminHeaderStatsFor(ctx context.Context, deps DealerDeps) adminHeaderStats 
 	adminHeaderStatsCache.Unlock()
 
 	var merchantTotal, paymentTotal, depositTotal, withdrawalTotal, walletTotal, activityTotal int64
-	deps.MerchantService.Repo().DB().WithContext(ctx).Model(&models.Merchant{}).Where("deleted_at IS NULL").Count(&merchantTotal)
+	deps.MerchantService.Repo().DB().WithContext(ctx).Model(&models.Merchant{}).Count(&merchantTotal)
 	deps.PaymentRepo.CountAll(ctx, &paymentTotal)
 	deps.TransactionRepo.DB().WithContext(ctx).Model(&models.Transaction{}).Count(&depositTotal)
 	deps.WithdrawalRepo.DB().WithContext(ctx).Model(&models.WithdrawalRequest{}).Count(&withdrawalTotal)
@@ -7054,24 +7070,14 @@ func adminPaymentSessionAsset(registry *asset.Registry, session models.PaymentSe
 		return nil, errors.New("Checkout için önce asset seçilmeli.")
 	}
 	chainID := *session.SelectedChainID
-	candidates := []string{}
-	if session.SelectedToken != nil {
-		candidates = append(candidates, strings.TrimSpace(*session.SelectedToken))
-	}
-	candidates = append(candidates, strings.TrimSpace(session.SelectedSymbol))
-	for _, candidate := range candidates {
-		if candidate == "" {
-			continue
-		}
-		if selected, ok := registry.Get(chainID, candidate); ok {
+	if session.SelectedToken != nil && strings.TrimSpace(*session.SelectedToken) != "" {
+		if selected, ok := registry.Get(chainID, *session.SelectedToken); ok && !selected.IsNative() {
 			return selected, nil
 		}
-		if selected, ok := registry.GetBySymbol(chainID, candidate); ok {
-			return selected, nil
-		}
+		return nil, errors.New("Checkout asset registry içinde bulunamadı.")
 	}
-	if native, ok := registry.GetNative(chainID); ok && strings.EqualFold(native.GetSymbol(), session.SelectedSymbol) {
-		return native, nil
+	if selected, ok := registry.GetBySymbol(chainID, strings.TrimSpace(session.SelectedSymbol)); ok {
+		return selected, nil
 	}
 	return nil, errors.New("Checkout asset registry içinde bulunamadı.")
 }
@@ -7325,7 +7331,7 @@ func dealerRecoverChainFilter(registry *asset.Registry, value string) string {
 }
 
 func dealerAssetKey(chainID constants.ChainID, identifier string) string {
-	return fmt.Sprintf("%d|%s", chainID, strings.ToLower(strings.TrimSpace(identifier)))
+	return fmt.Sprintf("%d|%s", chainID, asset.NormalizeIdentifier(chainID, identifier))
 }
 
 func dealerSweepStatusViews(counts map[string]int64) []DealerSweepStatusView {
@@ -8438,6 +8444,11 @@ func buildWalletBalanceMap(ctx context.Context, ledgerRepo *repositories.LedgerR
 	if err != nil {
 		return result
 	}
+	return dealerWalletBalanceRows(rows, registry)
+}
+
+func dealerWalletBalanceRows(rows []repositories.LedgerBalanceRow, registry *asset.Registry) map[uuid.UUID][]DealerWalletBalanceRow {
+	result := make(map[uuid.UUID][]DealerWalletBalanceRow)
 	buckets := make(map[uuid.UUID]map[string]*DealerWalletBalanceRow)
 	lockedTotals := make(map[uuid.UUID]map[string]string)
 	order := make(map[uuid.UUID][]string)
@@ -8448,11 +8459,11 @@ func buildWalletBalanceMap(ctx context.Context, ledgerRepo *repositories.LedgerR
 		walletID := *r.WalletID
 		token := ""
 		if r.Token != nil {
-			token = strings.ToLower(strings.TrimSpace(*r.Token))
+			token = asset.NormalizeIdentifier(constants.ChainID(r.ChainID), *r.Token)
 		}
 		identifier := token
 		if identifier == "" {
-			identifier = strings.TrimSpace(r.Symbol)
+			identifier = strings.ToUpper(strings.TrimSpace(r.Symbol))
 		}
 		key := fmt.Sprintf("%d:%s:%s", r.ChainID, strings.ToUpper(strings.TrimSpace(r.Symbol)), token)
 		if buckets[walletID] == nil {
@@ -8567,7 +8578,7 @@ func recoverWalletHasRecoverableAssetBalance(ctx context.Context, ledgerRepo *re
 		if row.Account != models.LedgerAccountMerchantAvailable && row.Account != models.LedgerAccountSweepTransit {
 			continue
 		}
-		identifier := strings.TrimSpace(row.Symbol)
+		identifier := strings.ToUpper(strings.TrimSpace(row.Symbol))
 		if row.Token != nil && strings.TrimSpace(*row.Token) != "" {
 			identifier = *row.Token
 		}
@@ -8604,11 +8615,7 @@ func dealerWithdrawalBalanceRows(balances []DealerBalanceView, registry *asset.R
 		if !constants.IsSupportedChainID(chainID) {
 			continue
 		}
-		identifier := strings.TrimSpace(balance.Token)
-		if identifier == "" {
-			identifier = strings.TrimSpace(balance.Symbol)
-		}
-		selected := assetFromBalance(registry, chainID, balance.Symbol, identifier)
+		selected := assetFromBalance(registry, chainID, balance.Symbol, balance.Token)
 		if selected == nil {
 			continue
 		}
@@ -8647,11 +8654,7 @@ func dealerWithdrawalAssetViews(balances []DealerBalanceView, registry *asset.Re
 		if !constants.IsSupportedChainID(chainID) {
 			continue
 		}
-		identifier := strings.TrimSpace(balance.Token)
-		if identifier == "" {
-			identifier = strings.TrimSpace(balance.Symbol)
-		}
-		selected := assetFromBalance(registry, chainID, balance.Symbol, identifier)
+		selected := assetFromBalance(registry, chainID, balance.Symbol, balance.Token)
 		if selected == nil {
 			continue
 		}
@@ -8692,17 +8695,22 @@ func dealerWithdrawalAssetViews(balances []DealerBalanceView, registry *asset.Re
 	return views
 }
 
-func assetFromBalance(registry *asset.Registry, chainID constants.ChainID, symbol string, identifier string) asset.Asset {
+func assetFromBalance(registry *asset.Registry, chainID constants.ChainID, symbol string, token string) asset.Asset {
 	if registry == nil {
 		return nil
 	}
-	if selected, ok := registry.Get(chainID, identifier); ok {
-		return selected
+	if strings.TrimSpace(token) == "" {
+		if native, ok := registry.GetNative(chainID); ok && strings.EqualFold(native.GetSymbol(), strings.TrimSpace(symbol)) {
+			return native
+		}
+		return nil
 	}
-	if selected, ok := registry.GetBySymbol(chainID, symbol); ok {
-		return selected
+	// Falling back to the symbol could spend a different mint or contract.
+	selected, ok := registry.Get(chainID, token)
+	if !ok || selected.IsNative() {
+		return nil
 	}
-	return nil
+	return selected
 }
 
 func positiveTokenAmountRaw(raw string) bool {
@@ -9028,7 +9036,7 @@ func dealerVaultNetworkBalanceViews(rows []repositories.LedgerBalanceRow, regist
 	buckets := make(map[string]*DealerVaultBalanceView)
 	order := make([]string, 0, len(rows))
 	ensureView := func(chainID constants.ChainID, symbol string, token string, decimals uint8) *DealerVaultBalanceView {
-		token = strings.ToLower(strings.TrimSpace(token))
+		token = asset.NormalizeIdentifier(chainID, token)
 		symbol = strings.ToUpper(strings.TrimSpace(symbol))
 		key := fmt.Sprintf("%d:%s:%s", chainID, symbol, token)
 		view := buckets[key]
@@ -9050,7 +9058,6 @@ func dealerVaultNetworkBalanceViews(rows []repositories.LedgerBalanceRow, regist
 	}
 
 	if registry != nil {
-		seen := make(map[string]struct{})
 		for _, assetInfo := range registry.ListAll() {
 			if assetInfo == nil {
 				continue
@@ -9059,11 +9066,6 @@ func dealerVaultNetworkBalanceViews(rows []repositories.LedgerBalanceRow, regist
 			if !assetInfo.IsNative() {
 				token = assetInfo.GetIdentifier()
 			}
-			key := fmt.Sprintf("%d:%s:%s", assetInfo.GetChainID(), strings.ToUpper(strings.TrimSpace(assetInfo.GetSymbol())), strings.ToLower(strings.TrimSpace(token)))
-			if _, ok := seen[key]; ok {
-				continue
-			}
-			seen[key] = struct{}{}
 			ensureView(assetInfo.GetChainID(), assetInfo.GetSymbol(), token, assetInfo.GetDecimals())
 		}
 	}
@@ -9159,7 +9161,7 @@ func dealerVaultAssetGroups(details []DealerVaultBalanceView, registry *asset.Re
 			if !strings.EqualFold(group.Details[i].Symbol, group.Details[j].Symbol) {
 				return strings.ToUpper(group.Details[i].Symbol) < strings.ToUpper(group.Details[j].Symbol)
 			}
-			return strings.ToLower(group.Details[i].Token) < strings.ToLower(group.Details[j].Token)
+			return group.Details[i].Token < group.Details[j].Token
 		})
 		group.AvailableRaw = zeroTokenAmountRaw(group.AvailableRaw)
 		group.PendingRaw = zeroTokenAmountRaw(group.PendingRaw)
@@ -9356,7 +9358,7 @@ func parseTokenFloat(display string) float64 {
 }
 
 func balanceKey(chain string, symbol string, token string) string {
-	return strings.ToLower(strings.TrimSpace(chain)) + "|" + strings.ToUpper(strings.TrimSpace(symbol)) + "|" + strings.ToLower(strings.TrimSpace(token))
+	return strings.ToLower(strings.TrimSpace(chain)) + "|" + strings.ToUpper(strings.TrimSpace(symbol)) + "|" + asset.NormalizeIdentifier(chainSlugToID(chain), token)
 }
 
 func registryLogoURL(registry *asset.Registry, symbol string) string {

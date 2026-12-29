@@ -82,6 +82,31 @@ func (r *PaymentRepo) Create(ctx context.Context, session *models.PaymentSession
 	}
 	session.UpdatedAt = now
 
+	if session.ProductSnapshot != "" {
+		// The public link can be edited or disabled while a wallet is being
+		// allocated. Serialize its last check with deactivation and reject a
+		// stale price or a mismatched product before opening a new checkout.
+		id, err := uuid.Parse(session.ProductID)
+		if err != nil || id == uuid.Nil {
+			return gorm.ErrInvalidData
+		}
+		return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			var product models.Product
+			if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthShare}).
+				Where(eq("id", id)).Where(eq("merchant_id", session.MerchantID)).
+				Where(eq("domain_id", session.DomainID)).Where(eq("is_active", true)).Take(&product).Error; err != nil {
+				return err
+			}
+			snapshot, err := models.MarshalPaymentProductSnapshot(product)
+			if err != nil {
+				return err
+			}
+			if snapshot != session.ProductSnapshot || product.Amount != session.Amount || product.Currency != session.Currency {
+				return gorm.ErrInvalidData
+			}
+			return tx.Create(session).Error
+		})
+	}
 	return r.db.WithContext(ctx).Create(session).Error
 }
 
@@ -90,7 +115,7 @@ func (r *PaymentRepo) FindByToken(ctx context.Context, token string) (*models.Pa
 	err := r.db.WithContext(ctx).
 		Preload("Domain").
 		Preload("Wallet").
-		First(&session, "session_token = ?", token).Error
+		First(&session, eq("session_token", token)).Error
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +127,7 @@ func (r *PaymentRepo) FindByTokenForDomain(ctx context.Context, merchantID, doma
 	err := r.db.WithContext(ctx).
 		Preload("Domain").
 		Preload("Wallet").
-		Where("merchant_id = ? AND domain_id = ? AND session_token = ?", merchantID, domainID, token).
+		Where(clause.And(eq("merchant_id", merchantID), eq("domain_id", domainID), eq("session_token", token))).
 		First(&session).Error
 	if err != nil {
 		return nil, err
@@ -115,7 +140,7 @@ func (r *PaymentRepo) FindByID(ctx context.Context, id uuid.UUID) (*models.Payme
 	err := r.db.WithContext(ctx).
 		Preload("Domain").
 		Preload("Wallet").
-		First(&session, "id = ?", id).Error
+		First(&session, eq("id", id)).Error
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +152,7 @@ func (r *PaymentRepo) FindByIDForDomain(ctx context.Context, merchantID, domainI
 	err := r.db.WithContext(ctx).
 		Preload("Domain").
 		Preload("Wallet").
-		Where("merchant_id = ? AND domain_id = ? AND id = ?", merchantID, domainID, id).
+		Where(clause.And(eq("merchant_id", merchantID), eq("domain_id", domainID), eq("id", id))).
 		First(&session).Error
 	if err != nil {
 		return nil, err
@@ -144,7 +169,7 @@ func (r *PaymentRepo) FindByTxUniqueHash(ctx context.Context, uniqueHash string)
 	err := r.db.WithContext(ctx).
 		Preload("Domain").
 		Preload("Wallet").
-		First(&session, "tx_unique_hash = ?", uniqueHash).Error
+		First(&session, eq("tx_unique_hash", uniqueHash)).Error
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +184,7 @@ func (r *PaymentRepo) List(ctx context.Context, limit int) ([]models.PaymentSess
 	err := r.db.WithContext(ctx).
 		Preload("Merchant").
 		Preload("Domain").
-		Order("created_at DESC").
+		Order(desc("created_at")).
 		Limit(limit).
 		Find(&sessions).Error
 	return sessions, err
@@ -180,7 +205,7 @@ func (r *PaymentRepo) ListPage(ctx context.Context, page, limit int) ([]models.P
 	err := r.db.WithContext(ctx).
 		Preload("Merchant").
 		Preload("Domain").
-		Order("created_at DESC").
+		Order(desc("created_at")).
 		Limit(limit).Offset((page - 1) * limit).
 		Find(&sessions).Error
 	return sessions, total, err
@@ -194,10 +219,10 @@ func (r *PaymentRepo) ListTestableCheckoutSessions(ctx context.Context, limit in
 	err := r.db.WithContext(ctx).
 		Preload("Merchant").
 		Preload("Domain").
-		Where("selected_chain_id IS NOT NULL").
-		Where("TRIM(COALESCE(deposit_address, '')) <> ''").
-		Where("(status = ? OR (status = ? AND link_type = ?))", models.PaymentStatusAwaitingPayment, models.PaymentStatusExpired, models.PaymentLinkTypeDonation).
-		Order("created_at DESC").
+		Where(ne("selected_chain_id", nil)).
+		Where(nonBlank("deposit_address")).
+		Where(clause.Or(eq("status", models.PaymentStatusAwaitingPayment), clause.And(eq("status", models.PaymentStatusExpired), eq("link_type", models.PaymentLinkTypeDonation)))).
+		Order(desc("created_at")).
 		Limit(limit).
 		Find(&sessions).Error
 	return sessions, err
@@ -210,8 +235,8 @@ func (r *PaymentRepo) ListByMerchant(ctx context.Context, merchantID uuid.UUID, 
 	var sessions []models.PaymentSession
 	err := r.db.WithContext(ctx).
 		Preload("Domain").
-		Where("merchant_id = ?", merchantID).
-		Order("created_at DESC").
+		Where(eq("merchant_id", merchantID)).
+		Order(desc("created_at")).
 		Limit(limit).
 		Find(&sessions).Error
 	return sessions, err
@@ -224,9 +249,9 @@ func (r *PaymentRepo) ListByMerchantPage(ctx context.Context, merchantID uuid.UU
 	if limit < 1 || limit > 200 {
 		limit = 20
 	}
-	base := r.db.WithContext(ctx).Where("merchant_id = ?", merchantID)
+	base := r.db.WithContext(ctx).Where(eq("merchant_id", merchantID))
 	if status != "" {
-		base = base.Where("status = ?", status)
+		base = base.Where(eq("status", status))
 	}
 	var total int64
 	if err := base.Model(&models.PaymentSession{}).Count(&total).Error; err != nil {
@@ -236,7 +261,7 @@ func (r *PaymentRepo) ListByMerchantPage(ctx context.Context, merchantID uuid.UU
 	err := base.
 		Preload("Merchant").
 		Preload("Domain").
-		Order("created_at DESC").
+		Order(desc("created_at")).
 		Limit(limit).
 		Offset((page - 1) * limit).
 		Find(&sessions).Error
@@ -244,36 +269,14 @@ func (r *PaymentRepo) ListByMerchantPage(ctx context.Context, merchantID uuid.UU
 }
 
 func (r *PaymentRepo) ListByDomainPage(ctx context.Context, merchantID, domainID uuid.UUID, status string, page, limit int) ([]models.PaymentSession, int64, error) {
-	if page < 1 {
-		page = 1
-	}
-	if limit < 1 || limit > 200 {
-		limit = 20
-	}
-	base := r.db.WithContext(ctx).Where("merchant_id = ? AND domain_id = ?", merchantID, domainID)
-	if status != "" {
-		base = base.Where("status = ?", status)
-	}
-	var total int64
-	if err := base.Model(&models.PaymentSession{}).Count(&total).Error; err != nil {
-		return nil, 0, err
-	}
-	var sessions []models.PaymentSession
-	err := base.
-		Preload("Merchant").
-		Preload("Domain").
-		Order("created_at DESC").
-		Limit(limit).
-		Offset((page - 1) * limit).
-		Find(&sessions).Error
-	return sessions, total, err
+	return r.HistoryPage(ctx, merchantID, domainID, PaymentHistoryFilter{Status: status}, page, limit)
 }
 
 func (r *PaymentRepo) FindByOrderID(ctx context.Context, merchantID uuid.UUID, orderID string) (*models.PaymentSession, error) {
 	var session models.PaymentSession
 	err := r.db.WithContext(ctx).
-		Where("merchant_id = ? AND order_id = ?", merchantID, orderID).
-		Order("created_at DESC").
+		Where(clause.And(eq("merchant_id", merchantID), eq("order_id", orderID))).
+		Order(desc("created_at")).
 		First(&session).Error
 	if err != nil {
 		return nil, err
@@ -284,8 +287,8 @@ func (r *PaymentRepo) FindByOrderID(ctx context.Context, merchantID uuid.UUID, o
 func (r *PaymentRepo) FindByOrderIDForDomain(ctx context.Context, merchantID, domainID uuid.UUID, orderID string) (*models.PaymentSession, error) {
 	var session models.PaymentSession
 	err := r.db.WithContext(ctx).
-		Where("merchant_id = ? AND domain_id = ? AND order_id = ?", merchantID, domainID, orderID).
-		Order("created_at DESC").
+		Where(clause.And(eq("merchant_id", merchantID), eq("domain_id", domainID), eq("order_id", orderID))).
+		Order(desc("created_at")).
 		First(&session).Error
 	if err != nil {
 		return nil, err
@@ -301,8 +304,8 @@ func (r *PaymentRepo) StatsByMerchant(ctx context.Context, merchantID uuid.UUID)
 	var rows []row
 	err := r.db.WithContext(ctx).
 		Model(&models.PaymentSession{}).
-		Select("status, COUNT(*) as count").
-		Where("merchant_id = ?", merchantID).
+		Clauses(project(field("status"), rowCount("count"))).
+		Where(eq("merchant_id", merchantID)).
 		Group("status").
 		Scan(&rows).Error
 	if err != nil {
@@ -316,25 +319,7 @@ func (r *PaymentRepo) StatsByMerchant(ctx context.Context, merchantID uuid.UUID)
 }
 
 func (r *PaymentRepo) StatsByDomain(ctx context.Context, merchantID, domainID uuid.UUID) (map[string]int64, error) {
-	type row struct {
-		Status string
-		Count  int64
-	}
-	var rows []row
-	err := r.db.WithContext(ctx).
-		Model(&models.PaymentSession{}).
-		Select("status, COUNT(*) as count").
-		Where("merchant_id = ? AND domain_id = ?", merchantID, domainID).
-		Group("status").
-		Scan(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	result := make(map[string]int64)
-	for _, r := range rows {
-		result[r.Status] = r.Count
-	}
-	return result, nil
+	return r.HistoryStats(ctx, merchantID, domainID, PaymentHistoryFilter{})
 }
 
 func (r *PaymentRepo) SelectAsset(ctx context.Context, token string, chainID constants.ChainID, symbol string, assetToken *string, decimals uint8, amountRaw string, depositAddress string, quote *models.PriceQuote) (*models.PaymentSession, error) {
@@ -352,13 +337,8 @@ func (r *PaymentRepo) SelectAsset(ctx context.Context, token string, chainID con
 	var session models.PaymentSession
 	if err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Model(&models.PaymentSession{}).
-			Where("session_token = ?", token).
-			Where(
-				"status IN ? OR (status = ? AND link_type = ?)",
-				[]string{models.PaymentStatusPending, models.PaymentStatusAwaitingPayment},
-				models.PaymentStatusExpired,
-				models.PaymentLinkTypeDonation,
-			).
+			Where(eq("session_token", token)).
+			Where(selectablePayment(time.Now())).
 			Updates(updates)
 		if result.Error != nil {
 			return result.Error
@@ -368,7 +348,7 @@ func (r *PaymentRepo) SelectAsset(ctx context.Context, token string, chainID con
 		}
 		if err := tx.Preload("Domain").
 			Preload("Wallet").
-			First(&session, "session_token = ?", token).Error; err != nil {
+			First(&session, eq("session_token", token)).Error; err != nil {
 			return err
 		}
 		if quote != nil {
@@ -380,10 +360,13 @@ func (r *PaymentRepo) SelectAsset(ctx context.Context, token string, chainID con
 				quote.QuotedAt = time.Now()
 			}
 			if quote.ExpiresAt.IsZero() {
-				quote.ExpiresAt = time.Now().Add(15 * time.Minute)
-				if session.ExpiresAt != nil {
-					quote.ExpiresAt = *session.ExpiresAt
-				}
+				quote.ExpiresAt = quote.QuotedAt.Add(15 * time.Minute)
+			}
+			if session.ExpiresAt != nil && session.ExpiresAt.Before(quote.ExpiresAt) {
+				quote.ExpiresAt = *session.ExpiresAt
+			}
+			if !quote.ExpiresAt.After(quote.QuotedAt) || !quote.ExpiresAt.After(time.Now()) {
+				return errors.New("price quote has expired")
 			}
 			return tx.Create(quote).Error
 		}
@@ -407,31 +390,34 @@ func (r *PaymentRepo) ResetSelection(ctx context.Context, token string) (*models
 		"updated_at":          time.Now(),
 	}
 
-	if err := r.db.WithContext(ctx).
-		Model(&models.PaymentSession{}).
-		Where("session_token = ?", token).
-		Where(
-			"status IN ? OR (status = ? AND link_type = ?)",
-			[]string{models.PaymentStatusPending, models.PaymentStatusAwaitingPayment},
-			models.PaymentStatusExpired,
-			models.PaymentLinkTypeDonation,
-		).
-		Updates(updates).Error; err != nil {
-		return nil, err
+	result := r.db.WithContext(ctx).Model(&models.PaymentSession{}).
+		Where(eq("session_token", token)).Where(selectablePayment(time.Now())).Updates(updates)
+	if result.Error != nil {
+		return nil, result.Error
+	}
+	if result.RowsAffected == 0 {
+		return nil, gorm.ErrRecordNotFound
 	}
 
 	return r.FindByToken(ctx, token)
 }
 
 func (r *PaymentRepo) Cancel(ctx context.Context, token string) (*models.PaymentSession, bool, error) {
+	return r.cancel(ctx, eq("session_token", token))
+}
+
+func (r *PaymentRepo) CancelForDomain(ctx context.Context, merchantID, domainID uuid.UUID, token string) (*models.PaymentSession, bool, error) {
+	return r.cancel(ctx, clause.And(eq("merchant_id", merchantID), eq("domain_id", domainID), eq("session_token", token)))
+}
+
+func (r *PaymentRepo) cancel(ctx context.Context, scope clause.Expression) (*models.PaymentSession, bool, error) {
 	var session models.PaymentSession
+	changed := false
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Preload("Domain").
-			First(&session, "session_token = ?", token).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).Preload("Domain").First(&session, scope).Error; err != nil {
 			return err
 		}
-		if paymentSessionBlocksCancel(session) {
+		if paymentSessionBlocksCancel(session) || paymentSessionCanExpire(session, time.Now()) {
 			return nil
 		}
 
@@ -439,12 +425,13 @@ func (r *PaymentRepo) Cancel(ctx context.Context, token string) (*models.Payment
 		resetPaymentWebhookDeliveryStateOnEventChange(&session, constants.WebhookEventPaymentFailed)
 		session.WebhookEvent = constants.WebhookEventPaymentFailed
 		session.UpdatedAt = time.Now()
-		return tx.Save(&session).Error
+		changed = true
+		return tx.Omit(clause.Associations).Save(&session).Error
 	})
 	if err != nil {
 		return nil, false, err
 	}
-	return &session, session.WebhookEvent == constants.WebhookEventPaymentFailed && session.WebhookSentAt == nil, nil
+	return &session, changed, nil
 }
 
 // Expire marks one checkout session as expired while holding a row lock. The
@@ -469,7 +456,7 @@ func (r *PaymentRepo) Expire(ctx context.Context, token string) (*models.Payment
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Preload("Domain").
 			Preload("Wallet").
-			First(&session, "session_token = ?", token).Error; err != nil {
+			First(&session, eq("session_token", token)).Error; err != nil {
 			return err
 		}
 		if !paymentSessionCanExpire(session, now) {
@@ -485,19 +472,14 @@ func (r *PaymentRepo) Expire(ctx context.Context, token string) (*models.Payment
 			addPaymentWebhookDeliveryReset(updates)
 		}
 		result := tx.Model(&models.PaymentSession{}).
-			Where("id = ?", session.ID).
-			Where(
-				"status IN ? OR (status = ? AND payment_outcome = ?)",
-				[]string{models.PaymentStatusPending, models.PaymentStatusAwaitingPayment},
-				models.PaymentStatusPartialPaid,
-				models.PaymentOutcomePartialAggregating,
-			).
+			Where(eq("id", session.ID)).
+			Where(expirablePayment()).
 			Updates(updates)
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected == 0 {
-			return tx.Preload("Domain").Preload("Wallet").First(&session, "id = ?", session.ID).Error
+			return tx.Preload("Domain").Preload("Wallet").First(&session, eq("id", session.ID)).Error
 		}
 
 		if session.SelectedChainID != nil && strings.TrimSpace(session.DepositAddress) != "" {
@@ -566,7 +548,7 @@ func (r *PaymentRepo) MarkFailedForTest(ctx context.Context, sessionID uuid.UUID
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Preload("Domain").
-			First(&session, "id = ?", sessionID).Error; err != nil {
+			First(&session, eq("id", sessionID)).Error; err != nil {
 			return err
 		}
 		if !paymentSessionAllowsAdminTestFailure(session) {
@@ -596,6 +578,12 @@ func paymentSessionAllowsAdminTestFailure(session models.PaymentSession) bool {
 }
 
 func paymentSessionBlocksCancel(session models.PaymentSession) bool {
+	if session.TxHash != nil && strings.TrimSpace(*session.TxHash) != "" || session.TxUniqueHash != nil || session.ConfirmedAt != nil || session.PaidAt != nil {
+		return true
+	}
+	if amount := strings.TrimSpace(session.MatchedAmountRaw); amount != "" && amount != "0" {
+		return true
+	}
 	if models.IsDonationLinkType(session.LinkType) && session.Status == models.PaymentStatusExpired {
 		return false
 	}
@@ -603,18 +591,7 @@ func paymentSessionBlocksCancel(session models.PaymentSession) bool {
 }
 
 func paymentStatusBlocksCancel(status string) bool {
-	switch status {
-	case models.PaymentStatusPaid,
-		models.PaymentStatusCanceled,
-		models.PaymentStatusExpired,
-		models.PaymentStatusFailed,
-		models.PaymentStatusUnderpaid,
-		models.PaymentStatusOverpaid,
-		models.PaymentStatusPartialPaid:
-		return true
-	default:
-		return false
-	}
+	return status != models.PaymentStatusPending && status != models.PaymentStatusAwaitingPayment
 }
 
 func (r *PaymentRepo) MarkPaidByTransaction(ctx context.Context, txModel models.Transaction) (*models.PaymentSession, bool, error) {
@@ -681,15 +658,15 @@ func (r *PaymentRepo) MatchFinalizedDeposit(ctx context.Context, txModel models.
 	normalizedObservedAddress := NormalizeWalletLookupAddress(txModel.ChainID, observedAddress)
 	query := r.db.WithContext(ctx).
 		Preload("Domain").
-		Where("wallet_id = ?", *txModel.WalletID).
-		Where("status IN ?", []string{models.PaymentStatusAwaitingPayment, models.PaymentStatusExpired, models.PaymentStatusPartialPaid, models.PaymentStatusUnderpaid})
-	if normalizedObservedAddress != "" {
-		query = query.Where("(deposit_address = ? OR LOWER(deposit_address) = LOWER(?) OR LOWER(deposit_address) = LOWER(?))", observedAddress, observedAddress, normalizedObservedAddress)
+		Where(eq("wallet_id", *txModel.WalletID)).
+		Where(in("status", []string{models.PaymentStatusAwaitingPayment, models.PaymentStatusExpired, models.PaymentStatusPartialPaid, models.PaymentStatusUnderpaid}))
+	if walletAddressCaseInsensitive(txModel.ChainID) {
+		query = query.Where(lowerEq("deposit_address", normalizedObservedAddress))
 	} else {
-		query = query.Where("(deposit_address = ? OR LOWER(deposit_address) = LOWER(?))", observedAddress, observedAddress)
+		query = query.Where(eq("deposit_address", normalizedObservedAddress))
 	}
 	if err := query.
-		Order("created_at ASC").
+		Order(asc("created_at")).
 		Find(&sessions).Error; err != nil {
 		return nil, err
 	}
@@ -713,7 +690,7 @@ func (r *PaymentRepo) findPaymentAllocationByTx(ctx context.Context, uniqueHash 
 	}
 	var allocation models.PaymentDepositAllocation
 	if err := r.db.WithContext(ctx).
-		First(&allocation, "transaction_unique_hash = ?", uniqueHash).Error; err != nil {
+		First(&allocation, eq("transaction_unique_hash", uniqueHash)).Error; err != nil {
 		return nil, err
 	}
 	return &allocation, nil
@@ -722,15 +699,15 @@ func (r *PaymentRepo) findPaymentAllocationByTx(ctx context.Context, uniqueHash 
 func (r *PaymentRepo) restoreReorgedPaymentAllocation(ctx context.Context, allocationID uuid.UUID, txModel models.Transaction, deposit *models.Deposit) (*PaymentMatchResult, error) {
 	var result *PaymentMatchResult
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "payment-tx:"+txModel.UniqueHash).Error; err != nil {
+		if err := lockTransactionKey(ctx, tx, "payment-tx:"+txModel.UniqueHash); err != nil {
 			return err
 		}
 		var allocation models.PaymentDepositAllocation
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&allocation, "id = ?", allocationID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&allocation, eq("id", allocationID)).Error; err != nil {
 			return err
 		}
 		var session models.PaymentSession
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Domain").First(&session, "id = ?", allocation.PaymentSessionID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Domain").First(&session, eq("id", allocation.PaymentSessionID)).Error; err != nil {
 			return err
 		}
 		if allocation.Status != models.PaymentDepositAllocationStatusReorged {
@@ -1004,21 +981,21 @@ func (r *PaymentRepo) applyPaymentMatchDecision(ctx context.Context, sessionID u
 	changed := false
 	existingMatch := false
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "payment-tx:"+txModel.UniqueHash).Error; err != nil {
+		if err := lockTransactionKey(ctx, tx, "payment-tx:"+txModel.UniqueHash); err != nil {
 			return err
 		}
 		var allocated int64
 		if err := tx.Model(&models.PaymentDepositAllocation{}).
-			Where("transaction_unique_hash = ?", txModel.UniqueHash).
+			Where(eq("transaction_unique_hash", txModel.UniqueHash)).
 			Count(&allocated).Error; err != nil {
 			return err
 		}
 		if allocated > 0 {
 			var allocation models.PaymentDepositAllocation
-			if err := tx.First(&allocation, "transaction_unique_hash = ?", txModel.UniqueHash).Error; err != nil {
+			if err := tx.First(&allocation, eq("transaction_unique_hash", txModel.UniqueHash)).Error; err != nil {
 				return err
 			}
-			if err := tx.Preload("Domain").First(&matchedSession, "id = ?", allocation.PaymentSessionID).Error; err != nil {
+			if err := tx.Preload("Domain").First(&matchedSession, eq("id", allocation.PaymentSessionID)).Error; err != nil {
 				return err
 			}
 			existingMatch = true
@@ -1026,12 +1003,12 @@ func (r *PaymentRepo) applyPaymentMatchDecision(ctx context.Context, sessionID u
 		}
 		var used int64
 		if err := tx.Model(&models.PaymentSession{}).
-			Where("tx_unique_hash = ?", txModel.UniqueHash).
+			Where(eq("tx_unique_hash", txModel.UniqueHash)).
 			Count(&used).Error; err != nil {
 			return err
 		}
 		if used > 0 {
-			if err := tx.Preload("Domain").First(&matchedSession, "tx_unique_hash = ?", txModel.UniqueHash).Error; err != nil {
+			if err := tx.Preload("Domain").First(&matchedSession, eq("tx_unique_hash", txModel.UniqueHash)).Error; err != nil {
 				return err
 			}
 			existingMatch = true
@@ -1039,7 +1016,7 @@ func (r *PaymentRepo) applyPaymentMatchDecision(ctx context.Context, sessionID u
 		}
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Preload("Domain").
-			First(&matchedSession, "id = ?", sessionID).Error; err != nil {
+			First(&matchedSession, eq("id", sessionID)).Error; err != nil {
 			return err
 		}
 		if matchedSession.TxUniqueHash != nil && !decision.Aggregate {
@@ -1596,8 +1573,8 @@ func aggregateFailedPaymentMatchDecision(txModel models.Transaction, outcome str
 func paymentAllocatedAmountRaw(ctx context.Context, tx *gorm.DB, sessionID uuid.UUID) (*big.Int, error) {
 	var rows []models.PaymentDepositAllocation
 	if err := tx.WithContext(ctx).
-		Where("payment_session_id = ?", sessionID).
-		Where("status = ?", models.PaymentDepositAllocationStatusApplied).
+		Where(eq("payment_session_id", sessionID)).
+		Where(eq("status", models.PaymentDepositAllocationStatusApplied)).
 		Find(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -1702,7 +1679,7 @@ func paymentSessionAssetMatchesTransaction(session models.PaymentSession, txMode
 		return false
 	}
 	return strings.EqualFold(strings.TrimSpace(session.SelectedSymbol), strings.TrimSpace(txModel.Symbol)) &&
-		paymentTokenMatches(session.SelectedToken, txModel.Token)
+		paymentTokenMatches(txModel.ChainID, session.SelectedToken, txModel.Token)
 }
 
 func paymentSessionChainMatchesTransaction(session models.PaymentSession, txModel models.Transaction) bool {
@@ -1728,7 +1705,7 @@ func paymentObservedDepositAddress(txModel models.Transaction, deposit *models.D
 	return strings.TrimSpace(txModel.ToAddress)
 }
 
-func paymentTokenMatches(expected, actual *string) bool {
+func paymentTokenMatches(chainID constants.ChainID, expected, actual *string) bool {
 	expectedValue := ""
 	if expected != nil {
 		expectedValue = strings.TrimSpace(*expected)
@@ -1740,17 +1717,17 @@ func paymentTokenMatches(expected, actual *string) bool {
 	if expectedValue == "" || actualValue == "" {
 		return expectedValue == "" && actualValue == ""
 	}
-	return strings.EqualFold(expectedValue, actualValue)
+	return NormalizeWalletLookupAddress(chainID, expectedValue) == NormalizeWalletLookupAddress(chainID, actualValue)
 }
 
 func (r *PaymentRepo) MarkWebhookAttempt(ctx context.Context, sessionID uuid.UUID, delivered bool, lastErr error) error {
 	var current models.PaymentSession
-	if err := r.db.WithContext(ctx).Select("webhook_attempts").First(&current, "id = ?", sessionID).Error; err != nil {
+	if err := r.db.WithContext(ctx).Select("webhook_attempts").First(&current, eq("id", sessionID)).Error; err != nil {
 		return err
 	}
 	attempts := current.WebhookAttempts + 1
 	updates := map[string]interface{}{
-		"webhook_attempts":     gorm.Expr("webhook_attempts + 1"),
+		"webhook_attempts":     increment("webhook_attempts"),
 		"webhook_locked_until": nil,
 		"updated_at":           time.Now(),
 	}
@@ -1768,7 +1745,7 @@ func (r *PaymentRepo) MarkWebhookAttempt(ctx context.Context, sessionID uuid.UUI
 
 	return r.db.WithContext(ctx).
 		Model(&models.PaymentSession{}).
-		Where("id = ?", sessionID).
+		Where(eq("id", sessionID)).
 		Updates(updates).Error
 }
 
@@ -1780,15 +1757,15 @@ func (r *PaymentRepo) MarkReorgedByTransactionWithDB(ctx context.Context, tx *go
 	var allocationSessionIDs []uuid.UUID
 	if err := tx.WithContext(ctx).
 		Model(&models.PaymentDepositAllocation{}).
-		Where("transaction_unique_hash = ?", uniqueHash).
-		Where("status <> ?", models.PaymentDepositAllocationStatusReorged).
+		Where(eq("transaction_unique_hash", uniqueHash)).
+		Where(ne("status", models.PaymentDepositAllocationStatusReorged)).
 		Pluck("payment_session_id", &allocationSessionIDs).Error; err != nil {
 		return err
 	}
 	if err := tx.WithContext(ctx).
 		Model(&models.PaymentDepositAllocation{}).
-		Where("transaction_unique_hash = ?", uniqueHash).
-		Where("status <> ?", models.PaymentDepositAllocationStatusReorged).
+		Where(eq("transaction_unique_hash", uniqueHash)).
+		Where(ne("status", models.PaymentDepositAllocationStatusReorged)).
 		Updates(map[string]any{
 			"status":     models.PaymentDepositAllocationStatusReorged,
 			"reorged_at": &now,
@@ -1799,11 +1776,11 @@ func (r *PaymentRepo) MarkReorgedByTransactionWithDB(ctx context.Context, tx *go
 	}
 	query := tx.WithContext(ctx).
 		Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("NOT (status = ? AND payment_outcome_reason = ?)", models.PaymentStatusFailed, paymentReorgOutcomeReason)
+		Where(clause.Or(ne("status", models.PaymentStatusFailed), ne("payment_outcome_reason", paymentReorgOutcomeReason), eq("payment_outcome_reason", nil)))
 	if len(allocationSessionIDs) > 0 {
-		query = query.Where("tx_unique_hash = ? OR id IN ?", uniqueHash, allocationSessionIDs)
+		query = query.Where(clause.Or(eq("tx_unique_hash", uniqueHash), in("id", allocationSessionIDs)))
 	} else {
-		query = query.Where("tx_unique_hash = ?", uniqueHash)
+		query = query.Where(eq("tx_unique_hash", uniqueHash))
 	}
 	var sessions []models.PaymentSession
 	if err := query.Find(&sessions).Error; err != nil {
@@ -1927,9 +1904,9 @@ func recomputeAggregatePaymentSessionAfterReorg(ctx context.Context, tx *gorm.DB
 	}
 	var allocations []models.PaymentDepositAllocation
 	if err := tx.WithContext(ctx).
-		Where("payment_session_id = ?", session.ID).
-		Where("status = ?", models.PaymentDepositAllocationStatusApplied).
-		Order("created_at DESC, id DESC").
+		Where(eq("payment_session_id", session.ID)).
+		Where(eq("status", models.PaymentDepositAllocationStatusApplied)).
+		Order(desc("created_at")).Order(desc("id")).
 		Find(&allocations).Error; err != nil {
 		return err
 	}
@@ -2014,7 +1991,7 @@ func bindAggregatePaymentSessionToLatestAllocation(ctx context.Context, tx *gorm
 		return nil
 	}
 	var txModel models.Transaction
-	if err := tx.WithContext(ctx).First(&txModel, "unique_hash = ?", uniqueHash).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+	if err := tx.WithContext(ctx).First(&txModel, eq("unique_hash", uniqueHash)).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil
 	} else if err != nil {
 		return err
@@ -2036,25 +2013,6 @@ func resetPaymentDeliveryForCorrection(session *models.PaymentSession) {
 	session.WebhookLockedUntil = nil
 }
 
-func paymentReorgOutcomeExpr() clause.Expr {
-	return gorm.Expr(
-		`CASE
-			WHEN payment_outcome <> '' THEN payment_outcome
-			WHEN status = ? THEN ?
-			WHEN status = ? THEN ?
-			WHEN status = ? THEN ?
-			WHEN status = ? THEN ?
-			WHEN status = ? THEN ?
-			ELSE payment_outcome
-		END`,
-		models.PaymentStatusPaid, models.PaymentOutcomeExact,
-		models.PaymentStatusUnderpaid, models.PaymentOutcomeUnderpaid,
-		models.PaymentStatusOverpaid, models.PaymentOutcomeOverpaid,
-		models.PaymentStatusPartialPaid, models.PaymentOutcomePartialUnsupported,
-		models.PaymentStatusExpired, models.PaymentOutcomeExpiredAfterDeposit,
-	)
-}
-
 func openPaymentReorgReconciliation(ctx context.Context, tx *gorm.DB, uniqueHash string, sessionIDs []uuid.UUID, occurredAt time.Time) error {
 	uniqueHash = strings.TrimSpace(uniqueHash)
 	if uniqueHash == "" {
@@ -2071,9 +2029,9 @@ func openPaymentReorgReconciliation(ctx context.Context, tx *gorm.DB, uniqueHash
 	var session models.PaymentSession
 	query := tx.WithContext(ctx).Select("id", "merchant_id", "domain_id")
 	if len(sessionIDs) > 0 {
-		query = query.First(&session, "id IN ?", sessionIDs)
+		query = query.First(&session, in("id", sessionIDs))
 	} else {
-		query = query.First(&session, "tx_unique_hash = ?", uniqueHash)
+		query = query.First(&session, eq("tx_unique_hash", uniqueHash))
 	}
 	if query.Error == nil {
 		merchantID = &session.MerchantID
@@ -2088,7 +2046,7 @@ func openPaymentReorgReconciliation(ctx context.Context, tx *gorm.DB, uniqueHash
 	chainID := constants.ChainID(0)
 	if err := tx.WithContext(ctx).
 		Select("chain_id", "payment_session_id", "tx_hash", "outcome", "status").
-		First(&allocation, "transaction_unique_hash = ?", uniqueHash).Error; err == nil {
+		First(&allocation, eq("transaction_unique_hash", uniqueHash)).Error; err == nil {
 		chainID = allocation.ChainID
 		if allocation.PaymentSessionID != uuid.Nil {
 			affected = append(affected, allocation.PaymentSessionID.String())
@@ -2141,13 +2099,12 @@ func (r *PaymentRepo) ListPendingWebhooks(ctx context.Context, limit int) ([]mod
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
 			Preload("Domain").
-			Joins("JOIN domains ON domains.id = payment_sessions.domain_id").
 			Scopes(whereConfiguredDomainNotificationTarget).
-			Where("webhook_event <> ''").
-			Where("webhook_sent_at IS NULL").
-			Where("webhook_attempts < ?", webhookMaxAttempts()).
-			Where("webhook_locked_until IS NULL OR webhook_locked_until < ?", now).
-			Order("payment_sessions.updated_at ASC").
+			Where(ne("webhook_event", "")).
+			Where(eq("webhook_sent_at", nil)).
+			Where(lt("webhook_attempts", webhookMaxAttempts())).
+			Where(clause.Or(eq("webhook_locked_until", nil), lt("webhook_locked_until", now))).
+			Order(asc("payment_sessions.updated_at")).
 			Limit(limit).
 			Find(&sessions).Error; err != nil {
 			return err
@@ -2160,7 +2117,7 @@ func (r *PaymentRepo) ListPendingWebhooks(ctx context.Context, limit int) ([]mod
 			ids = append(ids, row.ID)
 		}
 		return tx.Model(&models.PaymentSession{}).
-			Where("id IN ?", ids).
+			Where(in("id", ids)).
 			Update("webhook_locked_until", &lockUntil).Error
 	})
 	return sessions, err
@@ -2173,15 +2130,10 @@ func (r *PaymentRepo) MarkExpiredSessions(ctx context.Context) (int64, error) {
 		query := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
 			Model(&models.PaymentSession{}).
 			Select("id", "selected_chain_id", "deposit_address", "webhook_event").
-			Where(
-				"(status IN ? OR (status = ? AND payment_outcome = ?))",
-				[]string{models.PaymentStatusPending, models.PaymentStatusAwaitingPayment},
-				models.PaymentStatusPartialPaid,
-				models.PaymentOutcomePartialAggregating,
-			).
-			Where("link_type <> ?", models.PaymentLinkTypeDonation).
-			Where("expires_at IS NOT NULL").
-			Where("expires_at < ?", now)
+			Where(expirablePayment()).
+			Where(ne("link_type", models.PaymentLinkTypeDonation)).
+			Where(ne("expires_at", nil)).
+			Where(lt("expires_at", now))
 		if err := query.Find(&expired).Error; err != nil {
 			return err
 		}
@@ -2200,13 +2152,13 @@ func (r *PaymentRepo) MarkExpiredSessions(ctx context.Context) (int64, error) {
 			updates := make(map[string]any, 4)
 			addPaymentWebhookDeliveryReset(updates)
 			if err := tx.Model(&models.PaymentSession{}).
-				Where("id IN ?", resetIDs).
+				Where(in("id", resetIDs)).
 				Updates(updates).Error; err != nil {
 				return err
 			}
 		}
 		if err := tx.Model(&models.PaymentSession{}).
-			Where("id IN ?", ids).
+			Where(in("id", ids)).
 			Updates(map[string]interface{}{
 				"status":        models.PaymentStatusExpired,
 				"webhook_event": constants.WebhookEventPaymentExpired,
@@ -2241,4 +2193,20 @@ func ErrPaymentSessionNotReady(session *models.PaymentSession) error {
 		return errors.New("payment session not found")
 	}
 	return fmt.Errorf("payment session status is %s", session.Status)
+}
+
+func selectablePayment(now time.Time) clause.Expression {
+	return clause.And(clause.Or(eq("matched_amount_raw", nil), eq("matched_amount_raw", ""), eq("matched_amount_raw", "0")),
+		eq("paid_at", nil), eq("confirmed_at", nil), eq("tx_unique_hash", nil), clause.Or(eq("tx_hash", nil), eq("tx_hash", "")), clause.Or(
+			clause.And(in("status", []string{models.PaymentStatusPending, models.PaymentStatusAwaitingPayment}),
+				clause.Or(eq("expires_at", nil), gte("expires_at", now), eq("link_type", models.PaymentLinkTypeDonation))),
+			clause.And(eq("status", models.PaymentStatusExpired), eq("link_type", models.PaymentLinkTypeDonation)),
+		))
+}
+
+func expirablePayment() clause.Expression {
+	return clause.Or(
+		in("status", []string{models.PaymentStatusPending, models.PaymentStatusAwaitingPayment}),
+		clause.And(eq("status", models.PaymentStatusPartialPaid), eq("payment_outcome", models.PaymentOutcomePartialAggregating)),
+	)
 }

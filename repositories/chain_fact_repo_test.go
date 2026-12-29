@@ -140,7 +140,7 @@ func TestChainFactRepoRecordTransactionKeepsOverlongMemoInRawMetadata(t *testing
 	if raw["memo"] != longMemo {
 		t.Fatal("raw metadata must retain the full overlong memo")
 	}
-	requirePostgresCount(t, db, &models.ChainFact{}, "event_id = ?", fact.EventID, 1)
+	requirePostgresCount(t, db, &models.ChainFact{}, eq("event_id", fact.EventID), 1)
 }
 
 func TestBuildChainFactSanitizesNullByteMemoForPostgres(t *testing.T) {
@@ -227,7 +227,7 @@ func TestChainFactRepoRecordTransactionSanitizesNullByteMemo(t *testing.T) {
 	if fact.Memo != "TRADE|1780735965119|AAAAAAAAAAA=" {
 		t.Fatalf("memo = %q, want sanitized memo", fact.Memo)
 	}
-	requirePostgresCount(t, db, &models.ChainFact{}, "event_id = ?", fact.EventID, 1)
+	requirePostgresCount(t, db, &models.ChainFact{}, eq("event_id", fact.EventID), 1)
 }
 
 func TestPrepareChainFactFallsBackToBoundedMetadataMemoKeys(t *testing.T) {
@@ -324,7 +324,7 @@ func TestChainFactRepoPostgresUpsertIdempotent(t *testing.T) {
 	if second.EventID != first.EventID || second.ID != first.ID {
 		t.Fatalf("duplicate returned %#v, want existing %#v", second, first)
 	}
-	requirePostgresCount(t, db, &models.ChainFact{}, "event_id = ?", first.EventID, 1)
+	requirePostgresCount(t, db, &models.ChainFact{}, eq("event_id", first.EventID), 1)
 }
 
 func TestChainFactRepoPostgresConcurrentRecordIsIdempotent(t *testing.T) {
@@ -386,7 +386,7 @@ func TestChainFactRepoPostgresConcurrentRecordIsIdempotent(t *testing.T) {
 		t.Fatalf("created count = %d, want exactly one", created)
 	}
 	eventID := ChainFactEventID(constants.Ethereum, "0xconcurrent", "log:9")
-	requirePostgresCount(t, db, &models.ChainFact{}, "event_id = ?", eventID, 1)
+	requirePostgresCount(t, db, &models.ChainFact{}, eq("event_id", eventID), 1)
 }
 
 func TestChainFactRepoRecordOrUpdateAdvancesFinality(t *testing.T) {
@@ -430,7 +430,7 @@ func TestChainFactRepoRecordOrUpdateAdvancesFinality(t *testing.T) {
 	if second.ID != first.ID || second.Confirmations != 3 || second.ConfirmationsRequired != 2 || !second.Finalized {
 		t.Fatalf("updated fact = %#v, want same id with finalized 3/2", second)
 	}
-	requirePostgresCount(t, db, &models.ChainFact{}, "event_id = ?", first.EventID, 1)
+	requirePostgresCount(t, db, &models.ChainFact{}, eq("event_id", first.EventID), 1)
 }
 
 func TestChainFactRepoRecordOrUpdateUpgradesZeroAmountPayload(t *testing.T) {
@@ -476,7 +476,7 @@ func TestChainFactRepoRecordOrUpdateUpgradesZeroAmountPayload(t *testing.T) {
 		!second.Finalized {
 		t.Fatalf("upgraded fact = %#v, want same id with native transfer amount and finality", second)
 	}
-	requirePostgresCount(t, db, &models.ChainFact{}, "event_id = ?", first.EventID, 1)
+	requirePostgresCount(t, db, &models.ChainFact{}, eq("event_id", first.EventID), 1)
 }
 
 func TestChainFactRepoListForDepositProcessingSkipsIgnoredFactsAndKeepsLegacyRematch(t *testing.T) {
@@ -499,7 +499,7 @@ func TestChainFactRepoListForDepositProcessingSkipsIgnoredFactsAndKeepsLegacyRem
 		t.Fatalf("mark unowned fact ignored: %v", err)
 	}
 	var ignored models.ChainFact
-	if err := db.WithContext(ctx).First(&ignored, "event_id = ?", unowned.EventID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&ignored, eq("event_id", unowned.EventID)).Error; err != nil {
 		t.Fatalf("find ignored fact: %v", err)
 	}
 	if ignored.Status != models.ChainFactStatusIgnored || ignored.CorrectionReason == "" {

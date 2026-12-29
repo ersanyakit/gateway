@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type WalletInfo struct {
@@ -163,8 +164,8 @@ func (a *AddressIndex) loadLegacyWalletRows(index map[constants.ChainID]map[stri
 func (a *AddressIndex) loadWalletAddressRows(index map[constants.ChainID]map[string]WalletInfo, limit int) error {
 	var rows []models.WalletAddress
 	query := a.db.WithContext(a.ctx).
-		Where("lifecycle_status NOT IN ?", terminalWalletAddressStatuses()).
-		Order("updated_at ASC")
+		Where(clause.Neq{Column: "lifecycle_status", Value: terminalWalletAddressStatuses()}).
+		Order(clause.OrderByColumn{Column: clause.Column{Name: "updated_at"}})
 	if err := applyAddressIndexPreloadLimit(query, limit).Find(&rows).Error; err != nil {
 		return err
 	}
@@ -182,7 +183,7 @@ func (a *AddressIndex) loadWalletAddressRows(index map[constants.ChainID]map[str
 
 func (a *AddressIndex) loadLookupRows(index map[constants.ChainID]map[string]WalletInfo, limit int) error {
 	var rows []models.WalletAddressLookup
-	query := a.db.WithContext(a.ctx).Order("updated_at ASC")
+	query := a.db.WithContext(a.ctx).Order(clause.OrderByColumn{Column: clause.Column{Name: "updated_at"}})
 	if err := applyAddressIndexPreloadLimit(query, limit).Find(&rows).Error; err != nil {
 		return err
 	}

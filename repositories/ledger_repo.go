@@ -2,15 +2,17 @@ package repositories
 
 import (
 	"context"
-	"core/constants"
+	"database/sql"
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"core/constants"
 	"core/models"
 
 	"github.com/google/uuid"
@@ -31,22 +33,32 @@ func NewLedgerRepo(db *gorm.DB) *LedgerRepo {
 
 func (r *LedgerRepo) DB() *gorm.DB { return r.db }
 
-func (r *LedgerRepo) amountIsPositive(amountRaw string) bool {
-	value, ok := new(big.Int).SetString(amountRaw, 10)
-	return ok && value.Sign() > 0
+const ledgerAmountPattern = "^[0-9]+$"
+
+// Keep the write guard in sync with the read filter. big.Int alone accepts
+// a leading plus sign, which would make the resulting hold invisible to sums.
+func positiveRawAmount(amountRaw string) bool {
+	positive := false
+	for _, digit := range amountRaw {
+		if digit < '0' || digit > '9' {
+			return false
+		}
+		positive = positive || digit != '0'
+	}
+	return positive
 }
 
 func (r *LedgerRepo) exists(ctx context.Context, key string) (bool, error) {
 	var count int64
 	err := r.db.WithContext(ctx).
 		Model(&models.LedgerEntry{}).
-		Where("idempotency_key = ?", key).
+		Where(eq("idempotency_key", key)).
 		Count(&count).Error
 	return count > 0, err
 }
 
 func (r *LedgerRepo) CreateDepositPending(ctx context.Context, txModel models.Transaction) error {
-	if txModel.MerchantID == nil || txModel.Amount == "" || !r.amountIsPositive(txModel.Amount) {
+	if txModel.MerchantID == nil || txModel.Amount == "" || !positiveRawAmount(txModel.Amount) {
 		return nil
 	}
 	key := "deposit-pending:" + txModel.UniqueHash
@@ -109,7 +121,7 @@ func (r *LedgerRepo) CreateDepositPending(ctx context.Context, txModel models.Tr
 }
 
 func (r *LedgerRepo) PostDepositAvailable(ctx context.Context, session models.PaymentSession, txModel models.Transaction) error {
-	if txModel.MerchantID == nil || txModel.Amount == "" || !r.amountIsPositive(txModel.Amount) {
+	if txModel.MerchantID == nil || txModel.Amount == "" || !positiveRawAmount(txModel.Amount) {
 		return nil
 	}
 	key := "deposit-available:" + session.ID.String() + ":" + txModel.UniqueHash
@@ -175,7 +187,7 @@ func (r *LedgerRepo) PostDepositAvailable(ctx context.Context, session models.Pa
 }
 
 func (r *LedgerRepo) PostStandaloneDepositAvailable(ctx context.Context, txModel models.Transaction) error {
-	if txModel.MerchantID == nil || txModel.Amount == "" || !r.amountIsPositive(txModel.Amount) {
+	if txModel.MerchantID == nil || txModel.Amount == "" || !positiveRawAmount(txModel.Amount) {
 		return nil
 	}
 	return r.db.WithContext(ctx).Transaction(func(dbtx *gorm.DB) error {
@@ -241,7 +253,7 @@ func (r *LedgerRepo) PostStandaloneDepositAvailable(ctx context.Context, txModel
 }
 
 func (r *LedgerRepo) PostManualDeposit(ctx context.Context, txModel models.Transaction) error {
-	if txModel.MerchantID == nil || txModel.Amount == "" || !r.amountIsPositive(txModel.Amount) {
+	if txModel.MerchantID == nil || txModel.Amount == "" || !positiveRawAmount(txModel.Amount) {
 		return nil
 	}
 	return r.db.WithContext(ctx).Transaction(func(dbtx *gorm.DB) error {
@@ -373,7 +385,7 @@ func (r *LedgerRepo) createWithdrawalHold(ctx context.Context, tx *gorm.DB, requ
 	if err != nil || exists {
 		return err
 	}
-	if !r.amountIsPositive(request.AmountRaw) {
+	if !positiveRawAmount(request.AmountRaw) {
 		return errors.New("withdrawal amount must be positive")
 	}
 	now := time.Now()
@@ -456,7 +468,7 @@ func (r *LedgerRepo) postWithdrawalDebit(ctx context.Context, tx *gorm.DB, reque
 	if err != nil || exists {
 		return err
 	}
-	if !r.amountIsPositive(request.AmountRaw) {
+	if !positiveRawAmount(request.AmountRaw) {
 		return errors.New("withdrawal amount must be positive")
 	}
 	chainID, ok := ledgerChainIDFromName(request.Chain)
@@ -555,7 +567,7 @@ func (r *LedgerRepo) RequireWithdrawalHoldWithDB(ctx context.Context, tx *gorm.D
 		return ErrLedgerReservationRequired
 	}
 	var request models.WithdrawalRequest
-	if err := tx.WithContext(ctx).First(&request, "id = ?", withdrawalID).Error; err != nil {
+	if err := tx.WithContext(ctx).First(&request, eq("id", withdrawalID)).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrLedgerReservationRequired
 		}
@@ -679,46 +691,53 @@ type ledgerHoldRequirement struct {
 	amountRaw      string
 }
 
+// References are strings because they may also carry transaction hashes.
+// Cast the parent UUID, keeping the indexed reference column untouched.
+type ledgerReferenceID struct{}
+
+func (ledgerReferenceID) Build(b clause.Builder) {
+	b.WriteQuoted(clause.Column{Table: clause.CurrentTable, Name: "id"})
+	b.WriteString("::text")
+}
+
+func unconsumedLedgerHolds(db *gorm.DB, releaseType string) *gorm.DB {
+	consumers := aliasedTable(db.Model(&models.LedgerEntry{}), clause.CurrentTable, "consumer").
+		Select("id").
+		Where(eq("consumer.reference", ledgerReferenceID{})).
+		Where(in("consumer.entry_type", ledgerHoldConsumerTypes(releaseType))).
+		Where(ne("consumer.status", models.LedgerStatusVoided))
+	return db.Model(&models.LedgerEntry{}).
+		Where(eq("status", models.LedgerStatusPending)).
+		Where(matchesPattern("amount_raw", ledgerAmountPattern)).
+		Not(existsQuery(consumers))
+}
+
 func requireLedgerHold(ctx context.Context, tx *gorm.DB, req ledgerHoldRequirement) error {
 	if tx == nil || req.id == uuid.Nil {
 		return ErrLedgerReservationRequired
 	}
+	db := tx.WithContext(ctx)
+	terminal := aliasedTable(db.Model(&models.LedgerEntry{}), clause.CurrentTable, "terminal").
+		Select("id").
+		Where(eq("terminal."+req.idColumn, req.id)).
+		Where(in("terminal.entry_type", req.terminalTypes)).
+		Where(ne("terminal.status", models.LedgerStatusVoided))
 	var rows []models.LedgerEntry
-	consumerTypes := ledgerHoldConsumerTypes(req.releaseType)
-	if err := tx.WithContext(ctx).
-		Model(&models.LedgerEntry{}).
-		Where(req.idColumn+" = ? AND entry_type = ? AND status = ?", req.id, req.entryType, models.LedgerStatusPending).
-		Where("account IN ?", []string{models.LedgerAccountMerchantAvailable, req.transitAccount}).
-		Where(`
-			NOT EXISTS (
-				SELECT 1
-				FROM ledger_entries releases
-				WHERE releases.reference = ledger_entries.id::text
-				  AND releases.entry_type IN ?
-				  AND releases.status <> ?
-			)
-			`, consumerTypes, models.LedgerStatusVoided).
-		Where(`
-				NOT EXISTS (
-					SELECT 1
-					FROM ledger_entries terminal
-					WHERE terminal.`+req.idColumn+` = ledger_entries.`+req.idColumn+`
-					  AND terminal.entry_type IN ?
-					  AND terminal.status <> ?
-				)
-			`, req.terminalTypes, models.LedgerStatusVoided).
+	if err := unconsumedLedgerHolds(db, req.releaseType).
+		Where(eq(req.idColumn, req.id)).
+		Where(eq("entry_type", req.entryType)).
+		Where(in("account", []string{models.LedgerAccountMerchantAvailable, req.transitAccount})).
+		Not(existsQuery(terminal)).
 		Find(&rows).Error; err != nil {
 		return err
 	}
-	matches := map[string]bool{}
+	if err := validateHoldReleaseRows(rows, req.transitAccount); err != nil {
+		return err
+	}
 	for _, row := range rows {
 		if !ledgerHoldEntryMatches(row, req) {
-			continue
+			return ErrLedgerReservationRequired
 		}
-		matches[row.Account] = true
-	}
-	if !matches[models.LedgerAccountMerchantAvailable] || !matches[req.transitAccount] {
-		return ErrLedgerReservationRequired
 	}
 	return nil
 }
@@ -746,7 +765,7 @@ func ledgerHoldEntryMatches(row models.LedgerEntry, req ledgerHoldRequirement) b
 	if req.chainID != row.ChainID {
 		return false
 	}
-	if !sameOptionalToken(row.Token, req.token) {
+	if !paymentTokenMatches(row.ChainID, row.Token, req.token) {
 		return false
 	}
 	if row.Account == models.LedgerAccountMerchantAvailable && row.Direction != models.LedgerDirectionDebit {
@@ -765,26 +784,11 @@ func sameUUIDPtr(left, right *uuid.UUID) bool {
 	return *left == *right
 }
 
-func sameOptionalToken(left, right *string) bool {
-	leftValue := ""
-	if left != nil {
-		leftValue = strings.TrimSpace(*left)
-	}
-	rightValue := ""
-	if right != nil {
-		rightValue = strings.TrimSpace(*right)
-	}
-	if leftValue == "" || rightValue == "" {
-		return leftValue == "" && rightValue == ""
-	}
-	return strings.EqualFold(leftValue, rightValue)
-}
-
 func (r *LedgerRepo) existsWithDB(ctx context.Context, tx *gorm.DB, key string) (bool, error) {
 	var count int64
 	err := tx.WithContext(ctx).
 		Model(&models.LedgerEntry{}).
-		Where("idempotency_key = ?", key).
+		Where(eq("idempotency_key", key)).
 		Count(&count).Error
 	return count > 0, err
 }
@@ -825,77 +829,86 @@ type ledgerProjectionRefreshKey struct {
 	Account          string
 }
 
+func ledgerProjectionKeys(entry models.LedgerEntry) []ledgerProjectionRefreshKey {
+	keys := make([]ledgerProjectionRefreshKey, 0, 4)
+	tokenFingerprint := ledgerBalanceProjectionTokenFingerprint(entry.ChainID, entry.Token)
+	add := func(scope string, merchantID uuid.UUID, domainID, walletID *uuid.UUID) {
+		key := ledgerProjectionRefreshKey{
+			ScopeType: scope, ScopeKey: ledgerBalanceProjectionScopeKey(scope, merchantID, domainID, walletID),
+			MerchantID: merchantID, HasMerchantID: merchantID != uuid.Nil,
+			ChainID: entry.ChainID, TokenFingerprint: tokenFingerprint, Symbol: entry.Symbol,
+			Decimals: entry.Decimals, Account: entry.Account,
+		}
+		if domainID != nil {
+			key.DomainID, key.HasDomainID = *domainID, true
+		}
+		if walletID != nil {
+			key.WalletID, key.HasWalletID = *walletID, true
+		}
+		keys = append(keys, key)
+	}
+	add(models.LedgerBalanceProjectionScopeMerchant, entry.MerchantID, nil, nil)
+	if entry.DomainID != nil {
+		add(models.LedgerBalanceProjectionScopeDomain, entry.MerchantID, entry.DomainID, nil)
+		if entry.WalletID != nil {
+			add(models.LedgerBalanceProjectionScopeWallet, entry.MerchantID, entry.DomainID, entry.WalletID)
+		}
+	}
+	if ledgerProjectionPlatformAccount(entry.Account) {
+		add(models.LedgerBalanceProjectionScopePlatform, uuid.Nil, nil, nil)
+	}
+	return keys
+}
+
+// Always acquire projection locks in the same order across concurrent writers.
+func sortedLedgerProjectionKeys[T any](set map[ledgerProjectionRefreshKey]T) []ledgerProjectionRefreshKey {
+	keys := make([]ledgerProjectionRefreshKey, 0, len(set))
+	for key := range set {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		a, b := keys[i], keys[j]
+		if a.ScopeKey != b.ScopeKey {
+			return a.ScopeKey < b.ScopeKey
+		}
+		if a.ChainID != b.ChainID {
+			return a.ChainID < b.ChainID
+		}
+		if a.TokenFingerprint != b.TokenFingerprint {
+			return a.TokenFingerprint < b.TokenFingerprint
+		}
+		if a.Symbol != b.Symbol {
+			return a.Symbol < b.Symbol
+		}
+		if a.Decimals != b.Decimals {
+			return a.Decimals < b.Decimals
+		}
+		return a.Account < b.Account
+	})
+	return keys
+}
+
 func (r *LedgerRepo) refreshLedgerBalanceProjectionsForEntries(ctx context.Context, tx *gorm.DB, entries []models.LedgerEntry) error {
 	keys := make(map[ledgerProjectionRefreshKey]struct{})
 	for _, entry := range entries {
 		if !ledgerEntryAffectsBalanceProjection(entry) {
 			continue
 		}
-		tokenFingerprint := ledgerBalanceProjectionTokenFingerprint(entry.Token)
-		addKey := func(scopeType string, scopeKey string, merchantID uuid.UUID, domainID *uuid.UUID, walletID *uuid.UUID) {
-			scopeKey = strings.TrimSpace(scopeKey)
-			if scopeKey == "" {
-				return
-			}
-			key := ledgerProjectionRefreshKey{
-				ScopeType:        scopeType,
-				ScopeKey:         scopeKey,
-				ChainID:          entry.ChainID,
-				TokenFingerprint: tokenFingerprint,
-				Symbol:           entry.Symbol,
-				Decimals:         entry.Decimals,
-				Account:          entry.Account,
-			}
-			if merchantID != uuid.Nil {
-				key.MerchantID = merchantID
-				key.HasMerchantID = true
-			}
-			if domainID != nil {
-				key.DomainID = *domainID
-				key.HasDomainID = true
-			}
-			if walletID != nil {
-				key.WalletID = *walletID
-				key.HasWalletID = true
-			}
+		for _, key := range ledgerProjectionKeys(entry) {
 			keys[key] = struct{}{}
 		}
-		addKey(
-			models.LedgerBalanceProjectionScopeMerchant,
-			ledgerBalanceProjectionScopeKey(models.LedgerBalanceProjectionScopeMerchant, entry.MerchantID, nil, nil),
-			entry.MerchantID,
-			nil,
-			nil,
-		)
-		if entry.DomainID != nil {
-			addKey(
-				models.LedgerBalanceProjectionScopeDomain,
-				ledgerBalanceProjectionScopeKey(models.LedgerBalanceProjectionScopeDomain, entry.MerchantID, entry.DomainID, nil),
-				entry.MerchantID,
-				entry.DomainID,
-				nil,
-			)
-		}
-		if entry.DomainID != nil && entry.WalletID != nil {
-			addKey(
-				models.LedgerBalanceProjectionScopeWallet,
-				ledgerBalanceProjectionScopeKey(models.LedgerBalanceProjectionScopeWallet, entry.MerchantID, entry.DomainID, entry.WalletID),
-				entry.MerchantID,
-				entry.DomainID,
-				entry.WalletID,
-			)
-		}
-		if ledgerProjectionPlatformAccount(entry.Account) {
-			addKey(
-				models.LedgerBalanceProjectionScopePlatform,
-				ledgerBalanceProjectionScopeKey(models.LedgerBalanceProjectionScopePlatform, uuid.Nil, nil, nil),
-				uuid.Nil,
-				nil,
-				nil,
-			)
-		}
 	}
-	for key := range keys {
+	var previousLock string
+	for _, key := range sortedLedgerProjectionKeys(keys) {
+		// Serialize before the sum. Locking just the upsert could overwrite
+		// an earlier transaction with a total computed before it committed.
+		lockKey := fmt.Sprintf("ledger-projection:%s:%d:%q", key.ScopeKey, key.ChainID, key.TokenFingerprint)
+		if lockKey != previousLock {
+			if err := lockTransactionKey(ctx, tx, lockKey); err != nil {
+				return err
+			}
+			previousLock = lockKey
+		}
 		if err := r.refreshLedgerBalanceProjection(ctx, tx, key); err != nil {
 			return err
 		}
@@ -919,41 +932,72 @@ func ledgerEntryAffectsBalanceProjection(entry models.LedgerEntry) bool {
 	return true
 }
 
-func ledgerProjectionPlatformAccount(account string) bool {
-	switch strings.TrimSpace(account) {
-	case models.LedgerAccountMerchantPending,
-		models.LedgerAccountMerchantAvailable,
-		models.LedgerAccountWithdrawalTransit,
-		models.LedgerAccountRefundTransit,
-		models.LedgerAccountSweepTransit:
-		return true
-	default:
-		return false
+func ledgerPlatformAccounts() []string {
+	return []string{
+		models.LedgerAccountMerchantPending, models.LedgerAccountMerchantAvailable,
+		models.LedgerAccountWithdrawalTransit, models.LedgerAccountRefundTransit,
+		models.LedgerAccountSweepTransit,
 	}
 }
 
-func (r *LedgerRepo) refreshLedgerBalanceProjection(ctx context.Context, tx *gorm.DB, key ledgerProjectionRefreshKey) error {
-	query := tx.WithContext(ctx).
-		Model(&models.LedgerEntry{}).
-		Select(`
-			COALESCE(SUM(CASE WHEN direction = 'credit' THEN amount_raw::numeric ELSE -amount_raw::numeric END), 0)::text AS balance_raw,
-			COUNT(*)::bigint AS source_ledger_entry_count
-		`).
-		Where("status IN ?", []string{models.LedgerStatusPending, models.LedgerStatusPosted}).
-		Where("amount_raw ~ '^[0-9]+$'").
-		Where("chain_id = ? AND symbol = ? AND decimals = ? AND account = ?", key.ChainID, key.Symbol, key.Decimals, key.Account)
-	if key.TokenFingerprint == "native" {
-		query = query.Where("token IS NULL OR btrim(token) = ''")
-	} else {
-		query = query.Where("LOWER(btrim(token)) = ?", key.TokenFingerprint)
+func ledgerProjectionPlatformAccount(account string) bool {
+	return slices.Contains(ledgerPlatformAccounts(), strings.TrimSpace(account))
+}
+
+// Monetary amounts stay numeric in the aggregate so comparisons and sorting
+// retain full precision, even beyond the width of a native integer.
+type ledgerNetAmount string
+
+type ledgerNumericAmount struct{ negative bool }
+
+func (amount ledgerNumericAmount) Build(b clause.Builder) {
+	if amount.negative {
+		b.WriteByte('-')
 	}
+	b.WriteQuoted(column("amount_raw"))
+	b.WriteString("::numeric")
+}
+
+func (alias ledgerNetAmount) Build(b clause.Builder) {
+	signed := chooseValue(eq("direction", models.LedgerDirectionCredit), ledgerNumericAmount{}, ledgerNumericAmount{negative: true})
+	orZero(scalarFunction{"SUM", []any{signed}}).Build(b)
+	if alias != "" {
+		b.WriteString(" AS ")
+		b.WriteQuoted(column(string(alias)))
+	}
+}
+
+func activeLedgerEntries(db *gorm.DB) *gorm.DB {
+	return db.Model(&models.LedgerEntry{}).
+		Where(in("status", []string{models.LedgerStatusPending, models.LedgerStatusPosted})).
+		Where(matchesPattern("amount_raw", ledgerAmountPattern))
+}
+
+// Spending checks and incremental projections must compare the exact same
+// asset. Only chains with case-insensitive addresses can fold token case.
+func ledgerAssetToken(chainID constants.ChainID, token *string) clause.Expression {
+	normalized := trimmed("token")
+	if token == nil || strings.TrimSpace(*token) == "" {
+		return clause.Or(eq("token", nil), comparison{normalized, " = ", ""})
+	}
+	if walletAddressCaseInsensitive(chainID) {
+		normalized = scalarFunction{"LOWER", []any{normalized}}
+	}
+	return comparison{normalized, " = ", NormalizeWalletLookupAddress(chainID, *token)}
+}
+
+func (r *LedgerRepo) refreshLedgerBalanceProjection(ctx context.Context, tx *gorm.DB, key ledgerProjectionRefreshKey) error {
+	query := activeLedgerEntries(tx.WithContext(ctx)).
+		Clauses(project(ledgerNetAmount("balance_raw"), rowCount("source_ledger_entry_count"))).
+		Where(map[string]any{"chain_id": key.ChainID, "symbol": key.Symbol, "decimals": key.Decimals, "account": key.Account}).
+		Where(ledgerAssetToken(key.ChainID, ledgerProjectionTokenPtr(key.TokenFingerprint)))
 	switch key.ScopeType {
 	case models.LedgerBalanceProjectionScopeMerchant:
-		query = query.Where("merchant_id = ?", key.MerchantID)
+		query = query.Where(eq("merchant_id", key.MerchantID))
 	case models.LedgerBalanceProjectionScopeDomain:
-		query = query.Where("merchant_id = ? AND domain_id = ?", key.MerchantID, key.DomainID)
+		query = query.Where(map[string]any{"merchant_id": key.MerchantID, "domain_id": key.DomainID})
 	case models.LedgerBalanceProjectionScopeWallet:
-		query = query.Where("merchant_id = ? AND domain_id = ? AND wallet_id = ?", key.MerchantID, key.DomainID, key.WalletID)
+		query = query.Where(map[string]any{"merchant_id": key.MerchantID, "domain_id": key.DomainID, "wallet_id": key.WalletID})
 	case models.LedgerBalanceProjectionScopePlatform:
 		if !ledgerProjectionPlatformAccount(key.Account) {
 			return nil
@@ -966,19 +1010,26 @@ func (r *LedgerRepo) refreshLedgerBalanceProjection(ctx context.Context, tx *gor
 		BalanceRaw             string
 		SourceLedgerEntryCount int64
 	}
-	if err := query.Scan(&aggregate).Error; err != nil {
+	if err := query.Find(&aggregate).Error; err != nil {
 		return err
 	}
 	if aggregate.SourceLedgerEntryCount == 0 ||
 		(key.ScopeType == models.LedgerBalanceProjectionScopePlatform && strings.TrimSpace(aggregate.BalanceRaw) == "0") {
 		return tx.WithContext(ctx).
-			Where("scope_type = ? AND scope_key = ? AND chain_id = ? AND token_fingerprint = ? AND symbol = ? AND decimals = ? AND account = ?",
-				key.ScopeType, key.ScopeKey, key.ChainID, key.TokenFingerprint, key.Symbol, key.Decimals, key.Account).
+			Where(map[string]any{
+				"scope_type": key.ScopeType, "scope_key": key.ScopeKey, "chain_id": key.ChainID,
+				"token_fingerprint": key.TokenFingerprint, "symbol": key.Symbol,
+				"decimals": key.Decimals, "account": key.Account,
+			}).
 			Delete(&models.LedgerBalanceProjection{}).Error
 	}
 
-	now := time.Now()
-	projection := models.LedgerBalanceProjection{
+	projection := key.projection(aggregate.BalanceRaw, aggregate.SourceLedgerEntryCount, time.Now())
+	return tx.WithContext(ctx).Clauses(ledgerProjectionUpsert()).Create(&projection).Error
+}
+
+func (key ledgerProjectionRefreshKey) projection(balance string, count int64, now time.Time) models.LedgerBalanceProjection {
+	return models.LedgerBalanceProjection{
 		ID:                     uuid.New(),
 		ScopeType:              key.ScopeType,
 		ScopeKey:               key.ScopeKey,
@@ -991,13 +1042,16 @@ func (r *LedgerRepo) refreshLedgerBalanceProjection(ctx context.Context, tx *gor
 		Symbol:                 key.Symbol,
 		Decimals:               key.Decimals,
 		Account:                key.Account,
-		BalanceRaw:             aggregate.BalanceRaw,
-		SourceLedgerEntryCount: aggregate.SourceLedgerEntryCount,
+		BalanceRaw:             balance,
+		SourceLedgerEntryCount: count,
 		ProjectedAt:            now,
 		CreatedAt:              now,
 		UpdatedAt:              now,
 	}
-	return tx.WithContext(ctx).Clauses(clause.OnConflict{
+}
+
+func ledgerProjectionUpsert() clause.OnConflict {
+	return clause.OnConflict{
 		Columns: []clause.Column{
 			{Name: "scope_type"},
 			{Name: "scope_key"},
@@ -1017,7 +1071,7 @@ func (r *LedgerRepo) refreshLedgerBalanceProjection(ctx context.Context, tx *gor
 			"projected_at",
 			"updated_at",
 		}),
-	}).Create(&projection).Error
+	}
 }
 
 func ledgerProjectionUUIDPtr(id uuid.UUID, ok bool) *uuid.UUID {
@@ -1032,7 +1086,7 @@ func ledgerProjectionTokenPtr(tokenFingerprint string) *string {
 	if strings.TrimSpace(tokenFingerprint) == "" || tokenFingerprint == "native" {
 		return nil
 	}
-	value := strings.ToLower(strings.TrimSpace(tokenFingerprint))
+	value := strings.TrimPrefix(strings.TrimSpace(tokenFingerprint), ledgerExactTokenPrefix)
 	return &value
 }
 
@@ -1071,22 +1125,11 @@ func (r *LedgerRepo) activeHoldRows(ctx context.Context, tx *gorm.DB, req ledger
 		return nil, ErrLedgerReservationRequired
 	}
 	var rows []models.LedgerEntry
-	err := tx.WithContext(ctx).
-		Table("ledger_entries AS holds").
-		Select("holds.*").
-		Where("holds."+req.idColumn+" = ? AND holds.entry_type = ? AND holds.status = ?", req.id, req.holdType, models.LedgerStatusPending).
-		Where("holds.account IN ?", []string{models.LedgerAccountMerchantAvailable, req.transitAccount}).
-		Where("holds.amount_raw ~ '^[0-9]+$'").
-		Where(`
-			NOT EXISTS (
-				SELECT 1
-				FROM ledger_entries releases
-				WHERE releases.reference = holds.id::text
-				  AND releases.entry_type IN ?
-				  AND releases.status <> ?
-			)
-		`, ledgerHoldConsumerTypes(req.releaseType), models.LedgerStatusVoided).
-		Order("holds.account ASC").
+	err := unconsumedLedgerHolds(tx.WithContext(ctx), req.releaseType).
+		Where(eq(req.idColumn, req.id)).
+		Where(eq("entry_type", req.holdType)).
+		Where(in("account", []string{models.LedgerAccountMerchantAvailable, req.transitAccount})).
+		Order(asc("account")).
 		Find(&rows).Error
 	return rows, err
 }
@@ -1238,7 +1281,7 @@ func validateHoldReleaseRows(rows []models.LedgerEntry, transitAccount string) e
 	if available == nil || transit == nil {
 		return ErrLedgerReservationRequired
 	}
-	if !ledgerRowsShareReleaseScope(*available, *transit) {
+	if available.IdempotencyKey != transit.IdempotencyKey || !ledgerRowsShareReleaseScope(*available, *transit) {
 		return ErrLedgerReservationRequired
 	}
 	return nil
@@ -1248,7 +1291,7 @@ func ledgerRowsShareReleaseScope(left models.LedgerEntry, right models.LedgerEnt
 	if left.MerchantID != right.MerchantID || !sameUUIDPtr(left.DomainID, right.DomainID) || !sameUUIDPtr(left.WalletID, right.WalletID) {
 		return false
 	}
-	if left.ChainID != right.ChainID || !sameOptionalToken(left.Token, right.Token) {
+	if left.ChainID != right.ChainID || !paymentTokenMatches(left.ChainID, left.Token, right.Token) {
 		return false
 	}
 	if !strings.EqualFold(strings.TrimSpace(left.Symbol), strings.TrimSpace(right.Symbol)) || left.Decimals != right.Decimals {
@@ -1354,11 +1397,11 @@ func transactionReversalOriginals(ctx context.Context, tx *gorm.DB, transactionU
 	}
 	var originals []models.LedgerEntry
 	err := tx.WithContext(ctx).
-		Where("transaction_unique_hash = ?", strings.TrimSpace(transactionUniqueHash)).
-		Where("status <> ?", models.LedgerStatusVoided).
-		Where("entry_type <> ?", models.LedgerEntryTypeReorgReversal).
-		Where("amount_raw ~ '^[0-9]+$'").
-		Order("created_at ASC, id ASC").
+		Where(eq("transaction_unique_hash", strings.TrimSpace(transactionUniqueHash))).
+		Where(ne("status", models.LedgerStatusVoided)).
+		Where(ne("entry_type", models.LedgerEntryTypeReorgReversal)).
+		Where(matchesPattern("amount_raw", ledgerAmountPattern)).
+		Order(asc("created_at")).Order(asc("id")).
 		Find(&originals).Error
 	return originals, err
 }
@@ -1377,11 +1420,11 @@ func (r *LedgerRepo) PostTransactionRestorationWithDB(ctx context.Context, tx *g
 	var reversals []models.LedgerEntry
 	if err := tx.WithContext(ctx).
 		Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("transaction_unique_hash = ?", txModel.UniqueHash).
-		Where("entry_type = ?", models.LedgerEntryTypeReorgReversal).
-		Where("status <> ?", models.LedgerStatusVoided).
-		Where("amount_raw ~ '^[0-9]+$'").
-		Order("created_at ASC, id ASC").
+		Where(eq("transaction_unique_hash", txModel.UniqueHash)).
+		Where(eq("entry_type", models.LedgerEntryTypeReorgReversal)).
+		Where(ne("status", models.LedgerStatusVoided)).
+		Where(matchesPattern("amount_raw", ledgerAmountPattern)).
+		Order(asc("created_at")).Order(asc("id")).
 		Find(&reversals).Error; err != nil {
 		return 0, err
 	}
@@ -1474,7 +1517,7 @@ func ledgerEntryHasSweepOperationalLineage(ctx context.Context, tx *gorm.DB, ent
 			var parent models.LedgerEntry
 			if err := tx.WithContext(ctx).
 				Select("id", "entry_type", "reference").
-				First(&parent, "id = ?", id).Error; err != nil {
+				First(&parent, eq("id", id)).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					return false, nil
 				}
@@ -1490,7 +1533,7 @@ func ledgerEntryHasSweepOperationalLineage(ctx context.Context, tx *gorm.DB, ent
 
 func (r *LedgerRepo) lockLedgerAsset(ctx context.Context, tx *gorm.DB, merchantID uuid.UUID, domainID *uuid.UUID, chainID constants.ChainID, token *string) error {
 	lockKey := ledgerAssetLockMapKey(merchantID, domainID, chainID, token)
-	return tx.WithContext(ctx).Exec("SELECT pg_advisory_xact_lock(hashtext(?))", lockKey).Error
+	return lockTransactionKey(ctx, tx, lockKey)
 }
 
 func (r *LedgerRepo) ensureAvailableBalance(ctx context.Context, tx *gorm.DB, merchantID uuid.UUID, domainID *uuid.UUID, chainID constants.ChainID, token *string, amountRaw string) error {
@@ -1499,27 +1542,17 @@ func (r *LedgerRepo) ensureAvailableBalance(ctx context.Context, tx *gorm.DB, me
 		return errors.New("withdrawal amount must be positive")
 	}
 
-	query := tx.WithContext(ctx).
-		Model(&models.LedgerEntry{}).
-		Select("COALESCE(SUM(CASE WHEN direction = 'credit' THEN amount_raw::numeric ELSE -amount_raw::numeric END), 0)::text").
-		Where("merchant_id = ? AND chain_id = ? AND account = ? AND status IN ?", merchantID, chainID, models.LedgerAccountMerchantAvailable, []string{models.LedgerStatusPending, models.LedgerStatusPosted}).
-		Where("amount_raw ~ '^[0-9]+$'")
+	query := activeLedgerEntries(tx.WithContext(ctx)).
+		Where(map[string]any{"merchant_id": merchantID, "chain_id": chainID, "account": models.LedgerAccountMerchantAvailable}).
+		Where(ledgerAssetToken(chainID, token))
 	if domainID != nil {
-		query = query.Where("domain_id = ?", *domainID)
+		query = query.Where(eq("domain_id", *domainID))
 	}
-	if token == nil || strings.TrimSpace(*token) == "" {
-		query = query.Where("token IS NULL OR token = ''")
-	} else {
-		query = query.Where("LOWER(token) = LOWER(?)", strings.TrimSpace(*token))
-	}
-
-	var raw string
-	if err := query.Scan(&raw).Error; err != nil {
+	var result struct{ BalanceRaw string }
+	if err := query.Clauses(project(ledgerNetAmount("balance_raw"))).Find(&result).Error; err != nil {
 		return err
 	}
-	if raw == "" {
-		raw = "0"
-	}
+	raw := result.BalanceRaw
 	available, ok := new(big.Int).SetString(raw, 10)
 	if !ok {
 		return fmt.Errorf("invalid available balance: %s", raw)
@@ -1631,7 +1664,7 @@ func (r *LedgerRepo) createRefundHold(ctx context.Context, tx *gorm.DB, refund m
 	if err != nil || exists {
 		return err
 	}
-	if !r.amountIsPositive(refund.AmountRaw) {
+	if !positiveRawAmount(refund.AmountRaw) {
 		return errors.New("refund amount must be positive")
 	}
 	if refund.PaymentID != session.ID {
@@ -1823,7 +1856,7 @@ func (r *LedgerRepo) createSweepHold(ctx context.Context, tx *gorm.DB, job model
 	if err := validateSweepJobTransaction(job, txModel); err != nil {
 		return err
 	}
-	if !r.amountIsPositive(txModel.Amount) {
+	if !positiveRawAmount(txModel.Amount) {
 		return errors.New("sweep amount must be positive")
 	}
 	chainID := txModel.ChainID
@@ -1903,8 +1936,8 @@ func (r *LedgerRepo) nextSweepHoldGenerationKey(ctx context.Context, tx *gorm.DB
 
 	var rows []models.LedgerEntry
 	if err := tx.WithContext(ctx).
-		Where("sweep_job_id = ? AND entry_type = ? AND status = ?", job.ID, models.LedgerEntryTypeSweepHold, models.LedgerStatusPending).
-		Order("created_at ASC, id ASC").
+		Where(map[string]any{"sweep_job_id": job.ID, "entry_type": models.LedgerEntryTypeSweepHold, "status": models.LedgerStatusPending}).
+		Order(asc("created_at")).Order(asc("id")).
 		Find(&rows).Error; err != nil {
 		return "", false, err
 	}
@@ -1918,7 +1951,8 @@ func (r *LedgerRepo) nextSweepHoldGenerationKey(ctx context.Context, tx *gorm.DB
 	var normalReleaseCount int64
 	if err := tx.WithContext(ctx).
 		Model(&models.LedgerEntry{}).
-		Where("sweep_job_id = ? AND entry_type = ? AND status <> ?", job.ID, models.LedgerEntryTypeSweepRelease, models.LedgerStatusVoided).
+		Where(map[string]any{"sweep_job_id": job.ID, "entry_type": models.LedgerEntryTypeSweepRelease}).
+		Where(ne("status", models.LedgerStatusVoided)).
 		Count(&normalReleaseCount).Error; err != nil {
 		return "", false, err
 	}
@@ -1957,7 +1991,8 @@ func (r *LedgerRepo) nextSweepHoldGenerationKey(ctx context.Context, tx *gorm.DB
 		var reorgConsumers int64
 		if err := tx.WithContext(ctx).
 			Model(&models.LedgerEntry{}).
-			Where("reference = ? AND entry_type = ? AND status <> ?", row.ID.String(), models.LedgerEntryTypeReorgReversal, models.LedgerStatusVoided).
+			Where(map[string]any{"reference": row.ID.String(), "entry_type": models.LedgerEntryTypeReorgReversal}).
+			Where(ne("status", models.LedgerStatusVoided)).
 			Count(&reorgConsumers).Error; err != nil {
 			return "", false, err
 		}
@@ -2010,33 +2045,21 @@ func (r *LedgerRepo) ReleaseSweepHoldsForWithdrawalWithDB(ctx context.Context, t
 		AmountRaw  string    `gorm:"column:amount_raw"`
 	}
 	var candidates []sweepHoldCandidate
-	query := tx.WithContext(ctx).
-		Model(&models.LedgerEntry{}).
-		Select("sweep_job_id, SUM(amount_raw::numeric)::text AS amount_raw").
-		Where("sweep_job_id IS NOT NULL").
-		Where("entry_type = ? AND account = ? AND status = ?", models.LedgerEntryTypeSweepHold, models.LedgerAccountSweepTransit, models.LedgerStatusPending).
-		Where("merchant_id = ? AND wallet_id = ? AND chain_id = ?", request.MerchantID, request.WalletID, chainID).
-		Where("amount_raw ~ '^[0-9]+$'").
-		Where(`
-			NOT EXISTS (
-				SELECT 1
-				FROM ledger_entries releases
-				WHERE releases.reference = ledger_entries.id::text
-				  AND releases.entry_type IN ?
-				  AND releases.status <> ?
-			)
-		`, ledgerHoldConsumerTypes(models.LedgerEntryTypeSweepRelease), models.LedgerStatusVoided)
-	if request.DomainID != nil {
-		query = query.Where("domain_id = ?", *request.DomainID)
-	} else {
-		query = query.Where("domain_id IS NULL")
-	}
-	if request.Token == nil || strings.TrimSpace(*request.Token) == "" {
-		query = query.Where("token IS NULL OR token = ''")
-	} else {
-		query = query.Where("LOWER(token) = LOWER(?)", strings.TrimSpace(*request.Token))
-	}
-	if err := query.Group("sweep_job_id").Order("MIN(created_at) ASC, sweep_job_id ASC").Find(&candidates).Error; err != nil {
+	if err := unconsumedLedgerHolds(tx.WithContext(ctx), models.LedgerEntryTypeSweepRelease).
+		Clauses(project(field("sweep_job_id"), sumNumeric("amount_raw", "amount_raw"), minColumn("created_at", "first_created_at"))).
+		Where(ne("sweep_job_id", nil)).
+		Where(map[string]any{
+			"entry_type":  models.LedgerEntryTypeSweepHold,
+			"account":     models.LedgerAccountSweepTransit,
+			"merchant_id": request.MerchantID,
+			"wallet_id":   request.WalletID,
+			"chain_id":    chainID,
+			"domain_id":   request.DomainID,
+		}).
+		Where(ledgerAssetToken(chainID, request.Token)).
+		Group("sweep_job_id").
+		Order(asc("first_created_at")).Order(asc("sweep_job_id")).
+		Find(&candidates).Error; err != nil {
 		return err
 	}
 
@@ -2088,7 +2111,7 @@ func (r *LedgerRepo) PostSweepReleaseWithDB(ctx context.Context, tx *gorm.DB, jo
 	if err := validateSweepJobTransaction(job, txModel); err != nil {
 		return err
 	}
-	if !r.amountIsPositive(txModel.Amount) {
+	if !positiveRawAmount(txModel.Amount) {
 		return errors.New("sweep amount must be positive")
 	}
 	key := sweepReleaseKey(job.ID)
@@ -2173,7 +2196,7 @@ func validateSweepJobTransaction(job models.SweepJob, txModel models.Transaction
 	if job.ChainID != txModel.ChainID {
 		return errors.New("sweep job chain mismatch")
 	}
-	if !sameOptionalToken(job.Token, txModel.Token) {
+	if !paymentTokenMatches(txModel.ChainID, job.Token, txModel.Token) {
 		return errors.New("sweep job token mismatch")
 	}
 	return nil
@@ -2189,7 +2212,7 @@ func (r *LedgerRepo) PostRefundDebitWithDB(ctx context.Context, tx *gorm.DB, ref
 	if err != nil || exists {
 		return err
 	}
-	if !r.amountIsPositive(refund.AmountRaw) {
+	if !positiveRawAmount(refund.AmountRaw) {
 		return errors.New("refund amount must be positive")
 	}
 	chainID, symbol, decimals, err := ledgerRefundAssetFromSession(session)
@@ -2315,28 +2338,29 @@ type LedgerInvariantIssue struct {
 	NetRaw         string
 }
 
+// Derive both lists from one set of dimensions. Every non-aggregate in
+// the projection must also be a grouping column, including tenant IDs.
+func groupedLedgerTotals(db *gorm.DB, dimensions []string, totals ...clause.Expression) *gorm.DB {
+	group := clause.GroupBy{Columns: make([]clause.Column, 0, len(dimensions))}
+	fields := make([]clause.Expression, 0, len(dimensions)+len(totals))
+	for _, name := range dimensions {
+		group.Columns = append(group.Columns, column(name))
+		fields = append(fields, field(name))
+	}
+	fields = append(fields, totals...)
+	return db.Clauses(project(fields...), group)
+}
+
 func (r *LedgerRepo) FindInvariantIssues(ctx context.Context, limit int) ([]LedgerInvariantIssue, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 200
 	}
 	var rows []LedgerInvariantIssue
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT idempotency_key,
-		       merchant_id,
-		       domain_id,
-		       chain_id,
-		       token,
-		       symbol,
-		       SUM(CASE WHEN direction = 'credit' THEN amount_raw::numeric ELSE -amount_raw::numeric END)::text AS net_raw
-		FROM ledger_entries
-		WHERE idempotency_key <> ''
-		  AND status <> 'voided'
-		  AND amount_raw ~ '^[0-9]+$'
-		GROUP BY idempotency_key, merchant_id, domain_id, chain_id, token, symbol
-		HAVING SUM(CASE WHEN direction = 'credit' THEN amount_raw::numeric ELSE -amount_raw::numeric END) <> 0
-		ORDER BY idempotency_key ASC
-		LIMIT ?
-	`, limit).Scan(&rows).Error
+	base := activeLedgerEntries(r.db.WithContext(ctx)).Where(ne("idempotency_key", ""))
+	err := groupedLedgerTotals(base, []string{"idempotency_key", "merchant_id", "domain_id", "chain_id", "token", "symbol"}, ledgerNetAmount("net_raw")).
+		Having(comparison{ledgerNetAmount(""), " <> ", 0}).
+		Order(asc("idempotency_key")).Order(asc("merchant_id")).Order(asc("domain_id")).
+		Limit(limit).Find(&rows).Error
 	return rows, err
 }
 
@@ -2350,51 +2374,25 @@ func (r *LedgerRepo) WalletIDsWithPositiveAvailableBalance(ctx context.Context, 
 	if limit < 1 || limit > 200 {
 		limit = 50
 	}
-	tokenValue := ""
-	if token != nil {
-		tokenValue = strings.ToLower(strings.TrimSpace(*token))
-	}
-
-	tokenPredicate := "(token IS NULL OR token = '')"
-	args := []any{
-		int64(chainID),
-	}
-	if tokenValue != "" {
-		tokenPredicate = "LOWER(token) = ?"
-		args = append(args, tokenValue)
-	}
-
-	baseQuery := fmt.Sprintf(`
-		FROM ledger_entries
-		WHERE wallet_id IS NOT NULL
-		  AND chain_id = ?
-		  AND account IN ('merchant_available', 'sweep_transit')
-		  AND status IN ('pending', 'posted')
-		  AND amount_raw ~ '^[0-9]+$'
-		  AND %s
-		GROUP BY wallet_id
-		HAVING SUM(CASE WHEN direction = 'credit' THEN amount_raw::numeric ELSE -amount_raw::numeric END) > 0
-	`, tokenPredicate)
-
+	db := r.db.WithContext(ctx)
+	active := activeLedgerEntries(db).
+		Where(ne("wallet_id", nil)).Where(ne("wallet_id", uuid.Nil)).
+		Where(eq("chain_id", chainID)).
+		Where(in("account", []string{models.LedgerAccountMerchantAvailable, models.LedgerAccountSweepTransit})).
+		Where(ledgerAssetToken(chainID, token))
+	balances := groupedLedgerTotals(active, []string{"wallet_id"}, ledgerNetAmount("available_raw")).
+		Having(comparison{ledgerNetAmount(""), " > ", 0})
 	var total int64
-	countQuery := "SELECT COUNT(*) FROM (SELECT wallet_id " + baseQuery + ") positive_wallets"
-	if err := r.db.WithContext(ctx).Raw(countQuery, args...).Scan(&total).Error; err != nil {
+	if err := db.Table("(?) ?", balances, clause.Table{Name: "positive_wallets"}).Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	if total == 0 {
-		return []uuid.UUID{}, 0, nil
+	if total == 0 || int64(page-1) > (total-1)/int64(limit) {
+		return []uuid.UUID{}, total, nil
 	}
 
 	rows := make([]LedgerWalletBalanceIDRow, 0, limit)
-	queryArgs := append(append([]any{}, args...), limit, (page-1)*limit)
-	query := `
-		SELECT wallet_id,
-		       SUM(CASE WHEN direction = 'credit' THEN amount_raw::numeric ELSE -amount_raw::numeric END)::text AS available_raw
-	` + baseQuery + `
-		ORDER BY SUM(CASE WHEN direction = 'credit' THEN amount_raw::numeric ELSE -amount_raw::numeric END) DESC, wallet_id ASC
-		LIMIT ? OFFSET ?
-	`
-	if err := r.db.WithContext(ctx).Raw(query, queryArgs...).Scan(&rows).Error; err != nil {
+	if err := balances.Order(desc("available_raw")).Order(asc("wallet_id")).
+		Limit(limit).Offset((page - 1) * limit).Find(&rows).Error; err != nil {
 		return nil, 0, err
 	}
 	ids := make([]uuid.UUID, 0, len(rows))
@@ -2432,146 +2430,64 @@ func (r *LedgerRepo) WalletBalancesByWalletIDs(ctx context.Context, walletIDs []
 		return rows, nil
 	}
 
-	var rows []LedgerBalanceRow
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT merchant_id,
-		       domain_id,
-		       wallet_id,
-		       chain_id,
-		       token,
-		       symbol,
-		       decimals,
-		       account,
-		       SUM(CASE WHEN direction = 'credit' THEN amount_raw::numeric ELSE -amount_raw::numeric END)::text AS balance_raw
-		FROM ledger_entries
-			WHERE wallet_id IN ?
-			  AND status IN ('pending', 'posted')
-			  AND amount_raw ~ '^[0-9]+$'
-		GROUP BY merchant_id, domain_id, wallet_id, chain_id, token, symbol, decimals, account
-		ORDER BY wallet_id ASC, chain_id ASC, symbol ASC, account ASC
-	`, ids).Scan(&rows).Error
-	return rows, err
+	query := activeLedgerEntries(r.db.WithContext(ctx)).Where(in("wallet_id", ids)).Order(asc("wallet_id"))
+	return ledgerBalances(query, "merchant_id", "domain_id", "wallet_id")
 }
 
 func (r *LedgerRepo) MerchantBalances(ctx context.Context, merchantID uuid.UUID) ([]LedgerBalanceRow, error) {
-	if rows, ok, err := r.balanceProjectionsOrEmpty(ctx, models.LedgerBalanceProjectionScopeMerchant, ledgerBalanceProjectionScopeKey(models.LedgerBalanceProjectionScopeMerchant, merchantID, nil, nil)); err != nil {
-		return nil, err
-	} else if ok {
-		return rows, nil
-	}
-	var rows []LedgerBalanceRow
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT merchant_id,
-		       chain_id,
-		       token,
-		       symbol,
-		       decimals,
-		       account,
-		       SUM(CASE WHEN direction = 'credit' THEN amount_raw::numeric ELSE -amount_raw::numeric END)::text AS balance_raw
-		FROM ledger_entries
-		WHERE merchant_id = ?
-		  AND status IN ('pending', 'posted')
-		  AND amount_raw ~ '^[0-9]+$'
-		GROUP BY merchant_id, chain_id, token, symbol, decimals, account
-		ORDER BY chain_id ASC, symbol ASC, account ASC
-	`, merchantID).Scan(&rows).Error
-	return rows, err
+	return r.scopeBalances(ctx, models.LedgerBalanceProjectionScopeMerchant, merchantID, nil, nil)
 }
 
 func (r *LedgerRepo) PlatformBalances(ctx context.Context) ([]LedgerBalanceRow, error) {
-	if rows, ok, err := r.balanceProjectionsOrEmpty(ctx, models.LedgerBalanceProjectionScopePlatform, ledgerBalanceProjectionScopeKey(models.LedgerBalanceProjectionScopePlatform, uuid.Nil, nil, nil)); err != nil {
-		return nil, err
-	} else if ok {
-		return rows, nil
-	}
-	var rows []LedgerBalanceRow
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT chain_id,
-		       token,
-		       symbol,
-		       decimals,
-		       account,
-		       SUM(CASE WHEN direction = 'credit' THEN amount_raw::numeric ELSE -amount_raw::numeric END)::text AS balance_raw
-		FROM ledger_entries
-		WHERE account IN ('merchant_pending', 'merchant_available', 'withdrawal_transit', 'refund_transit', 'sweep_transit')
-		  AND status IN ('pending', 'posted')
-		  AND amount_raw ~ '^[0-9]+$'
-		GROUP BY chain_id, token, symbol, decimals, account
-		HAVING SUM(CASE WHEN direction = 'credit' THEN amount_raw::numeric ELSE -amount_raw::numeric END) <> 0
-		ORDER BY chain_id ASC, symbol ASC, account ASC
-	`).Scan(&rows).Error
-	return rows, err
+	return r.scopeBalances(ctx, models.LedgerBalanceProjectionScopePlatform, uuid.Nil, nil, nil)
 }
 
 func (r *LedgerRepo) DomainBalances(ctx context.Context, merchantID, domainID uuid.UUID) ([]LedgerBalanceRow, error) {
-	if rows, ok, err := r.balanceProjectionsOrEmpty(ctx, models.LedgerBalanceProjectionScopeDomain, ledgerBalanceProjectionScopeKey(models.LedgerBalanceProjectionScopeDomain, merchantID, &domainID, nil)); err != nil {
-		return nil, err
-	} else if ok {
-		return rows, nil
-	}
-	var rows []LedgerBalanceRow
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT merchant_id,
-		       domain_id,
-		       chain_id,
-		       token,
-		       symbol,
-		       decimals,
-		       account,
-		       SUM(CASE WHEN direction = 'credit' THEN amount_raw::numeric ELSE -amount_raw::numeric END)::text AS balance_raw
-		FROM ledger_entries
-		WHERE merchant_id = ?
-		  AND domain_id = ?
-		  AND status IN ('pending', 'posted')
-		  AND amount_raw ~ '^[0-9]+$'
-		GROUP BY merchant_id, domain_id, chain_id, token, symbol, decimals, account
-		ORDER BY chain_id ASC, symbol ASC, account ASC
-	`, merchantID, domainID).Scan(&rows).Error
-	return rows, err
+	return r.scopeBalances(ctx, models.LedgerBalanceProjectionScopeDomain, merchantID, &domainID, nil)
 }
 
 func (r *LedgerRepo) WalletBalances(ctx context.Context, merchantID, domainID, walletID uuid.UUID) ([]LedgerBalanceRow, error) {
-	if rows, ok, err := r.balanceProjectionsOrEmpty(ctx, models.LedgerBalanceProjectionScopeWallet, ledgerBalanceProjectionScopeKey(models.LedgerBalanceProjectionScopeWallet, merchantID, &domainID, &walletID)); err != nil {
-		return nil, err
-	} else if ok {
-		return rows, nil
-	}
-	var rows []LedgerBalanceRow
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT merchant_id,
-		       domain_id,
-		       wallet_id,
-		       chain_id,
-		       token,
-		       symbol,
-		       decimals,
-		       account,
-		       SUM(CASE WHEN direction = 'credit' THEN amount_raw::numeric ELSE -amount_raw::numeric END)::text AS balance_raw
-		FROM ledger_entries
-		WHERE merchant_id = ?
-		  AND domain_id = ?
-		  AND wallet_id = ?
-		  AND status IN ('pending', 'posted')
-		  AND amount_raw ~ '^[0-9]+$'
-		GROUP BY merchant_id, domain_id, wallet_id, chain_id, token, symbol, decimals, account
-		ORDER BY chain_id ASC, symbol ASC, account ASC
-	`, merchantID, domainID, walletID).Scan(&rows).Error
-	return rows, err
+	return r.scopeBalances(ctx, models.LedgerBalanceProjectionScopeWallet, merchantID, &domainID, &walletID)
 }
 
-type ledgerProjectionAggregateRow struct {
-	ScopeType              string
-	ScopeKey               string
-	MerchantID             *uuid.UUID
-	DomainID               *uuid.UUID
-	WalletID               *uuid.UUID
-	ChainID                constants.ChainID
-	Token                  *string
-	Symbol                 string
-	Decimals               uint8
-	Account                string
-	BalanceRaw             string
-	SourceLedgerEntryCount int64
+func (r *LedgerRepo) scopeBalances(ctx context.Context, scopeType string, merchantID uuid.UUID, domainID, walletID *uuid.UUID) ([]LedgerBalanceRow, error) {
+	scopeKey := ledgerBalanceProjectionScopeKey(scopeType, merchantID, domainID, walletID)
+	rows, err := r.BalanceProjections(ctx, scopeType, scopeKey)
+	if err != nil && !isMissingLedgerBalanceProjectionTableError(err) {
+		return nil, err
+	}
+	if len(rows) > 0 {
+		return rows, nil
+	}
+	return r.journalBalances(ctx, scopeType, merchantID, domainID, walletID)
+}
+
+func (r *LedgerRepo) journalBalances(ctx context.Context, scopeType string, merchantID uuid.UUID, domainID, walletID *uuid.UUID) ([]LedgerBalanceRow, error) {
+	query := activeLedgerEntries(r.db.WithContext(ctx))
+	switch scopeType {
+	case models.LedgerBalanceProjectionScopePlatform:
+		query = query.Where(in("account", ledgerPlatformAccounts())).Having(comparison{ledgerNetAmount(""), " <> ", 0})
+		return ledgerBalances(query)
+	case models.LedgerBalanceProjectionScopeMerchant:
+		return ledgerBalances(query.Where(eq("merchant_id", merchantID)), "merchant_id")
+	case models.LedgerBalanceProjectionScopeDomain:
+		query = query.Where(map[string]any{"merchant_id": merchantID, "domain_id": domainID})
+		return ledgerBalances(query, "merchant_id", "domain_id")
+	case models.LedgerBalanceProjectionScopeWallet:
+		query = query.Where(map[string]any{"merchant_id": merchantID, "domain_id": domainID, "wallet_id": walletID})
+		return ledgerBalances(query, "merchant_id", "domain_id", "wallet_id")
+	default:
+		return nil, gorm.ErrInvalidData
+	}
+}
+
+func ledgerBalances(query *gorm.DB, dimensions ...string) ([]LedgerBalanceRow, error) {
+	dimensions = append(dimensions, "chain_id", "token", "symbol", "decimals", "account")
+	var rows []LedgerBalanceRow
+	err := groupedLedgerTotals(query, dimensions, ledgerNetAmount("balance_raw")).
+		Order(asc("chain_id")).Order(asc("symbol")).Order(asc("account")).
+		Find(&rows).Error
+	return rows, err
 }
 
 func (r *LedgerRepo) RebuildBalanceProjections(ctx context.Context) (int64, error) {
@@ -2580,158 +2496,85 @@ func (r *LedgerRepo) RebuildBalanceProjections(ctx context.Context) (int64, erro
 	}
 	var written int64
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		aggregates, err := r.ledgerProjectionAggregates(ctx, tx)
+		now := time.Now().Truncate(time.Microsecond)
+		projections, err := r.ledgerProjectionAggregates(ctx, tx, now)
 		if err != nil {
 			return err
 		}
-		now := time.Now()
-		if len(aggregates) == 0 {
-			if err := tx.Where("projected_at < ?", now).Delete(&models.LedgerBalanceProjection{}).Error; err != nil {
+		if len(projections) > 0 {
+			if err := tx.Clauses(ledgerProjectionUpsert()).CreateInBatches(&projections, 500).Error; err != nil {
 				return err
 			}
-			return nil
 		}
-		projections := make([]models.LedgerBalanceProjection, 0, len(aggregates))
-		for _, row := range aggregates {
-			projections = append(projections, models.LedgerBalanceProjection{
-				ID:                     uuid.New(),
-				ScopeType:              row.ScopeType,
-				ScopeKey:               row.ScopeKey,
-				MerchantID:             row.MerchantID,
-				DomainID:               row.DomainID,
-				WalletID:               row.WalletID,
-				ChainID:                row.ChainID,
-				Token:                  row.Token,
-				TokenFingerprint:       ledgerBalanceProjectionTokenFingerprint(row.Token),
-				Symbol:                 row.Symbol,
-				Decimals:               row.Decimals,
-				Account:                row.Account,
-				BalanceRaw:             row.BalanceRaw,
-				SourceLedgerEntryCount: row.SourceLedgerEntryCount,
-				ProjectedAt:            now,
-				CreatedAt:              now,
-				UpdatedAt:              now,
-			})
-		}
-		if err := tx.WithContext(ctx).Clauses(clause.OnConflict{
-			Columns: []clause.Column{
-				{Name: "scope_type"},
-				{Name: "scope_key"},
-				{Name: "chain_id"},
-				{Name: "token_fingerprint"},
-				{Name: "symbol"},
-				{Name: "decimals"},
-				{Name: "account"},
-			},
-			DoUpdates: clause.AssignmentColumns([]string{
-				"merchant_id",
-				"domain_id",
-				"wallet_id",
-				"token",
-				"balance_raw",
-				"source_ledger_entry_count",
-				"projected_at",
-				"updated_at",
-			}),
-		}).CreateInBatches(&projections, 500).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("projected_at < ?", now).Delete(&models.LedgerBalanceProjection{}).Error; err != nil {
+		if err := tx.Where(ne("projected_at", now)).Delete(&models.LedgerBalanceProjection{}).Error; err != nil {
 			return err
 		}
 		written = int64(len(projections))
 		return nil
-	})
-	return written, err
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return 0, err
+	}
+	return written, nil
 }
 
-func (r *LedgerRepo) ledgerProjectionAggregates(ctx context.Context, tx *gorm.DB) ([]ledgerProjectionAggregateRow, error) {
-	var rows []ledgerProjectionAggregateRow
-	err := tx.WithContext(ctx).Raw(`
-			WITH active AS (
-				SELECT merchant_id,
-				       domain_id,
-				       wallet_id,
-				       chain_id,
-				       CASE
-				           WHEN token IS NULL OR btrim(token) = '' THEN NULL
-				           ELSE lower(btrim(token))
-				       END AS token,
-				       symbol,
-				       decimals,
-				       account,
-			       CASE WHEN direction = 'credit' THEN amount_raw::numeric ELSE -amount_raw::numeric END AS signed_amount
-			FROM ledger_entries
-			WHERE status IN ('pending', 'posted')
-			  AND amount_raw ~ '^[0-9]+$'
-		)
-		SELECT 'merchant' AS scope_type,
-		       'merchant:' || merchant_id::text AS scope_key,
-		       merchant_id,
-		       NULL::uuid AS domain_id,
-		       NULL::uuid AS wallet_id,
-		       chain_id,
-		       token,
-		       symbol,
-		       decimals,
-		       account,
-		       SUM(signed_amount)::text AS balance_raw,
-		       COUNT(*)::bigint AS source_ledger_entry_count
-		FROM active
-		GROUP BY merchant_id, chain_id, token, symbol, decimals, account
-		UNION ALL
-		SELECT 'domain' AS scope_type,
-		       'domain:' || merchant_id::text || ':' || domain_id::text AS scope_key,
-		       merchant_id,
-		       domain_id,
-		       NULL::uuid AS wallet_id,
-		       chain_id,
-		       token,
-		       symbol,
-		       decimals,
-		       account,
-		       SUM(signed_amount)::text AS balance_raw,
-		       COUNT(*)::bigint AS source_ledger_entry_count
-		FROM active
-		WHERE domain_id IS NOT NULL
-		GROUP BY merchant_id, domain_id, chain_id, token, symbol, decimals, account
-		UNION ALL
-		SELECT 'wallet' AS scope_type,
-		       'wallet:' || merchant_id::text || ':' || domain_id::text || ':' || wallet_id::text AS scope_key,
-		       merchant_id,
-		       domain_id,
-		       wallet_id,
-		       chain_id,
-		       token,
-		       symbol,
-		       decimals,
-		       account,
-		       SUM(signed_amount)::text AS balance_raw,
-		       COUNT(*)::bigint AS source_ledger_entry_count
-		FROM active
-		WHERE domain_id IS NOT NULL
-		  AND wallet_id IS NOT NULL
-		GROUP BY merchant_id, domain_id, wallet_id, chain_id, token, symbol, decimals, account
-		UNION ALL
-		SELECT 'platform' AS scope_type,
-		       'platform' AS scope_key,
-		       NULL::uuid AS merchant_id,
-		       NULL::uuid AS domain_id,
-		       NULL::uuid AS wallet_id,
-		       chain_id,
-		       token,
-		       symbol,
-		       decimals,
-		       account,
-		       SUM(signed_amount)::text AS balance_raw,
-		       COUNT(*)::bigint AS source_ledger_entry_count
-		FROM active
-		WHERE account IN ('merchant_pending', 'merchant_available', 'withdrawal_transit', 'refund_transit', 'sweep_transit')
-		GROUP BY chain_id, token, symbol, decimals, account
-		HAVING SUM(signed_amount) <> 0
-		ORDER BY scope_type ASC, scope_key ASC, chain_id ASC, symbol ASC, account ASC
-	`).Scan(&rows).Error
-	return rows, err
+// Read one grouped snapshot of the journal. Each wallet-level subtotal
+// contributes to the same scope keys as the incremental update path. The
+// database aggregates individual entries, only subtotals cross the wire.
+func (r *LedgerRepo) ledgerProjectionAggregates(ctx context.Context, tx *gorm.DB, now time.Time) ([]models.LedgerBalanceProjection, error) {
+	query := groupedLedgerTotals(activeLedgerEntries(tx.WithContext(ctx)),
+		[]string{"merchant_id", "domain_id", "wallet_id", "chain_id", "token", "symbol", "decimals", "account"},
+		ledgerNetAmount("balance_raw"), rowCount("source_ledger_entry_count"))
+	rows, err := query.Rows()
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	type subtotal struct {
+		balance big.Int
+		count   int64
+	}
+	totals := make(map[ledgerProjectionRefreshKey]*subtotal)
+	for rows.Next() {
+		var row struct {
+			LedgerBalanceRow
+			SourceLedgerEntryCount int64
+		}
+		if err := tx.ScanRows(rows, &row); err != nil {
+			return nil, err
+		}
+		amount, ok := new(big.Int).SetString(row.BalanceRaw, 10)
+		if !ok {
+			return nil, fmt.Errorf("invalid ledger subtotal %q", row.BalanceRaw)
+		}
+		entry := models.LedgerEntry{
+			MerchantID: row.MerchantID, DomainID: row.DomainID, WalletID: row.WalletID,
+			ChainID: constants.ChainID(row.ChainID), Token: row.Token, Symbol: row.Symbol,
+			Decimals: row.Decimals, Account: row.Account,
+		}
+		for _, key := range ledgerProjectionKeys(entry) {
+			total := totals[key]
+			if total == nil {
+				total = new(subtotal)
+				totals[key] = total
+			}
+			total.balance.Add(&total.balance, amount)
+			total.count += row.SourceLedgerEntryCount
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	projections := make([]models.LedgerBalanceProjection, 0, len(totals))
+	for _, key := range sortedLedgerProjectionKeys(totals) {
+		total := totals[key]
+		if key.ScopeType == models.LedgerBalanceProjectionScopePlatform && total.balance.Sign() == 0 {
+			continue
+		}
+		projections = append(projections, key.projection(total.balance.String(), total.count, now))
+	}
+	return projections, nil
 }
 
 func (r *LedgerRepo) BalanceProjections(ctx context.Context, scopeType string, scopeKey string) ([]LedgerBalanceRow, error) {
@@ -2745,53 +2588,33 @@ func (r *LedgerRepo) BalanceProjections(ctx context.Context, scopeType string, s
 	}
 	var projections []models.LedgerBalanceProjection
 	if err := r.db.WithContext(ctx).
-		Where("scope_type = ? AND scope_key = ?", scopeType, scopeKey).
-		Order("chain_id ASC, symbol ASC, account ASC").
+		Where(map[string]any{"scope_type": scopeType, "scope_key": scopeKey}).
+		Order(asc("chain_id")).Order(asc("symbol")).Order(asc("account")).
 		Find(&projections).Error; err != nil {
 		return nil, err
 	}
-	rows := make([]LedgerBalanceRow, 0, len(projections))
-	for _, projection := range projections {
-		row := LedgerBalanceRow{
-			DomainID:   projection.DomainID,
-			WalletID:   projection.WalletID,
-			ChainID:    int64(projection.ChainID),
-			Token:      projection.Token,
-			Symbol:     projection.Symbol,
-			Decimals:   projection.Decimals,
-			Account:    projection.Account,
-			BalanceRaw: projection.BalanceRaw,
-		}
-		if projection.MerchantID != nil {
-			row.MerchantID = *projection.MerchantID
-		}
-		rows = append(rows, row)
+	rows, valid := ledgerProjectionRows(projections)
+	if valid || len(projections) == 0 {
+		return rows, nil
 	}
-	return rows, nil
-}
-
-func (r *LedgerRepo) balanceProjectionsOrEmpty(ctx context.Context, scopeType string, scopeKey string) ([]LedgerBalanceRow, bool, error) {
-	if scopeKey == "" {
-		return nil, false, nil
+	// Old base58 fingerprints may merge multiple assets. Reading a mixture of
+	// old and current rows would double count, so reload this whole scope.
+	first := projections[0]
+	var merchantID uuid.UUID
+	if first.MerchantID != nil {
+		merchantID = *first.MerchantID
 	}
-	rows, err := r.BalanceProjections(ctx, scopeType, scopeKey)
-	if err != nil {
-		if isMissingLedgerBalanceProjectionTableError(err) {
-			return nil, false, nil
-		}
-		return nil, false, err
+	if ledgerBalanceProjectionScopeKey(scopeType, merchantID, first.DomainID, first.WalletID) != scopeKey {
+		return nil, gorm.ErrInvalidData
 	}
-	if len(rows) == 0 {
-		return nil, false, nil
-	}
-	return rows, true, nil
+	return r.journalBalances(ctx, scopeType, merchantID, first.DomainID, first.WalletID)
 }
 
 func (r *LedgerRepo) walletBalanceProjectionsByWalletIDs(ctx context.Context, walletIDs []uuid.UUID) ([]LedgerBalanceRow, bool, error) {
 	var projections []models.LedgerBalanceProjection
 	if err := r.db.WithContext(ctx).
-		Where("scope_type = ? AND wallet_id IN ?", models.LedgerBalanceProjectionScopeWallet, walletIDs).
-		Order("wallet_id ASC, chain_id ASC, symbol ASC, account ASC").
+		Where(map[string]any{"scope_type": models.LedgerBalanceProjectionScopeWallet, "wallet_id": walletIDs}).
+		Order(asc("wallet_id")).Order(asc("chain_id")).Order(asc("symbol")).Order(asc("account")).
 		Find(&projections).Error; err != nil {
 		if isMissingLedgerBalanceProjectionTableError(err) {
 			return nil, false, nil
@@ -2801,8 +2624,25 @@ func (r *LedgerRepo) walletBalanceProjectionsByWalletIDs(ctx context.Context, wa
 	if len(projections) == 0 {
 		return nil, false, nil
 	}
+	rows, valid := ledgerProjectionRows(projections)
+	if !valid {
+		return nil, false, nil
+	}
+	covered := make(map[uuid.UUID]struct{}, len(walletIDs))
+	for _, row := range rows {
+		if row.WalletID != nil {
+			covered[*row.WalletID] = struct{}{}
+		}
+	}
+	return rows, len(covered) == len(walletIDs), nil
+}
+
+func ledgerProjectionRows(projections []models.LedgerBalanceProjection) ([]LedgerBalanceRow, bool) {
 	rows := make([]LedgerBalanceRow, 0, len(projections))
 	for _, projection := range projections {
+		if projection.TokenFingerprint != ledgerBalanceProjectionTokenFingerprint(projection.ChainID, projection.Token) {
+			return nil, false
+		}
 		row := LedgerBalanceRow{
 			DomainID:   projection.DomainID,
 			WalletID:   projection.WalletID,
@@ -2818,7 +2658,7 @@ func (r *LedgerRepo) walletBalanceProjectionsByWalletIDs(ctx context.Context, wa
 		}
 		rows = append(rows, row)
 	}
-	return rows, true, nil
+	return rows, true
 }
 
 func isMissingLedgerBalanceProjectionTableError(err error) bool {
@@ -2851,11 +2691,19 @@ func ledgerBalanceProjectionScopeKey(scopeType string, merchantID uuid.UUID, dom
 	}
 }
 
-func ledgerBalanceProjectionTokenFingerprint(token *string) string {
+// Even an all-lowercase base58 token receives the marker. Without it readers
+// cannot distinguish an upgraded row from a historical, case-folded balance.
+const ledgerExactTokenPrefix = "exact:"
+
+func ledgerBalanceProjectionTokenFingerprint(chainID constants.ChainID, token *string) string {
 	if token == nil || strings.TrimSpace(*token) == "" {
 		return "native"
 	}
-	return strings.ToLower(strings.TrimSpace(*token))
+	value := NormalizeWalletLookupAddress(chainID, *token)
+	if walletAddressCaseInsensitive(chainID) {
+		return value
+	}
+	return ledgerExactTokenPrefix + value
 }
 
 func (r *LedgerRepo) OpenInvariantReconciliationJobs(ctx context.Context, reconciliation *ReconciliationRepo, limit int) (int, error) {

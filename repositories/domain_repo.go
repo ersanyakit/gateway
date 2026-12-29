@@ -17,26 +17,23 @@ import (
 
 const domainHDAccountLockKey = "domain-hd-account-id"
 
-const configuredDomainNotificationTargetWhere = `
-(
-	(
-		LOWER(TRIM(COALESCE(domains.notification_mode, ''))) = ?
-		AND TRIM(COALESCE(domains.nats_url, '')) <> ''
-	)
-	OR
-	(
-		LOWER(TRIM(COALESCE(domains.notification_mode, ''))) <> ?
-		AND TRIM(COALESCE(domains.webhook_url, '')) <> ''
-		AND TRIM(COALESCE(domains.webhook_secret, '')) <> ''
-	)
-)`
+func natsMode() clause.Expression {
+	mode := scalarFunction{"LOWER", []any{trimmed("notification_mode")}}
+	return comparison{mode, " = ", models.DomainNotificationNATS}
+}
+
+func webhookMode() clause.Expression {
+	return clause.Or(eq("notification_mode", nil), clause.Not(natsMode()))
+}
 
 func whereConfiguredDomainNotificationTarget(db *gorm.DB) *gorm.DB {
-	return db.Where(
-		configuredDomainNotificationTargetWhere,
-		models.DomainNotificationNATS,
-		models.DomainNotificationNATS,
-	)
+	domains := db.Session(&gorm.Session{NewDB: true}).Model(&models.Domain{}).
+		Where(eq("domains.id", column("domain_id"))).
+		Where(clause.Or(
+			clause.And(natsMode(), nonBlank("nats_url")),
+			clause.And(webhookMode(), nonBlank("webhook_url"), nonBlank("webhook_secret")),
+		))
+	return db.Where(existsQuery(domains))
 }
 
 type DomainRepo struct {
@@ -80,7 +77,7 @@ func (r *DomainRepo) AcceptSignedRequestReplay(ctx context.Context, replayKey st
 	}
 	accepted := false
 	err := r.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("expires_at < ?", now).Delete(&models.APISignedRequestReplay{}).Error; err != nil {
+		if err := tx.Where(lt("expires_at", now)).Delete(&models.APISignedRequestReplay{}).Error; err != nil {
 			return err
 		}
 		result := tx.Clauses(clause.OnConflict{
@@ -109,7 +106,7 @@ func (r *DomainRepo) CreateReserveDomain(ctx context.Context, merchantID uuid.UU
 		// Idempotent: if a reserve domain already exists, return it.
 		var existing models.Domain
 		if err := tx.
-			Where("merchant_id = ? AND domain_url = ?", merchantID, "_reserve_").
+			Where(clause.And(eq("merchant_id", merchantID), eq("domain_url", "_reserve_"))).
 			First(&existing).Error; err == nil {
 			domain = &existing
 			return nil
@@ -159,7 +156,7 @@ func (r *DomainRepo) getNextDomainHDIndex(ctx context.Context, db *gorm.DB) (uin
 	var maxIndex uint32
 	err := db.WithContext(ctx).
 		Model(&models.Domain{}).
-		Select("COALESCE(MAX(hd_account_id), 0)").
+		Clauses(project(orZero(maxColumn("hd_account_id", "")))).
 		Scan(&maxIndex).Error
 	if err != nil {
 		return 0, err
@@ -171,13 +168,13 @@ func (r *DomainRepo) lockDomainHDAccountID(ctx context.Context, tx *gorm.DB) err
 	if tx == nil || tx.Dialector == nil || tx.Dialector.Name() != "postgres" {
 		return nil
 	}
-	return tx.WithContext(ctx).Exec("SELECT pg_advisory_xact_lock(hashtext(?))", domainHDAccountLockKey).Error
+	return lockTransactionKey(ctx, tx, domainHDAccountLockKey)
 }
 
 func (r *DomainRepo) FindByID(params types.DomainParams) (*models.Domain, error) {
 	var domain models.Domain
 	err := r.merchantRepo.DB().WithContext(params.Context).
-		First(&domain, "id = ?", params.DomainID).Error
+		First(&domain, eq("id", params.DomainID)).Error
 	if err != nil {
 		return nil, err
 	}
@@ -190,8 +187,8 @@ func (r *DomainRepo) FindByAPIKey(params types.DomainParams) (*models.Domain, er
 	}
 	var domain models.Domain
 	err := r.merchantRepo.DB().WithContext(params.Context).
-		Joins("JOIN merchants ON merchants.id = domains.merchant_id").
-		Where("domains.api_key = ? AND merchants.is_active = ? AND merchants.deleted_at IS NULL", *params.APIKey, true).
+		Clauses(joinOn("merchants", "merchants.id", "domains.merchant_id")).
+		Where(clause.And(eq("domains.api_key", *params.APIKey), eq("merchants.is_active", true), eq("merchants.deleted_at", nil))).
 		First(&domain).Error
 	if err != nil {
 		return nil, err
@@ -209,8 +206,8 @@ func (r *DomainRepo) FindByAPISecret(params types.DomainParams) (*models.Domain,
 	}
 	var domain models.Domain
 	err = r.merchantRepo.DB().WithContext(params.Context).
-		Joins("JOIN merchants ON merchants.id = domains.merchant_id").
-		Where("domains.api_secret = ? AND merchants.is_active = ? AND merchants.deleted_at IS NULL", hashed, true).
+		Clauses(joinOn("merchants", "merchants.id", "domains.merchant_id")).
+		Where(clause.And(eq("domains.api_secret", hashed), eq("merchants.is_active", true), eq("merchants.deleted_at", nil))).
 		First(&domain).Error
 	if err != nil {
 		return nil, err
@@ -221,7 +218,7 @@ func (r *DomainRepo) FindByAPISecret(params types.DomainParams) (*models.Domain,
 func (r *DomainRepo) FindByURL(params types.DomainParams) (*models.Domain, error) {
 	var domain models.Domain
 	err := r.merchantRepo.DB().WithContext(params.Context).
-		First(&domain, "domain_url = ?", params.DomainURL).Error
+		First(&domain, eq("domain_url", params.DomainURL)).Error
 	if err != nil {
 		return nil, err
 	}
@@ -231,8 +228,8 @@ func (r *DomainRepo) FindByURL(params types.DomainParams) (*models.Domain, error
 func (r *DomainRepo) ListByMerchant(ctx context.Context, merchantID uuid.UUID) ([]models.Domain, error) {
 	var domains []models.Domain
 	err := r.merchantRepo.DB().WithContext(ctx).
-		Where("merchant_id = ?", merchantID).
-		Order("created_at DESC").
+		Where(eq("merchant_id", merchantID)).
+		Order(desc("created_at")).
 		Find(&domains).Error
 	if err != nil {
 		return nil, err
@@ -268,18 +265,18 @@ func (r *DomainRepo) isDomainNotificationTargetExistsWithDB(
 	notificationMode = models.NormalizeDomainNotificationMode(notificationMode)
 	query := db.WithContext(ctx).
 		Model(&models.Domain{}).
-		Where("merchant_id = ? AND domain_url = ?", merchantID, domainURL)
+		Where(clause.And(eq("merchant_id", merchantID), eq("domain_url", domainURL)))
 	if excludeDomainID != nil {
-		query = query.Where("id <> ?", *excludeDomainID)
+		query = query.Where(ne("id", *excludeDomainID))
 	}
 	if notificationMode == models.DomainNotificationNATS {
 		query = query.
-			Where("LOWER(TRIM(COALESCE(notification_mode, ''))) = ?", models.DomainNotificationNATS).
-			Where("nats_url = ? AND nats_subject = ?", strings.TrimSpace(natsURL), strings.TrimSpace(natsSubject))
+			Where(natsMode()).
+			Where(clause.And(eq("nats_url", strings.TrimSpace(natsURL)), eq("nats_subject", strings.TrimSpace(natsSubject))))
 	} else {
 		query = query.
-			Where("LOWER(TRIM(COALESCE(notification_mode, ''))) <> ?", models.DomainNotificationNATS).
-			Where("webhook_url = ?", strings.TrimSpace(webhookURL))
+			Where(webhookMode()).
+			Where(eq("webhook_url", strings.TrimSpace(webhookURL)))
 	}
 
 	var count int64
@@ -302,7 +299,7 @@ func (r *DomainRepo) UpdateConfiguration(ctx context.Context, domainID uuid.UUID
 	notificationMode = models.NormalizeDomainNotificationMode(notificationMode)
 	if strings.TrimSpace(domainURL) == "" {
 		var current models.Domain
-		if err := r.DB().WithContext(ctx).First(&current, "id = ? AND merchant_id = ?", domainID, merchantID).Error; err != nil {
+		if err := r.DB().WithContext(ctx).First(&current, clause.And(eq("id", domainID), eq("merchant_id", merchantID))).Error; err != nil {
 			return err
 		}
 		domainURL = current.DomainURL
@@ -349,7 +346,7 @@ func (r *DomainRepo) UpdateConfiguration(ctx context.Context, domainID uuid.UUID
 
 	result := r.DB().WithContext(ctx).
 		Model(&models.Domain{}).
-		Where("id = ? AND merchant_id = ?", domainID, merchantID).
+		Where(clause.And(eq("id", domainID), eq("merchant_id", merchantID))).
 		Updates(updates)
 	if result.Error != nil {
 		return result.Error
@@ -371,7 +368,7 @@ func (r *DomainRepo) RotateAPISecret(ctx context.Context, domainID uuid.UUID, me
 	}
 	result := r.DB().WithContext(ctx).
 		Model(&models.Domain{}).
-		Where("id = ? AND merchant_id = ?", domainID, merchantID).
+		Where(clause.And(eq("id", domainID), eq("merchant_id", merchantID))).
 		Updates(map[string]any{
 			"api_secret":                 hashedAPISecret,
 			"api_secret_last_rotated_at": time.Now(),

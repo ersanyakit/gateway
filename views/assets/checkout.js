@@ -32,7 +32,7 @@ document.addEventListener('DOMContentLoaded', function () {
         var elapsed = Math.max(0, 1800000 - remaining);
         var width = Math.min(100, Math.max(0, (elapsed / 1800000) * 100));
         node.style.width = width + '%';
-        node.style.background = remaining > 120000 ? '#10b981' : remaining > 60000 ? '#f59e0b' : '#ef4444';
+        node.style.background = remaining > 120000 ? 'var(--color-accent)' : remaining > 60000 ? '#f59e0b' : '#ef4444';
         return;
       }
       setCountdownText(node, text);
@@ -262,13 +262,14 @@ document.addEventListener('DOMContentLoaded', function () {
     var networkPanel = picker.querySelector('[data-network-panel]');
     var networkPrompt = picker.querySelector('[data-network-prompt]');
     var emptyState = picker.querySelector('[data-network-empty]');
+    var searchEmpty = picker.querySelector('[data-search-empty]');
     var tokenSearch = picker.querySelector('[data-token-search]');
     var clearTokenButton = picker.querySelector('[data-clear-token]');
     var tokenStageTitle = picker.querySelector('[data-token-stage-title]');
     var isTurkish = document.documentElement.lang === 'tr';
-    var defaultTokenTitle = isTurkish ? 'Coin seç' : 'Choose coin';
+    var defaultTokenTitle = isTurkish ? 'Varlık seçin' : 'Choose coin';
     var defaultNetworkLabel = isTurkish ? 'Coin bekleniyor' : 'Waiting for coin';
-    var selectNetworkTitle = isTurkish ? 'Ağ seç' : 'Select network';
+    var selectNetworkTitle = isTurkish ? 'Ağ seçin' : 'Select network';
 
     function normalized(value) {
       return String(value || '').trim().toUpperCase();
@@ -286,6 +287,11 @@ document.addEventListener('DOMContentLoaded', function () {
         var haystack = String(button.getAttribute('data-token-search-text') || button.textContent || '').toLowerCase();
         button.hidden = query !== '' && haystack.indexOf(query) === -1;
       });
+      if (searchEmpty) {
+        searchEmpty.hidden = !query || !tokenButtons.length || tokenButtons.some(function (button) {
+          return !button.hidden;
+        });
+      }
     }
 
     function clearSelection() {

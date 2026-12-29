@@ -87,8 +87,8 @@ func (r *WorkerLeaseRepo) CountByStatus(ctx context.Context, statuses ...string)
 	var rows []row
 	if err := r.db.WithContext(ctx).
 		Model(&models.WorkerLease{}).
-		Select("status, COUNT(*) AS count").
-		Where("status IN ?", statuses).
+		Clauses(project(field("status"), rowCount("count"))).
+		Where(in("status", statuses)).
 		Group("status").
 		Find(&rows).Error; err != nil {
 		return counts, err
@@ -111,7 +111,7 @@ func (r *WorkerLeaseRepo) TryAcquire(ctx context.Context, req WorkerLeaseRequest
 	out := prepared
 	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if tx.Dialector != nil && tx.Dialector.Name() == "postgres" {
-			if err := tx.WithContext(ctx).Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "worker-lease:"+prepared.LeaseKey).Error; err != nil {
+			if err := lockTransactionKey(ctx, tx, "worker-lease:"+prepared.LeaseKey); err != nil {
 				return err
 			}
 		}
@@ -139,7 +139,7 @@ func (r *WorkerLeaseRepo) TryAcquire(ctx context.Context, req WorkerLeaseRequest
 		var existing models.WorkerLease
 		err := tx.WithContext(ctx).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&existing, "lease_key = ?", prepared.LeaseKey).Error
+			First(&existing, eq("lease_key", prepared.LeaseKey)).Error
 		if isWorkerLeaseRecordNotFound(err) {
 			if err := tx.WithContext(ctx).Create(&prepared).Error; err != nil {
 				return err
@@ -159,7 +159,7 @@ func (r *WorkerLeaseRepo) TryAcquire(ctx context.Context, req WorkerLeaseRequest
 			"owner_id":       prepared.OwnerID,
 			"purpose":        prepared.Purpose,
 			"status":         models.WorkerLeaseStatusActive,
-			"attempts":       gorm.Expr("attempts + 1"),
+			"attempts":       increment("attempts"),
 			"lease_until":    prepared.LeaseUntil,
 			"acquired_at":    prepared.AcquiredAt,
 			"last_heartbeat": nil,
@@ -167,11 +167,11 @@ func (r *WorkerLeaseRepo) TryAcquire(ctx context.Context, req WorkerLeaseRequest
 			"last_error":     "",
 			"updated_at":     now,
 		}
-		if err := tx.WithContext(ctx).Model(&models.WorkerLease{}).Where("id = ?", existing.ID).Updates(updates).Error; err != nil {
+		if err := tx.WithContext(ctx).Model(&models.WorkerLease{}).Where(eq("id", existing.ID)).Updates(updates).Error; err != nil {
 			return err
 		}
 		var refreshed models.WorkerLease
-		if err := tx.WithContext(ctx).First(&refreshed, "id = ?", existing.ID).Error; err != nil {
+		if err := tx.WithContext(ctx).First(&refreshed, eq("id", existing.ID)).Error; err != nil {
 			return err
 		}
 		out = refreshed
@@ -197,10 +197,10 @@ func (r *WorkerLeaseRepo) Release(ctx context.Context, id uuid.UUID, ownerID str
 		return gorm.ErrInvalidDB
 	}
 	now := time.Now()
-	q := r.db.WithContext(ctx).Model(&models.WorkerLease{}).Where("id = ?", id)
+	q := r.db.WithContext(ctx).Model(&models.WorkerLease{}).Where(eq("id", id))
 	ownerID = strings.TrimSpace(ownerID)
 	if ownerID != "" {
-		q = q.Where("owner_id = ?", ownerID)
+		q = q.Where(eq("owner_id", ownerID))
 	}
 	return q.Updates(map[string]any{
 		"status":      models.WorkerLeaseStatusReleased,
@@ -218,10 +218,10 @@ func (r *WorkerLeaseRepo) Heartbeat(ctx context.Context, id uuid.UUID, ownerID s
 	}
 	now := time.Now()
 	leaseUntil := now.Add(ttl)
-	q := r.db.WithContext(ctx).Model(&models.WorkerLease{}).Where("id = ?", id)
+	q := r.db.WithContext(ctx).Model(&models.WorkerLease{}).Where(eq("id", id))
 	ownerID = strings.TrimSpace(ownerID)
 	if ownerID != "" {
-		q = q.Where("owner_id = ?", ownerID)
+		q = q.Where(eq("owner_id", ownerID))
 	}
 	return q.Updates(map[string]any{
 		"last_heartbeat": &now,
@@ -239,10 +239,10 @@ func (r *WorkerLeaseRepo) MarkError(ctx context.Context, id uuid.UUID, ownerID s
 	if err != nil {
 		detail = sanitizeReliabilityText(err.Error(), 1000)
 	}
-	q := r.db.WithContext(ctx).Model(&models.WorkerLease{}).Where("id = ?", id)
+	q := r.db.WithContext(ctx).Model(&models.WorkerLease{}).Where(eq("id", id))
 	ownerID = strings.TrimSpace(ownerID)
 	if ownerID != "" {
-		q = q.Where("owner_id = ?", ownerID)
+		q = q.Where(eq("owner_id", ownerID))
 	}
 	return q.Updates(map[string]any{
 		"last_error": detail,

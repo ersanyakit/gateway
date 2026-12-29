@@ -47,7 +47,7 @@ func (r *NetworkOperationalStateRepo) GetByChain(ctx context.Context, chainID co
 	}
 
 	var state models.NetworkOperationalState
-	err := r.db.WithContext(ctx).Where("chain_id = ?", chainID).First(&state).Error
+	err := r.db.WithContext(ctx).Where(eq("chain_id", chainID)).First(&state).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return defaultNetworkOperationalState(chainID), nil
 	}

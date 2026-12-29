@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func TestPaymentStatusBlocksCancelIncludesExplicitOutcomeStatuses(t *testing.T) {
@@ -124,7 +125,7 @@ func TestPaymentRepoMarkFailedForTestMarksAwaitingSession(t *testing.T) {
 	}
 
 	var persisted models.PaymentSession
-	if err := db.WithContext(ctx).First(&persisted, "id = ?", session.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&persisted, eq("id", session.ID)).Error; err != nil {
 		t.Fatal(err)
 	}
 	if persisted.Status != models.PaymentStatusFailed || persisted.PaymentOutcome != models.PaymentOutcomeAdminTestFailed || persisted.WebhookEvent != constants.WebhookEventPaymentFailed {
@@ -483,9 +484,9 @@ func TestPaymentMatchSourceKeepsIdempotencyGuardrails(t *testing.T) {
 	source := readPaymentRepoSource(t)
 	for _, token := range []string{
 		"func (r *PaymentRepo) MatchFinalizedTransaction",
-		`pg_advisory_xact_lock(hashtext(?))`,
+		`lockTransactionKey(ctx, tx,`,
 		`"payment-tx:"+txModel.UniqueHash`,
-		`Where("tx_unique_hash = ?", txModel.UniqueHash)`,
+		`Where(eq("tx_unique_hash", txModel.UniqueHash))`,
 		"if used > 0",
 		"if matchedSession.TxUniqueHash != nil",
 		"LedgerEligible",
@@ -592,7 +593,7 @@ func TestPaymentRepoMarkReorgedUpdatesAllMatchedOutcomeStatuses(t *testing.T) {
 				t.Fatalf("mark reorged: %v", err)
 			}
 			var updated models.PaymentSession
-			if err := db.WithContext(ctx).First(&updated, "id = ?", session.ID).Error; err != nil {
+			if err := db.WithContext(ctx).First(&updated, eq("id", session.ID)).Error; err != nil {
 				t.Fatalf("load updated session: %v", err)
 			}
 			if updated.Status != models.PaymentStatusFailed || updated.WebhookEvent != constants.WebhookEventPaymentFailed {
@@ -692,7 +693,7 @@ func TestPaymentRepoMarkReorgedBackfillsLegacyPaidOutcome(t *testing.T) {
 	}
 
 	var updated models.PaymentSession
-	if err := db.WithContext(ctx).First(&updated, "id = ?", session.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&updated, eq("id", session.ID)).Error; err != nil {
 		t.Fatalf("load updated session: %v", err)
 	}
 	if updated.PaymentOutcome != models.PaymentOutcomeExact || updated.PaymentOutcomeReason != models.PaymentOutcomeReasonReorged {
@@ -755,20 +756,20 @@ func TestPaymentRepoMarkReorgedCorrectsAggregateAllocationWithoutSessionTxHash(t
 		t.Fatalf("mark aggregate reorged: %v", err)
 	}
 	var updated models.PaymentSession
-	if err := db.WithContext(ctx).First(&updated, "id = ?", session.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&updated, eq("id", session.ID)).Error; err != nil {
 		t.Fatalf("load updated session: %v", err)
 	}
 	if updated.Status != models.PaymentStatusAwaitingPayment || updated.PaymentOutcome != "" || updated.PaymentOutcomeReason != models.PaymentOutcomeReasonReorged || updated.MatchedAmountRaw != "0" || updated.ShortfallAmountRaw != "1000" || updated.WebhookEvent != constants.WebhookEventPaymentFailed {
 		t.Fatalf("aggregate reorg session = %#v", updated)
 	}
 	var updatedAllocation models.PaymentDepositAllocation
-	if err := db.WithContext(ctx).First(&updatedAllocation, "id = ?", allocation.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&updatedAllocation, eq("id", allocation.ID)).Error; err != nil {
 		t.Fatalf("load updated allocation: %v", err)
 	}
 	if updatedAllocation.Status != models.PaymentDepositAllocationStatusReorged || updatedAllocation.ReorgedAt == nil {
 		t.Fatalf("aggregate reorg allocation = %#v", updatedAllocation)
 	}
-	requirePostgresCount(t, db, &models.ReconciliationJob{}, "resource_id = ?", txUniqueHash, 1)
+	requirePostgresCount(t, db, &models.ReconciliationJob{}, eq("resource_id", txUniqueHash), 1)
 }
 
 func TestPaymentRepoMarkReorgedDoesNotReopenAlreadyCorrectedWebhook(t *testing.T) {
@@ -847,7 +848,7 @@ func TestPaymentRepoMarkReorgedDoesNotReopenAlreadyCorrectedWebhook(t *testing.T
 		t.Fatalf("mark reorged again: %v", err)
 	}
 	var updated models.PaymentSession
-	if err := db.WithContext(ctx).First(&updated, "id = ?", session.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&updated, eq("id", session.ID)).Error; err != nil {
 		t.Fatalf("load updated session: %v", err)
 	}
 	if updated.WebhookSentAt == nil || !updated.WebhookSentAt.Equal(sentAt) || updated.WebhookAttempts != 1 {
@@ -1025,7 +1026,7 @@ func TestPaymentRepoAggregatesFinalizedDepositsByPolicy(t *testing.T) {
 	}
 	partialSentAt := time.Now().Add(-time.Minute)
 	partialLockedUntil := time.Now().Add(time.Minute)
-	if err := db.Model(&models.PaymentSession{}).Where("id = ?", session.ID).Updates(map[string]any{
+	if err := db.Model(&models.PaymentSession{}).Where(eq("id", session.ID)).Updates(map[string]any{
 		"webhook_sent_at":      &partialSentAt,
 		"webhook_attempts":     2,
 		"webhook_last_error":   "partial delivery retry",
@@ -1056,7 +1057,7 @@ func TestPaymentRepoAggregatesFinalizedDepositsByPolicy(t *testing.T) {
 	if second.Session.WebhookEvent != constants.WebhookEventPaymentSucceeded || second.Session.WebhookSentAt != nil || second.Session.WebhookAttempts != 0 || second.Session.WebhookLastError != "" || second.Session.WebhookLockedUntil != nil {
 		t.Fatalf("succeeded event retained partial-event delivery state: %#v", second.Session)
 	}
-	requirePostgresCount(t, db, &models.PaymentDepositAllocation{}, "payment_session_id = ?", session.ID, 2)
+	requirePostgresCount(t, db, &models.PaymentDepositAllocation{}, eq("payment_session_id", session.ID), 2)
 }
 
 func TestPaymentRepoQuarantinesWrongMemoWithoutPaymentSuccess(t *testing.T) {
@@ -1123,15 +1124,15 @@ func TestPaymentRepoQuarantinesWrongMemoWithoutPaymentSuccess(t *testing.T) {
 	var allocations int64
 	if err := db.WithContext(ctx).
 		Model(&models.PaymentDepositAllocation{}).
-		Where("payment_session_id = ? AND memo_status = ?", session.ID, models.DepositMemoStatusWrong).
+		Where(clause.And(eq("payment_session_id", session.ID), eq("memo_status", models.DepositMemoStatusWrong))).
 		Count(&allocations).Error; err != nil {
 		t.Fatalf("count wrong memo allocations: %v", err)
 	}
 	if allocations != 1 {
 		t.Fatalf("wrong memo allocations = %d, want 1", allocations)
 	}
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, "aggregate_id = ?", session.ID.String(), 1)
-	requirePostgresCount(t, db, &models.ReconciliationJob{}, "resource_id = ?", session.ID.String(), 1)
+	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("aggregate_id", session.ID.String()), 1)
+	requirePostgresCount(t, db, &models.ReconciliationJob{}, eq("resource_id", session.ID.String()), 1)
 }
 
 func paymentMatchTestTx(chainID constants.ChainID, symbol string, token *string, amount string) models.Transaction {

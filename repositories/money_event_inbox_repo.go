@@ -67,8 +67,8 @@ func (r *MoneyEventInboxRepo) CountByStatus(ctx context.Context, statuses ...str
 	var rows []row
 	if err := r.db.WithContext(ctx).
 		Model(&models.MoneyEventInbox{}).
-		Select("status, COUNT(*) AS count").
-		Where("status IN ?", statuses).
+		Clauses(project(field("status"), rowCount("count"))).
+		Where(in("status", statuses)).
 		Group("status").
 		Find(&rows).Error; err != nil {
 		return counts, err
@@ -114,14 +114,14 @@ func (r *MoneyEventInboxRepo) ProcessWithDB(ctx context.Context, params MoneyEve
 				if markErr := markMoneyEventInboxFailedWithDB(ctx, tx, row.ID, row.MaxAttempts, err); markErr != nil {
 					return markErr
 				}
-				return tx.WithContext(ctx).First(out, "id = ?", row.ID).Error
+				return tx.WithContext(ctx).First(out, eq("id", row.ID)).Error
 			}
 		}
 		if err := markMoneyEventInboxSucceededWithDB(ctx, tx, row.ID); err != nil {
 			return err
 		}
 		processed = true
-		return tx.WithContext(ctx).First(out, "id = ?", row.ID).Error
+		return tx.WithContext(ctx).First(out, eq("id", row.ID)).Error
 	})
 	if err != nil {
 		return out, processed, err
@@ -151,7 +151,7 @@ func acquireMoneyEventAdvisoryLocksWithDB(ctx context.Context, tx *gorm.DB, keys
 	}
 	sort.Strings(ordered)
 	for _, key := range ordered {
-		if err := tx.WithContext(ctx).Exec("SELECT pg_advisory_xact_lock(hashtext(?))", key).Error; err != nil {
+		if err := lockTransactionKey(ctx, tx, key); err != nil {
 			return err
 		}
 	}
@@ -187,8 +187,8 @@ func (r *MoneyEventInboxRepo) OldestAgeSecondsByStatus(ctx context.Context, stat
 	var rows []row
 	if err := r.db.WithContext(ctx).
 		Model(&models.MoneyEventInbox{}).
-		Select("status, MIN(created_at) AS created_at").
-		Where("status IN ?", statuses).
+		Clauses(project(field("status"), minColumn("created_at", "created_at"))).
+		Where(in("status", statuses)).
 		Group("status").
 		Find(&rows).Error; err != nil {
 		return ages, err
@@ -225,8 +225,8 @@ func (r *MoneyEventInboxRepo) AttemptCountByStatus(ctx context.Context, statuses
 	var rows []row
 	if err := r.db.WithContext(ctx).
 		Model(&models.MoneyEventInbox{}).
-		Select("status, COALESCE(SUM(attempts), 0) AS attempts").
-		Where("status IN ?", statuses).
+		Clauses(project(field("status"), sumNumeric("attempts", "attempts"))).
+		Where(in("status", statuses)).
 		Group("status").
 		Find(&rows).Error; err != nil {
 		return attempts, err
@@ -254,7 +254,7 @@ func (r *MoneyEventInboxRepo) MarkFailed(ctx context.Context, id uuid.UUID, maxA
 func claimMoneyEventInboxWithDB(ctx context.Context, tx *gorm.DB, prepared models.MoneyEventInbox) (*models.MoneyEventInbox, bool, error) {
 	lockKey := "money-event-inbox:" + prepared.ConsumerName + ":" + prepared.EventID
 	if tx.Dialector != nil && tx.Dialector.Name() == "postgres" {
-		if err := tx.WithContext(ctx).Exec("SELECT pg_advisory_xact_lock(hashtext(?))", lockKey).Error; err != nil {
+		if err := lockTransactionKey(ctx, tx, lockKey); err != nil {
 			return nil, false, err
 		}
 	}
@@ -262,7 +262,7 @@ func claimMoneyEventInboxWithDB(ctx context.Context, tx *gorm.DB, prepared model
 	var existing models.MoneyEventInbox
 	err := tx.WithContext(ctx).
 		Clauses(clause.Locking{Strength: "UPDATE"}).
-		First(&existing, "consumer_name = ? AND event_id = ?", prepared.ConsumerName, prepared.EventID).Error
+		First(&existing, clause.And(eq("consumer_name", prepared.ConsumerName), eq("event_id", prepared.EventID))).Error
 	if err == nil {
 		if existing.Status == models.MoneyEventInboxStatusSucceeded || existing.Status == models.MoneyEventInboxStatusDeadLetter {
 			return &existing, false, nil
@@ -272,7 +272,7 @@ func claimMoneyEventInboxWithDB(ctx context.Context, tx *gorm.DB, prepared model
 		}
 		updates := map[string]any{
 			"status":            models.MoneyEventInboxStatusProcessing,
-			"attempts":          gorm.Expr("attempts + 1"),
+			"attempts":          increment("attempts"),
 			"max_attempts":      prepared.MaxAttempts,
 			"locked_until":      prepared.LockedUntil,
 			"idempotency_scope": prepared.IdempotencyScope,
@@ -282,10 +282,10 @@ func claimMoneyEventInboxWithDB(ctx context.Context, tx *gorm.DB, prepared model
 			"evidence_json":     prepared.EvidenceJSON,
 			"updated_at":        now,
 		}
-		if err := tx.WithContext(ctx).Model(&models.MoneyEventInbox{}).Where("id = ?", existing.ID).Updates(updates).Error; err != nil {
+		if err := tx.WithContext(ctx).Model(&models.MoneyEventInbox{}).Where(eq("id", existing.ID)).Updates(updates).Error; err != nil {
 			return nil, false, err
 		}
-		if err := tx.WithContext(ctx).First(&existing, "id = ?", existing.ID).Error; err != nil {
+		if err := tx.WithContext(ctx).First(&existing, eq("id", existing.ID)).Error; err != nil {
 			return nil, false, err
 		}
 		return &existing, true, nil
@@ -303,7 +303,7 @@ func markMoneyEventInboxSucceededWithDB(ctx context.Context, tx *gorm.DB, id uui
 	now := time.Now()
 	return tx.WithContext(ctx).
 		Model(&models.MoneyEventInbox{}).
-		Where("id = ?", id).
+		Where(eq("id", id)).
 		Updates(map[string]any{
 			"status":           models.MoneyEventInboxStatusSucceeded,
 			"locked_until":     nil,
@@ -318,7 +318,7 @@ func markMoneyEventInboxFailedWithDB(ctx context.Context, tx *gorm.DB, id uuid.U
 	now := time.Now()
 	status := models.MoneyEventInboxStatusFailed
 	var current models.MoneyEventInbox
-	if findErr := tx.WithContext(ctx).First(&current, "id = ?", id).Error; findErr != nil {
+	if findErr := tx.WithContext(ctx).First(&current, eq("id", id)).Error; findErr != nil {
 		return findErr
 	}
 	if maxAttempts == 0 {
@@ -336,7 +336,7 @@ func markMoneyEventInboxFailedWithDB(ctx context.Context, tx *gorm.DB, id uuid.U
 	}
 	return tx.WithContext(ctx).
 		Model(&models.MoneyEventInbox{}).
-		Where("id = ?", id).
+		Where(eq("id", id)).
 		Updates(map[string]any{
 			"status":           status,
 			"locked_until":     nil,

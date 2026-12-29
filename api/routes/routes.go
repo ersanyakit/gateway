@@ -447,14 +447,20 @@ func NewRouter(db *gorm.DB) *Router {
 	r.fiber.Post("/api/v1/payment/create", handlers.HandleV1PaymentCreate(v1Deps))
 	r.fiber.Post("/api/v1/payment/white-label", handlers.HandleV1PaymentWhiteLabel(v1Deps))
 	r.fiber.Post("/api/v1/payment/link/create", handlers.HandleV1PaymentLinkCreate(v1Deps))
+	r.fiber.Get("/api/v1/payment/links", handlers.HandleV1PaymentLinks(v1Deps))
+	r.fiber.Post("/api/v1/payment/link/deactivate", handlers.HandleV1PaymentLinkDeactivate(v1Deps))
 	r.fiber.Post("/api/v1/payment/static-address", handlers.HandleV1PaymentStaticAddressCreate(v1Deps))
 	r.fiber.Get("/api/v1/payment/static-addresses", handlers.HandleV1PaymentStaticAddressList(v1Deps))
 	r.fiber.Get("/api/v1/payment/info", handlers.HandleV1PaymentInfo(v1Deps))
+	r.fiber.Post("/api/v1/payment/cancel", handlers.HandleV1PaymentCancel(v1Deps))
 	r.fiber.Get("/api/v1/payment/history", handlers.HandleV1PaymentHistory(v1Deps))
 	r.fiber.Get("/api/v1/payment/statistics", handlers.HandleV1PaymentStatistics(v1Deps))
 	r.fiber.Get("/api/v1/payment/currencies", handlers.HandleV1PaymentCurrencies(v1Deps))
 	r.fiber.Get("/api/v1/payment/assets", handlers.HandleV1PaymentAssets(v1Deps))
 	r.fiber.Get("/api/v1/payment/status-table", handlers.HandleV1PaymentStatusTable(v1Deps))
+
+	r.fiber.Get("/api/v1/webhook/deliveries", handlers.HandleV1WebhookDeliveries(v1Deps))
+	r.fiber.Post("/api/v1/webhook/replay", handlers.HandleV1WebhookReplay(v1Deps))
 
 	// ── Transaction API ──────────────────────────────────────────────────────
 	r.fiber.Post("/api/v1/transaction/rescan", handlers.HandleV1TransactionRescan(v1Deps))

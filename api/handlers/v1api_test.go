@@ -119,6 +119,10 @@ func TestNormalizePaymentLinkDefaultAssetResolvesTRONUSDT(t *testing.T) {
 	token := "tr7nhqjekqxgtci8q8zy4pL8otSzgjlj6t"
 	product := &models.Product{DefaultChainID: &chainID, DefaultSymbol: "usdt", DefaultToken: &token}
 
+	if err := normalizePaymentLinkDefaultAsset(registry, product); err == nil {
+		t.Fatal("TRON token with altered capitalization should not be accepted")
+	}
+	token = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 	if err := normalizePaymentLinkDefaultAsset(registry, product); err != nil {
 		t.Fatal(err)
 	}

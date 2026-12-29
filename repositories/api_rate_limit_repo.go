@@ -32,11 +32,11 @@ func (r *APIRateLimitRepo) Allow(ctx context.Context, keyHash string, limit int,
 	now := time.Now().UTC()
 	allowed := false
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "api-rate-limit:"+keyHash).Error; err != nil {
+		if err := lockTransactionKey(ctx, tx, "api-rate-limit:"+keyHash); err != nil {
 			return err
 		}
 		var counter models.APIRateLimitCounter
-		err := tx.First(&counter, "key_hash = ?", keyHash).Error
+		err := tx.First(&counter, eq("key_hash", keyHash)).Error
 		if err == nil {
 			if now.After(counter.ResetAt) {
 				counter.Count = 1

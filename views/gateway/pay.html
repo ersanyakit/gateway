@@ -4,12 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Gateway Pay</title>
+  <link rel="stylesheet" href="/assets/theme.css">
   <link rel="stylesheet" href="/assets/style.css">
   <script src="/assets/checkout.js" defer></script>
 </head>
 <body class="crypto-page crypto-payment-flow crypto-pay-page">
-  <div class="crypto-bg"><div class="crypto-bg-one"></div><div class="crypto-bg-two"></div></div>
-
   <main class="crypto-container">
     <header class="crypto-header">
       <a class="crypto-header-left" href="{{.CheckoutURL}}">
@@ -68,7 +67,7 @@
         {{end}}
         <div class="crypto-flex-between crypto-align-start crypto-payment-summary-bar">
           <div>
-            <p class="crypto-label">{{if .CheckoutState.Payable}}{{if .IsDonation}}{{if .IsEnglish}}Send your chosen amount{{else}}İstediğiniz tutarı gönderin{{end}}{{else}}{{if .IsEnglish}}Send exactly{{else}}Tam olarak gönder{{end}}{{end}}{{else}}{{if .IsEnglish}}Payment status{{else}}Ödeme durumu{{end}}{{end}}</p>
+            <p class="crypto-label">{{if .CheckoutState.Payable}}{{if .IsDonation}}{{if .IsEnglish}}Send your chosen amount{{else}}İstediğiniz tutarı gönderin{{end}}{{else}}{{if .IsEnglish}}Send exactly{{else}}Gönderilecek tutar{{end}}{{end}}{{else}}{{if .IsEnglish}}Payment status{{else}}Ödeme durumu{{end}}{{end}}</p>
             <div class="crypto-send-amount">{{if .CheckoutState.Payable}}{{if .IsDonation}}{{if .IsEnglish}}Chosen amount{{else}}İstediğiniz tutar{{end}} {{.Session.SelectedSymbol}}{{else}}{{.AmountDisplay}}{{end}}{{else}}{{.StatusTitle}}{{end}}</div>
             <p class="crypto-muted">{{if .IsEnglish}}Order{{else}}Sipariş{{end}} {{.Session.OrderID}}{{if not .IsDonation}} · {{.Session.Amount}} {{.Session.Currency}}{{end}}</p>
           </div>
@@ -85,7 +84,7 @@
           {{end}}
         </div>
 
-        <section class="crypto-status-box {{.StatusMode}}" id="statusLabel" data-checkout-status="{{.CheckoutState.Status}}">
+        <section class="crypto-status-box {{.StatusMode}}" id="statusLabel" role="status" data-checkout-status="{{.CheckoutState.Status}}">
           <span class="crypto-status-orb" aria-hidden="true">
             <svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"></path><path d="M1.42 9a16 16 0 0 1 21.16 0"></path><path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path><path d="M12 20h.01"></path></svg>
           </span>
@@ -100,6 +99,9 @@
         <div class="crypto-progress-bar" data-payable-action><span data-progress-fill data-countdown-unix="{{.ExpiresAtUnix}}"></span></div>
         {{end}}
 
+      </div>
+
+      <div class="crypto-payment-pane">
         {{if not .CheckoutState.Terminal}}
         <section class="crypto-payment-board" data-payable-action>
           <div class="crypto-payment-qr-pane">
@@ -124,7 +126,7 @@
           <div class="crypto-payment-detail-pane">
             <section class="crypto-copy-section">
               <div class="crypto-copy-header">
-                <p class="crypto-label">{{if .IsEnglish}}Wallet address{{else}}Wallet adresi{{end}}</p>
+                <p class="crypto-label">{{if .IsEnglish}}Wallet address{{else}}Cüzdan adresi{{end}}</p>
                 <button class="crypto-copy-btn" type="button" data-copy-target="depositAddress">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
                   {{if .IsEnglish}}Copy{{else}}Kopyala{{end}}
@@ -162,13 +164,13 @@
 
         <section class="crypto-warning" data-payable-action>
           <span>!</span>
-          <p>{{if .IsEnglish}}Send only{{else}}Sadece{{end}} <strong>{{.Session.SelectedSymbol}}</strong> {{if .IsEnglish}}on the{{else}}assetini{{end}} <strong>{{.ChainName}}</strong> {{if .IsEnglish}}network. Sending other assets may result in permanent loss.{{else}}network üzerinde gönder. Farklı asset göndermek kalıcı kayba yol açabilir.{{end}}</p>
+          <p>{{if .IsEnglish}}Send only <strong>{{.Session.SelectedSymbol}}</strong> on the <strong>{{.ChainName}}</strong> network. Sending other assets may result in permanent loss.{{else}}Yalnızca <strong>{{.ChainName}}</strong> ağı üzerinden <strong>{{.Session.SelectedSymbol}}</strong> gönderin. Farklı bir ağ veya varlık seçerseniz paranızı kaybedebilirsiniz.{{end}}</p>
         </section>
 
         <div class="crypto-actions" data-payable-action>
           <button class="crypto-primary-btn" type="button" data-copy-target="depositAddress">{{if .IsEnglish}}Copy address{{else}}Adresi kopyala{{end}}</button>
           <form method="post" action="{{.ChangeAssetURL}}">
-            <button class="crypto-ghost-btn" type="submit">{{if .IsEnglish}}Change asset{{else}}Asset değiştir{{end}}</button>
+            <button class="crypto-ghost-btn" type="submit">{{if .IsEnglish}}Change asset{{else}}Varlığı değiştir{{end}}</button>
           </form>
           <form method="post" action="{{.CancelURL}}">
             <button class="crypto-ghost-btn" type="submit">{{if .IsEnglish}}Cancel{{else}}İptal{{end}}</button>
@@ -178,8 +180,8 @@
         <section class="crypto-summary-card">
           <div class="crypto-summary-body">
             <div class="crypto-summary-row"><span>{{if .IsDonation}}{{if .IsEnglish}}Amount{{else}}Tutar{{end}}{{else}}{{if .IsEnglish}}Expected amount{{else}}Beklenen tutar{{end}}{{end}}</span><strong>{{if .IsDonation}}{{if .CheckoutState.Paid}}{{.AmountDisplay}}{{else}}{{if .IsEnglish}}Payer decides{{else}}Ödeyen belirler{{end}}{{end}}{{else}}{{.AmountDisplay}}{{end}}</strong></div>
-            <div class="crypto-summary-row"><span>{{if .IsEnglish}}Network{{else}}Network{{end}}</span><strong>{{.ChainName}}</strong></div>
-            <div class="crypto-summary-row"><span>{{if .IsEnglish}}Order{{else}}Siparis{{end}}</span><strong>{{.Session.OrderID}}</strong></div>
+            <div class="crypto-summary-row"><span>{{if .IsEnglish}}Network{{else}}Ağ{{end}}</span><strong>{{.ChainName}}</strong></div>
+            <div class="crypto-summary-row"><span>{{if .IsEnglish}}Order{{else}}Sipariş{{end}}</span><strong>{{.Session.OrderID}}</strong></div>
           </div>
         </section>
         {{end}}
@@ -242,7 +244,7 @@
         setPaymentStatus(
           "detecting",
           "{{if .IsEnglish}}Waiting for payment{{else}}Ödeme bekleniyor{{end}}",
-          "{{if .IsDonation}}{{if .IsEnglish}}Choose the amount in your wallet and send it to the address below.{{else}}Tutarı wallet uygulamanızda belirleyip aşağıdaki adrese gönderin.{{end}}{{else}}{{if .IsEnglish}}Send the exact amount to the address below.{{else}}Tam tutarı aşağıdaki adrese gönder.{{end}}{{end}}",
+          "{{if .IsDonation}}{{if .IsEnglish}}Choose the amount in your wallet and send it to the address below.{{else}}Tutarı cüzdanınızda belirleyip aşağıdaki adrese gönderin.{{end}}{{else}}{{if .IsEnglish}}Send the exact amount to the address below.{{else}}Tam tutarı aşağıdaki adrese gönderin.{{end}}{{end}}",
           false
         );
         return false;

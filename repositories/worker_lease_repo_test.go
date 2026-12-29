@@ -46,7 +46,7 @@ func TestWorkerLeaseAcquireBlocksUntilExpiredThenReleases(t *testing.T) {
 	}
 
 	if err := db.WithContext(ctx).Model(&models.WorkerLease{}).
-		Where("id = ?", first.ID).
+		Where(eq("id", first.ID)).
 		Update("lease_until", time.Now().Add(-time.Minute)).Error; err != nil {
 		t.Fatalf("expire lease: %v", err)
 	}
@@ -96,7 +96,7 @@ func TestWorkerLeaseEnsureRowsSeedsReleasedLeaseForAcquire(t *testing.T) {
 	}
 
 	var seeded models.WorkerLease
-	if err := db.WithContext(ctx).First(&seeded, "lease_key = ?", "worker:seeded").Error; err != nil {
+	if err := db.WithContext(ctx).First(&seeded, eq("lease_key", "worker:seeded")).Error; err != nil {
 		t.Fatalf("find seeded lease: %v", err)
 	}
 	if seeded.Status != models.WorkerLeaseStatusReleased || seeded.Attempts != 0 {
@@ -127,7 +127,7 @@ func TestWorkerLeaseEnsureRowsSeedsReleasedLeaseForAcquire(t *testing.T) {
 		t.Fatalf("ensure existing row: %v", err)
 	}
 	var count int64
-	if err := db.WithContext(ctx).Model(&models.WorkerLease{}).Where("lease_key = ?", "worker:seeded").Count(&count).Error; err != nil {
+	if err := db.WithContext(ctx).Model(&models.WorkerLease{}).Where(eq("lease_key", "worker:seeded")).Count(&count).Error; err != nil {
 		t.Fatalf("count lease rows: %v", err)
 	}
 	if count != 1 {

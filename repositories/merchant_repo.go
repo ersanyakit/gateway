@@ -9,11 +9,23 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
+
+var ErrMerchantEmailExists = errors.New("email already exists")
+
+func canonicalMerchantEmail(email *string) *string {
+	if email == nil {
+		return nil
+	}
+	normalized := strings.ToLower(strings.TrimSpace(*email))
+	return &normalized
+}
 
 type MerchantRepo struct {
 	db          *gorm.DB
@@ -53,6 +65,8 @@ func (r *MerchantRepo) Create(params types.MerchantParams) (merchant *models.Mer
 			err = recoverRepositoryTransactionPanic("merchant create", tx, recovered)
 		}
 	}()
+	params.Email = canonicalMerchantEmail(params.Email)
+	params.EmailRepeat = canonicalMerchantEmail(params.EmailRepeat)
 	if err := params.Validate(); err != nil {
 		return nil, err
 	}
@@ -62,9 +76,15 @@ func (r *MerchantRepo) Create(params types.MerchantParams) (merchant *models.Mer
 		return nil, tx.Error
 	}
 
+	// The merchant email index is not unique. Serialize the absence check
+	// and insert for all spellings of this address, including inactive rows.
+	if err := lockTransactionKey(params.Context, tx, "merchant:email:"+*params.Email); err != nil {
+		tx.Rollback()
+		return nil, err
+	}
 	var count int64
 	if err := tx.Model(&models.Merchant{}).
-		Where("email = ?", *params.Email).
+		Where(lowerEq("email", *params.Email)).
 		Count(&count).Error; err != nil {
 
 		tx.Rollback()
@@ -73,7 +93,7 @@ func (r *MerchantRepo) Create(params types.MerchantParams) (merchant *models.Mer
 
 	if count > 0 {
 		tx.Rollback()
-		return nil, errors.New("email already exists")
+		return nil, ErrMerchantEmailExists
 	}
 
 	// UUID v7
@@ -110,22 +130,11 @@ func (r *MerchantRepo) Create(params types.MerchantParams) (merchant *models.Mer
 }
 
 func (r *MerchantRepo) FindByEmail(params types.MerchantParams) (*models.Merchant, error) {
-
+	params.Email = canonicalMerchantEmail(params.Email)
 	if err := params.ValidateEmail(); err != nil {
 		return nil, err
 	}
-
-	var merchant models.Merchant
-
-	err := r.db.WithContext(params.Context).
-		Where("LOWER(email) = LOWER(?) AND is_active = ?", *params.Email, true).
-		First(&merchant).Error
-
-	if err != nil {
-		return nil, err
-	}
-
-	return &merchant, nil
+	return findAccountByEmail[models.Merchant](r.db.WithContext(params.Context).Where(eq("is_active", true)), *params.Email)
 }
 
 func (r *MerchantRepo) FindByID(params types.MerchantParams) (*models.Merchant, error) {
@@ -137,7 +146,7 @@ func (r *MerchantRepo) FindByID(params types.MerchantParams) (*models.Merchant, 
 	var merchant models.Merchant
 
 	err := r.db.WithContext(params.Context).
-		First(&merchant, "id = ? AND is_active = ?", *params.ID, true).Error
+		First(&merchant, clause.And(eq("id", *params.ID), eq("is_active", true))).Error
 
 	if err != nil {
 		return nil, err
@@ -149,8 +158,8 @@ func (r *MerchantRepo) FindByID(params types.MerchantParams) (*models.Merchant, 
 func (r *MerchantRepo) FindAnyByID(ctx context.Context, id uuid.UUID) (*models.Merchant, error) {
 	var merchant models.Merchant
 	err := r.db.WithContext(ctx).
-		Where("deleted_at IS NULL").
-		First(&merchant, "id = ?", id).Error
+		Where(eq("deleted_at", nil)).
+		First(&merchant, eq("id", id)).Error
 	if err != nil {
 		return nil, err
 	}
@@ -158,16 +167,16 @@ func (r *MerchantRepo) FindAnyByID(ctx context.Context, id uuid.UUID) (*models.M
 }
 
 func (r *MerchantRepo) DeleteByEmail(params types.MerchantParams) error {
+	params.Email = canonicalMerchantEmail(params.Email)
+	if err := params.ValidateEmail(); err != nil {
+		return err
+	}
 	return r.db.WithContext(params.Context).Transaction(func(tx *gorm.DB) error {
-		var merchant models.Merchant
-		err := tx.Where("LOWER(email) = LOWER(?)", params.Email).First(&merchant).Error
+		merchant, err := findAccountByEmail[models.Merchant](tx, *params.Email)
 		if err != nil {
 			return err
 		}
-		if err := tx.Delete(&merchant).Error; err != nil {
-			return err
-		}
-		return nil
+		return tx.Delete(merchant).Error
 	})
 }
 
@@ -178,7 +187,7 @@ func (r *MerchantRepo) DeleteByID(params types.MerchantParams) error {
 	return r.db.WithContext(params.Context).Transaction(func(tx *gorm.DB) error {
 		var merchant models.Merchant
 		if err := tx.
-			Where("id = ?", *params.ID).
+			Where(eq("id", *params.ID)).
 			First(&merchant).Error; err != nil {
 			return err
 		}
@@ -202,16 +211,16 @@ func (r *MerchantRepo) Fetch(params types.MerchantParams) ([]models.Merchant, *u
 
 	query := r.db.WithContext(params.Context).
 		Model(&models.Merchant{}).
-		Where("deleted_at IS NULL")
+		Where(eq("deleted_at", nil))
 
 	if params.Cursor != nil {
-		query = query.Where("id > ?", *params.Cursor)
+		query = query.Where(gt("id", *params.Cursor))
 	}
 
 	var merchants []models.Merchant
 
 	err := query.
-		Order("id ASC").
+		Order(asc("id")).
 		Limit(limit).
 		Find(&merchants).Error
 
@@ -234,8 +243,8 @@ func (r *MerchantRepo) List(ctx context.Context, limit int) ([]models.Merchant, 
 	}
 	var merchants []models.Merchant
 	err := r.db.WithContext(ctx).
-		Where("deleted_at IS NULL").
-		Order("created_at DESC").
+		Where(eq("deleted_at", nil)).
+		Order(desc("created_at")).
 		Limit(limit).
 		Find(&merchants).Error
 	return merchants, err
@@ -250,13 +259,13 @@ func (r *MerchantRepo) ListPage(ctx context.Context, page, limit int) ([]models.
 	}
 	var total int64
 	if err := r.db.WithContext(ctx).Model(&models.Merchant{}).
-		Where("deleted_at IS NULL").Count(&total).Error; err != nil {
+		Where(eq("deleted_at", nil)).Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	var merchants []models.Merchant
 	err := r.db.WithContext(ctx).
-		Where("deleted_at IS NULL").
-		Order("created_at DESC").
+		Where(eq("deleted_at", nil)).
+		Order(desc("created_at")).
 		Limit(limit).Offset((page - 1) * limit).
 		Find(&merchants).Error
 	return merchants, total, err
@@ -264,7 +273,7 @@ func (r *MerchantRepo) ListPage(ctx context.Context, page, limit int) ([]models.
 
 func (r *MerchantRepo) SetActive(ctx context.Context, id uuid.UUID, active bool) error {
 	return r.db.WithContext(ctx).Model(&models.Merchant{}).
-		Where("id = ?", id).
+		Where(eq("id", id)).
 		Update("is_active", active).Error
 }
 
@@ -326,7 +335,7 @@ func (r *MerchantRepo) CreateDomain() (*models.Domain, error) {
 
 func (r *MerchantRepo) UpdateSettings(ctx context.Context, merchantID uuid.UUID, hideTestnets bool, hiddenChains string) error {
 	return r.db.WithContext(ctx).Model(&models.Merchant{}).
-		Where("id = ?", merchantID).
+		Where(eq("id", merchantID)).
 		Updates(map[string]interface{}{
 			"hide_testnets": hideTestnets,
 			"hidden_chains": hiddenChains,

@@ -95,7 +95,7 @@ func TestNetworkOperationalStateRepoUpsertNormalizesAndUpdatesSingleRow(t *testi
 	}
 
 	var count int64
-	if err := db.Model(&models.NetworkOperationalState{}).Where("chain_id = ?", constants.Base).Count(&count).Error; err != nil {
+	if err := db.Model(&models.NetworkOperationalState{}).Where(eq("chain_id", constants.Base)).Count(&count).Error; err != nil {
 		t.Fatalf("count state rows: %v", err)
 	}
 	if count != 1 {

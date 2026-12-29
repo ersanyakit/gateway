@@ -5,17 +5,18 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        ink: '#131313',
-        muted: 'rgba(19, 19, 19, 0.63)',
-        line: 'rgba(19, 19, 19, 0.08)',
+        ink: 'var(--color-ink)',
+        muted: 'var(--color-muted)',
+        line: 'var(--color-line)',
         surface: '#ffffff',
-        wash: '#f9f9f9',
-        accent: '#ff37c7',
-        accentHover: '#e500a5'
+        wash: 'var(--color-surface)',
+        accent: 'var(--color-accent)',
+        accentSoft: 'var(--color-accent-soft)',
+        accentHover: 'var(--color-accent-pressed)'
       },
       boxShadow: {
         soft: '0 20px 52px rgba(19, 19, 19, 0.08)',
-        glow: '0 16px 44px rgba(255, 55, 199, 0.18)'
+        glow: 'var(--shadow-action)'
       }
     }
   }

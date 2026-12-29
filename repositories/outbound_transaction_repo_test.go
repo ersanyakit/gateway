@@ -79,7 +79,7 @@ func TestOutboundTransactionRepoDefersForNetworkStateWithoutConsumingAttempt(t *
 	}
 
 	var reloaded models.OutboundTransaction
-	if err := db.WithContext(ctx).First(&reloaded, "id = ?", outbound.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&reloaded, eq("id", outbound.ID)).Error; err != nil {
 		t.Fatalf("reload outbound: %v", err)
 	}
 	if reloaded.Status != models.OutboundStatusPrepared || reloaded.Attempts != 0 || reloaded.LockedUntil != nil || reloaded.NextRunAt == nil || !reloaded.NextRunAt.After(time.Now()) {
@@ -217,7 +217,7 @@ func TestOutboundTransactionRepoResourceTerminalTransitions(t *testing.T) {
 		t.Fatalf("mark resource finalized: %v", err)
 	}
 	var finalizedRow models.OutboundTransaction
-	if err := db.WithContext(ctx).First(&finalizedRow, "id = ?", finalized.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&finalizedRow, eq("id", finalized.ID)).Error; err != nil {
 		t.Fatalf("reload finalized row: %v", err)
 	}
 	if finalizedRow.Status != models.OutboundStatusFinalized || finalizedRow.FinalizedAt == nil || finalizedRow.NextRunAt != nil || finalizedRow.LockedUntil != nil {
@@ -232,7 +232,7 @@ func TestOutboundTransactionRepoResourceTerminalTransitions(t *testing.T) {
 		t.Fatalf("mark resource terminal failed: %v", err)
 	}
 	var failedRow models.OutboundTransaction
-	if err := db.WithContext(ctx).First(&failedRow, "id = ?", failed.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&failedRow, eq("id", failed.ID)).Error; err != nil {
 		t.Fatalf("reload failed row: %v", err)
 	}
 	if failedRow.Status != models.OutboundStatusFailed || failedRow.FinalizedAt == nil || failedRow.ErrorCategory != "terminal_failed" || failedRow.NextRunAt != nil || failedRow.LockedUntil != nil {

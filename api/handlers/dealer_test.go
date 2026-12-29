@@ -697,8 +697,8 @@ func TestAdminDepositsAndWithdrawalsUsePaginatedProTables(t *testing.T) {
 	for _, token := range []string{
 		`func (r *WithdrawalRequestRepo) ListPage(ctx context.Context, page, limit int, status string)`,
 		`status = strings.TrimSpace(status)`,
-		`countQuery = countQuery.Where("status = ?", status)`,
-		`query = query.Where("status = ?", status)`,
+		`countQuery = countQuery.Where(eq("status", status))`,
+		`query = query.Where(eq("status", status))`,
 	} {
 		if !strings.Contains(repo, token) {
 			t.Fatalf("withdrawal repo missing status pagination token %q", token)
@@ -2803,16 +2803,15 @@ func TestDealerAssetSelectionPreflightRunsBeforePersistence(t *testing.T) {
 		}
 		prepareIndex := strings.Index(body, prepareToken)
 		walletCreateIndex := strings.Index(body, "deps.WalletRepo.Create(")
-		paymentCreateIndex := strings.Index(body, "deps.PaymentRepo.Create(")
-		applyIndex := strings.Index(body, "applyPaymentCreateAssetSelection(")
-		if walletCreateIndex < 0 || paymentCreateIndex < 0 || applyIndex < 0 {
+		paymentCreateIndex := strings.Index(body, "persistCheckout(")
+		if walletCreateIndex < 0 || paymentCreateIndex < 0 {
 			t.Fatalf("%s is missing the expected wallet/session persistence flow", functionName)
 		}
 		if prepareIndex > walletCreateIndex || prepareIndex > paymentCreateIndex {
 			t.Fatalf("%s must validate and quote the asset before wallet/session persistence", functionName)
 		}
-		if applyIndex < paymentCreateIndex {
-			t.Fatalf("%s must apply the prepared selection after session creation", functionName)
+		if paymentCreateIndex < walletCreateIndex {
+			t.Fatalf("%s must bind the selected asset to the wallet before persisting the checkout", functionName)
 		}
 	}
 }
@@ -2939,8 +2938,8 @@ func TestAdminTestsCreatePaymentDonationLinksAndSessionDeposits(t *testing.T) {
 	repo := string(repoBytes)
 	for _, token := range []string{
 		"func (r *PaymentRepo) ListTestableCheckoutSessions(ctx context.Context, limit int)",
-		"selected_chain_id IS NOT NULL",
-		"TRIM(COALESCE(deposit_address, '')) <> ''",
+		`ne("selected_chain_id", nil)`,
+		`nonBlank("deposit_address")`,
 		"models.PaymentLinkTypeDonation",
 	} {
 		if !strings.Contains(repo, token) {

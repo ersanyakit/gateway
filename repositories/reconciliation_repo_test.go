@@ -111,9 +111,9 @@ func TestReconciliationRepoListPageSourceContract(t *testing.T) {
 	}
 	body := source[bodyStart:]
 	for _, token := range []string{
-		`query.Where("status = ?", status)`,
+		`query.Where(eq("status", status))`,
 		`query.Count(&total)`,
-		`Order("created_at DESC, id DESC")`,
+		`Order(desc("created_at")).Order(desc("id"))`,
 		"Limit(limit)",
 		"Offset((page - 1) * limit)",
 	} {
@@ -187,7 +187,7 @@ func TestReconciliationRepoCreateScopedOpenIfMissingDedupesConcurrentActiveScope
 	}
 
 	var count int64
-	if err := db.WithContext(ctx).Model(&models.ReconciliationJob{}).Where("scope_key = ?", scopeKey).Count(&count).Error; err != nil {
+	if err := db.WithContext(ctx).Model(&models.ReconciliationJob{}).Where(eq("scope_key", scopeKey)).Count(&count).Error; err != nil {
 		t.Fatalf("count scoped jobs: %v", err)
 	}
 	if count != 1 {
@@ -261,7 +261,7 @@ func TestReconciliationRepoEvidenceOutcomeRetryAndClaimLifecycle(t *testing.T) {
 		t.Fatalf("record evidence: %v", err)
 	}
 	var recorded models.ReconciliationJob
-	if err := db.WithContext(ctx).First(&recorded, "id = ?", job.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&recorded, eq("id", job.ID)).Error; err != nil {
 		t.Fatalf("load recorded evidence: %v", err)
 	}
 	var evidence map[string]any
@@ -299,7 +299,7 @@ func TestReconciliationRepoEvidenceOutcomeRetryAndClaimLifecycle(t *testing.T) {
 		t.Fatalf("claimed jobs = %#v", claimed)
 	}
 	var processing models.ReconciliationJob
-	if err := db.WithContext(ctx).First(&processing, "id = ?", job.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&processing, eq("id", job.ID)).Error; err != nil {
 		t.Fatalf("load processing job: %v", err)
 	}
 	if processing.Status != models.ReconciliationStatusProcessing || processing.Attempts != 1 || processing.NextRunAt != nil {

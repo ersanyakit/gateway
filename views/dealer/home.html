@@ -1,35 +1,33 @@
-<div class="home-shell">
+<div class="home-shell" lang="en">
   <section class="home-hero" aria-labelledby="homeTitle">
     <div class="home-hero-panel">
       <div class="home-hero-copy">
         <p class="home-product-name">
-          <span>G</span>
+          <span aria-hidden="true">G</span>
           Gateway Checkout
         </p>
         <h1 id="homeTitle">Crypto payments that settle cleanly.</h1>
         <p class="home-lead">Hosted checkout, payment links, donation links, owned deposit addresses and signed webhooks in one merchant-ready flow.</p>
 
-        <div class="home-actions" aria-label="Başlangıç aksiyonları">
-          <a class="home-button home-button-light" href="{{if .HasSession}}{{.DashboardURL}}{{else}}{{.RegisterURL}}{{end}}">{{if .HasSession}}Dashboard{{else}}Create payment link{{end}}</a>
+        <div class="home-actions" aria-label="Get started">
+          <a class="home-button home-button-primary" href="{{if .HasSession}}{{.DashboardURL}}{{else}}{{.RegisterURL}}{{end}}">{{if .HasSession}}Dashboard{{else}}Create payment link{{end}}</a>
           <a class="home-button" href="{{.LoginURL}}">Merchant dashboard</a>
-          <a class="home-button" href="/swagger/index.html">API docs</a>
+          <a class="home-docs" href="/swagger/index.html">API docs</a>
         </div>
       </div>
 
-      <div class="home-device-stage" aria-label="Gateway checkout preview">
-        <div class="home-device home-device-side is-left" aria-hidden="true">
-          <div class="home-device-bar"></div>
+      <div class="home-device-stage" role="img" aria-label="Gateway checkout preview">
+        <div class="home-device home-device-side" aria-hidden="true">
           <div class="home-device-screen">
             <span class="home-device-label">Payment link</span>
             <strong>$49.00</strong>
             <div class="home-pay-option"><span><img src="/static/coins/usdt.svg" alt=""> USDT</span><small>TRON</small></div>
             <div class="home-pay-option"><span><img src="/static/coins/usdc.svg" alt=""> USDC</span><small>Base</small></div>
-            <button type="button">Pay now</button>
+            <span class="home-device-action">Pay now</span>
           </div>
         </div>
 
         <div class="home-device home-device-main">
-          <div class="home-device-bar"></div>
           <div class="home-device-screen">
             <div class="home-device-head">
               <span>Gateway</span>
@@ -53,8 +51,7 @@
           </div>
         </div>
 
-        <div class="home-device home-device-side is-right" aria-hidden="true">
-          <div class="home-device-bar"></div>
+        <div class="home-device home-device-side" aria-hidden="true">
           <div class="home-device-screen">
             <span class="home-device-label">Donation</span>
             <strong>1.00 CHZ</strong>
@@ -64,7 +61,7 @@
               <span></span><span></span><span></span><span></span>
               <span></span><span></span><span></span><span></span>
             </div>
-            <button type="button">Confirmed</button>
+            <span class="home-device-action">Confirmed</span>
           </div>
         </div>
       </div>
@@ -214,7 +211,7 @@
   <section class="home-cta-band" aria-labelledby="homeCtaTitle">
     <h2 id="homeCtaTitle">Launch a cleaner crypto checkout.</h2>
     <div class="home-actions home-actions-center">
-      <a class="home-button home-button-light" href="{{if .HasSession}}{{.DashboardURL}}{{else}}{{.RegisterURL}}{{end}}">{{if .HasSession}}Dashboard{{else}}Create payment link{{end}}</a>
+      <a class="home-button home-button-primary" href="{{if .HasSession}}{{.DashboardURL}}{{else}}{{.RegisterURL}}{{end}}">{{if .HasSession}}Dashboard{{else}}Create payment link{{end}}</a>
       <a class="home-button" href="/swagger/index.html">API docs</a>
     </div>
   </section>

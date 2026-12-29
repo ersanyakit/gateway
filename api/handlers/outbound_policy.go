@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"os"
 	"strings"
@@ -40,6 +41,32 @@ type outboundPolicyRepos struct {
 	WithdrawalRepo   *repositories.WithdrawalRequestRepo
 	RefundRepo       *repositories.RefundRepo
 	NetworkStateRepo *repositories.NetworkOperationalStateRepo
+}
+
+// The preflight check gives callers an early error. Recheck the effective
+// policy after acquiring the shared asset lock, on the connection which will
+// reserve the funds. An approval must use the amount of the locked row.
+func withdrawalVelocityGuard(storedPolicy, approval bool) repositories.OutboundPolicyGuard[models.WithdrawalRequest] {
+	return func(ctx context.Context, tx *gorm.DB, request models.WithdrawalRequest) error {
+		return enforceLockedOutboundPolicy(ctx, tx, storedPolicy, outboundPolicyCheckFromWithdrawal("", &request, approval))
+	}
+}
+
+func refundVelocityGuard(storedPolicy, approval bool) repositories.OutboundPolicyGuard[models.Refund] {
+	return func(ctx context.Context, tx *gorm.DB, refund models.Refund) error {
+		return enforceLockedOutboundPolicy(ctx, tx, storedPolicy, outboundPolicyCheckFromRefund("", &refund, refund.ToAddress, approval))
+	}
+}
+
+func enforceLockedOutboundPolicy(ctx context.Context, tx *gorm.DB, storedPolicy bool, check outboundPolicyCheck) error {
+	repos := outboundPolicyRepos{
+		WithdrawalRepo: repositories.NewWithdrawalRequestRepo(tx),
+		RefundRepo:     repositories.NewRefundRepo(tx),
+	}
+	if storedPolicy {
+		repos.PolicyRepo = repositories.NewOutboundPolicyRepo(tx)
+	}
+	return enforceOutboundPolicy(ctx, repos, check)
 }
 
 func enforceDealerOutboundPolicy(ctx context.Context, deps DealerDeps, check outboundPolicyCheck) error {
@@ -107,16 +134,13 @@ func outboundEnforceStoredPolicy(ctx context.Context, repos outboundPolicyRepos,
 	if setting.EmergencyFrozen {
 		return outboundPolicyError("emergency freeze active")
 	}
-	if setting.WhitelistRequired {
-		destination := outboundNormalizeAddress(check.ToAddress)
-		if destination != "" {
-			ok, err := repos.PolicyRepo.IsAddressWhitelisted(ctx, check.MerchantID, check.DomainID, check.Chain, check.Token, destination)
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return outboundPolicyError("destination address is not whitelisted")
-			}
+	if setting.WhitelistRequired && !check.pendingRefundWithoutDestination() {
+		ok, err := repos.PolicyRepo.IsAddressWhitelisted(ctx, check.MerchantID, check.DomainID, check.Chain, check.Token, check.ToAddress)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return outboundPolicyError("destination address is not whitelisted")
 		}
 	}
 	if strings.TrimSpace(setting.MaxAmountRaw) != "" {
@@ -132,6 +156,9 @@ func outboundEnforceStoredPolicy(ctx context.Context, repos outboundPolicyRepos,
 		limit, err := outboundParsePositiveRaw(setting.VelocityLimitRaw, "amount limit configuration is invalid")
 		if err != nil {
 			return err
+		}
+		if setting.VelocityWindowSecs > math.MaxInt64/int64(time.Second) {
+			return outboundPolicyError("velocity window configuration is invalid")
 		}
 		window := time.Duration(setting.VelocityWindowSecs) * time.Second
 		if window <= 0 {
@@ -181,15 +208,21 @@ func outboundPolicyCheckFromRefund(action string, refund *models.Refund, toAddre
 	}
 }
 
+// The destination of a newly requested refund is supplied at approval. No
+// payout or approval may skip a required whitelist check on a blank address.
+func (check outboundPolicyCheck) pendingRefundWithoutDestination() bool {
+	return check.ResourceType == "refund" && !check.CurrentAlreadyRecorded && strings.TrimSpace(check.ToAddress) == ""
+}
+
 func outboundEnforceAddressWhitelist(check outboundPolicyCheck) error {
-	destination := outboundNormalizeAddress(check.ToAddress)
-	if destination == "" {
+	if check.pendingRefundWithoutDestination() {
 		return nil
 	}
+	destination := models.NormalizeOutboundAddress(check.Chain, check.ToAddress)
 	allowed := outboundScopedEnvValues([]string{"OUTBOUND_ADDRESS_WHITELIST"}, check)
 	for _, raw := range allowed {
 		for _, candidate := range outboundSplitList(raw) {
-			if outboundNormalizeAddress(candidate) == destination {
+			if models.NormalizeOutboundAddress(check.Chain, candidate) == destination {
 				return nil
 			}
 		}
@@ -227,19 +260,34 @@ func outboundCheckVelocityLimit(ctx context.Context, repos outboundPolicyRepos, 
 	if repos.WithdrawalRepo == nil || repos.RefundRepo == nil {
 		return outboundPolicyError("velocity check unavailable")
 	}
+	// Exclude this exact record, then always charge the candidate once. A
+	// pending request may have aged out of the creation window before approval.
+	var excludeWithdrawals, excludeRefunds []uuid.UUID
+	if check.CurrentAlreadyRecorded {
+		id, err := uuid.Parse(check.ResourceID)
+		if err != nil || id == uuid.Nil {
+			return outboundPolicyError("velocity check unavailable")
+		}
+		switch check.ResourceType {
+		case "withdrawal", "payout":
+			excludeWithdrawals = []uuid.UUID{id}
+		case "refund":
+			excludeRefunds = []uuid.UUID{id}
+		default:
+			return outboundPolicyError("velocity check unavailable")
+		}
+	}
 	since := time.Now().UTC().Add(-window)
-	withdrawalTotal, err := repos.WithdrawalRepo.SumActiveAmountRawByMerchantSince(ctx, check.MerchantID, check.Chain, check.Token, check.Symbol, since)
+	withdrawalTotal, err := repos.WithdrawalRepo.SumActiveAmountRawByMerchantSince(ctx, check.MerchantID, check.Chain, check.Token, check.Symbol, since, excludeWithdrawals...)
 	if err != nil {
 		return err
 	}
-	refundTotal, err := repos.RefundRepo.SumActiveAmountRawByMerchantSince(ctx, check.MerchantID, check.Chain, check.Token, check.Symbol, since)
+	refundTotal, err := repos.RefundRepo.SumActiveAmountRawByMerchantSince(ctx, check.MerchantID, check.Chain, check.Token, check.Symbol, since, excludeRefunds...)
 	if err != nil {
 		return err
 	}
 	total := new(big.Int).Add(withdrawalTotal, refundTotal)
-	if !check.CurrentAlreadyRecorded {
-		total.Add(total, amountRaw)
-	}
+	total.Add(total, amountRaw)
 	if total.Cmp(limit) > 0 {
 		return outboundPolicyError("velocity limit exceeded")
 	}
@@ -256,7 +304,7 @@ func outboundVelocityWindow(check outboundPolicyCheck) (time.Duration, error) {
 		return window, nil
 	}
 	hours, ok := new(big.Int).SetString(strings.TrimSpace(raw), 10)
-	if ok && hours.Sign() > 0 && hours.IsInt64() {
+	if ok && hours.Sign() > 0 && hours.IsInt64() && hours.Int64() <= math.MaxInt64/int64(time.Hour) {
 		return time.Duration(hours.Int64()) * time.Hour, nil
 	}
 	return 0, outboundPolicyError("velocity window configuration is invalid")
@@ -386,10 +434,6 @@ func outboundSplitList(raw string) []string {
 	return strings.FieldsFunc(raw, func(r rune) bool {
 		return r == ',' || r == ';' || r == '\n' || r == '\r' || r == '\t' || r == ' '
 	})
-}
-
-func outboundNormalizeAddress(address string) string {
-	return strings.ToLower(strings.TrimSpace(address))
 }
 
 func logV1OutboundPolicyFailure(c fiber.Ctx, repo *repositories.ActivityLogRepo, domain models.Domain, event string, subjectType string, subjectID string, err error) {

@@ -4,12 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.Title}}</title>
+  <link rel="stylesheet" href="/assets/theme.css">
   <link rel="stylesheet" href="/assets/style.css">
   <script src="/assets/checkout.js" defer></script>
 </head>
 <body class="crypto-page crypto-payment-flow crypto-payment-result-page crypto-flow-select crypto-result-{{.ResultKind}}">
-  <div class="crypto-bg"><div class="crypto-bg-one"></div><div class="crypto-bg-two"></div></div>
-
   <main class="crypto-container">
     <header class="crypto-header">
       <a class="crypto-header-left" href="{{.CheckoutURL}}" aria-label="Gateway Pay">
@@ -110,7 +109,7 @@
             <div class="crypto-result-amount-copy">
               <span>{{if .IsEnglish}}Paid amount{{else}}Yatırılan tutar{{end}}</span>
               <strong>{{.AmountDisplay}}</strong>
-              {{if .SelectedSymbol}}<small>{{if .IsEnglish}}Settled with{{else}}Kullanılan asset{{end}} {{.SelectedSymbol}}{{if .ChainName}} · {{.ChainName}}{{end}}</small>{{end}}
+              {{if .SelectedSymbol}}<small>{{if .IsEnglish}}Settled with{{else}}Kullanılan varlık{{end}} {{.SelectedSymbol}}{{if .ChainName}} · {{.ChainName}}{{end}}</small>{{end}}
             </div>
           </div>
           {{end}}
@@ -149,7 +148,7 @@
 
         <div class="crypto-actions crypto-result-actions">
           <button class="crypto-ghost-btn crypto-print-btn" type="button" data-print-receipt>{{if .IsEnglish}}Print receipt{{else}}Dekont yazdır{{end}}</button>
-          <a class="crypto-primary-btn" href="{{.CheckoutURL}}">{{if .IsEnglish}}Back to checkout{{else}}Checkout'a dön{{end}}</a>
+          <a class="crypto-primary-btn" href="{{.CheckoutURL}}">{{if .IsEnglish}}Back to checkout{{else}}Ödeme sayfasına dön{{end}}</a>
         </div>
       </div>
     </section>

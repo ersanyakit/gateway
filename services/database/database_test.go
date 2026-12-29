@@ -2,22 +2,23 @@ package database
 
 import (
 	"context"
-	"fmt"
-	"net/url"
 	"os"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"core/application"
 	"core/constants"
 	"core/models"
 	"core/services/dbmigrations"
+	"core/services/dbmigrations/testdb"
 
 	"github.com/google/uuid"
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
+	"gorm.io/gorm/clause"
+	"gorm.io/gorm/schema"
 )
 
 func TestAutoMigrateEnabledByEnvironment(t *testing.T) {
@@ -391,7 +392,7 @@ func TestLedgerEntryImmutabilityTriggerIsRequired(t *testing.T) {
 	}
 }
 
-func TestLedgerEntryImmutabilityTriggerRejectsRawMutations(t *testing.T) {
+func TestLedgerEntryImmutabilityTriggerRejectsMutationsWithoutModelHooks(t *testing.T) {
 	db := openDatabasePostgresTestDB(t)
 	ctx := context.Background()
 	if err := db.AutoMigrate(&models.LedgerEntry{}); err != nil {
@@ -412,18 +413,18 @@ func TestLedgerEntryImmutabilityTriggerRejectsRawMutations(t *testing.T) {
 	if err := db.WithContext(ctx).Create(&row).Error; err != nil {
 		t.Fatalf("seed ledger row: %v", err)
 	}
-	if err := db.WithContext(ctx).Exec("UPDATE ledger_entries SET description = ? WHERE id = ?", "raw update", row.ID).Error; err == nil || !strings.Contains(err.Error(), "ledger_entries is append-only") {
+	if err := db.WithContext(ctx).Model(&row).UpdateColumn("description", "raw update").Error; err == nil || !strings.Contains(err.Error(), "ledger_entries is append-only") {
 		t.Fatalf("raw update err = %v, want append-only trigger error", err)
 	}
-	if err := db.WithContext(ctx).Exec("DELETE FROM ledger_entries WHERE id = ?", row.ID).Error; err == nil || !strings.Contains(err.Error(), "ledger_entries is append-only") {
+	if err := db.WithContext(ctx).Session(&gorm.Session{SkipHooks: true}).Delete(&row).Error; err == nil || !strings.Contains(err.Error(), "ledger_entries is append-only") {
 		t.Fatalf("raw delete err = %v, want append-only trigger error", err)
 	}
 
 	if err := WithLedgerEntryMutationAllowed(ctx, db, func(tx *gorm.DB) error {
-		if err := tx.Exec("UPDATE ledger_entries SET description = ? WHERE id = ?", "migration update", row.ID).Error; err != nil {
+		if err := tx.Model(&row).Update("description", "migration update").Error; err != nil {
 			return err
 		}
-		return tx.Exec("DELETE FROM ledger_entries WHERE id = ?", row.ID).Error
+		return tx.Delete(&row).Error
 	}); err != nil {
 		t.Fatalf("scoped migration mutation: %v", err)
 	}
@@ -432,7 +433,7 @@ func TestLedgerEntryImmutabilityTriggerRejectsRawMutations(t *testing.T) {
 	if err := db.WithContext(ctx).Create(&next).Error; err != nil {
 		t.Fatalf("seed second ledger row: %v", err)
 	}
-	if err := db.WithContext(ctx).Exec("UPDATE ledger_entries SET description = ? WHERE id = ?", "leaked update", next.ID).Error; err == nil || !strings.Contains(err.Error(), "ledger_entries is append-only") {
+	if err := db.WithContext(ctx).Model(&next).UpdateColumn("description", "leaked update").Error; err == nil || !strings.Contains(err.Error(), "ledger_entries is append-only") {
 		t.Fatalf("post-helper raw update err = %v, want append-only trigger error", err)
 	}
 }
@@ -453,12 +454,17 @@ func TestLedgerEntryCheckConstraintSpecsIncludeSweepValues(t *testing.T) {
 }
 
 func TestLedgerEntryCheckConstraintMatchingRejectsStaleSweepDefinitions(t *testing.T) {
+	ledger, err := schema.Parse(&models.LedgerEntry{}, &sync.Map{}, schema.NamingStrategy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks := ledger.ParseCheckConstraints()
 	entryTypeSpec := ledgerCheckConstraintSpecByName(t, "ledger_entries_entry_type_check")
 	staleEntryTypeDefinition := "CHECK (((entry_type)::text = ANY ((ARRAY['deposit_pending'::character varying, 'deposit_available'::character varying, 'withdrawal_hold'::character varying, 'withdrawal_release'::character varying, 'withdrawal_debit'::character varying, 'refund_hold'::character varying, 'refund_debit'::character varying, 'reorg_reversal'::character varying, 'adjustment'::character varying])::text[])))"
 	if checkConstraintValuesMatch(staleEntryTypeDefinition, entryTypeSpec.values) {
 		t.Fatal("stale entry_type constraint without sweep values must not verify")
 	}
-	if !checkConstraintValuesMatch("CHECK ("+checkConstraintExpression(entryTypeSpec)+")", entryTypeSpec.values) {
+	if !checkConstraintValuesMatch(checks[entryTypeSpec.name].Constraint, entryTypeSpec.values) {
 		t.Fatal("current entry_type constraint expression should verify")
 	}
 
@@ -467,7 +473,7 @@ func TestLedgerEntryCheckConstraintMatchingRejectsStaleSweepDefinitions(t *testi
 	if checkConstraintValuesMatch(staleAccountDefinition, accountSpec.values) {
 		t.Fatal("stale account constraint without sweep_transit must not verify")
 	}
-	if !checkConstraintValuesMatch("CHECK ("+checkConstraintExpression(accountSpec)+")", accountSpec.values) {
+	if !checkConstraintValuesMatch(checks[accountSpec.name].Constraint, accountSpec.values) {
 		t.Fatal("current account constraint expression should verify")
 	}
 }
@@ -500,34 +506,32 @@ func TestReconcileWalletChilizSpicyAddressIndexUpgradesFullUniqueIndex(t *testin
 	if err := db.WithContext(ctx).AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}); err != nil {
 		t.Fatalf("automigrate wallet tables: %v", err)
 	}
-	if err := db.WithContext(ctx).Exec("DROP INDEX IF EXISTS " + quotePostgresIdentifier(walletChilizSpicyIndexName)).Error; err != nil {
+	if err := db.WithContext(ctx).Migrator().DropIndex(&models.Wallet{}, walletChilizSpicyIndexName); err != nil {
 		t.Fatalf("drop partial wallet index: %v", err)
 	}
-	if err := db.WithContext(ctx).Exec(fmt.Sprintf(
-		`CREATE UNIQUE INDEX %s ON %s (%s)`,
-		quotePostgresIdentifier(walletChilizSpicyIndexName),
-		quotePostgresIdentifier("wallets"),
-		quotePostgresIdentifier("chiliz_spicy_address"),
-	)).Error; err != nil {
+	type legacyWallet struct {
+		ChilizSpicyAddress string `gorm:"uniqueIndex:idx_wallets_chiliz_spicy_address"`
+	}
+	if err := db.WithContext(ctx).Table("wallets").Migrator().CreateIndex(&legacyWallet{}, walletChilizSpicyIndexName); err != nil {
 		t.Fatalf("create stale full wallet index: %v", err)
 	}
 
-	definition, predicate, unique, found, err := postgresIndexDefinition(ctx, db, "wallets", walletChilizSpicyIndexName)
+	columns, predicate, unique, found, err := postgresIndexShape(ctx, db, "wallets", walletChilizSpicyIndexName)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !found || walletChilizSpicyIndexMatches(definition, predicate, unique) {
-		t.Fatalf("stale full index unexpectedly matched: definition=%q predicate=%q unique=%v", definition, predicate, unique)
+	if !found || walletChilizSpicyIndexMatches(columns, predicate, unique) {
+		t.Fatalf("stale full index unexpectedly matched: columns=%q predicate=%q unique=%v", columns, predicate, unique)
 	}
 	if err := ReconcileWalletChilizSpicyAddressIndex(ctx, db); err != nil {
 		t.Fatalf("reconcile wallet index: %v", err)
 	}
-	definition, predicate, unique, found, err = postgresIndexDefinition(ctx, db, "wallets", walletChilizSpicyIndexName)
+	columns, predicate, unique, found, err = postgresIndexShape(ctx, db, "wallets", walletChilizSpicyIndexName)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !found || !walletChilizSpicyIndexMatches(definition, predicate, unique) {
-		t.Fatalf("reconciled index is stale: definition=%q predicate=%q unique=%v", definition, predicate, unique)
+	if !found || !walletChilizSpicyIndexMatches(columns, predicate, unique) {
+		t.Fatalf("reconciled index is stale: columns=%q predicate=%q unique=%v", columns, predicate, unique)
 	}
 
 	merchantID := uuid.New()
@@ -560,10 +564,10 @@ func TestReconcileWalletChilizSpicyAddressIndexUpgradesFullUniqueIndex(t *testin
 	if err := db.WithContext(ctx).Create(&wallets).Error; err != nil {
 		t.Fatalf("create wallets with empty optional addresses: %v", err)
 	}
-	if err := db.WithContext(ctx).Model(&models.Wallet{}).Where("id = ?", wallets[0].ID).Update("chiliz_spicy_address", "spicy-duplicate").Error; err != nil {
+	if err := db.WithContext(ctx).Model(&models.Wallet{}).Where(clause.Eq{Column: "id", Value: wallets[0].ID}).Update("chiliz_spicy_address", "spicy-duplicate").Error; err != nil {
 		t.Fatalf("set first non-empty spicy address: %v", err)
 	}
-	if err := db.WithContext(ctx).Model(&models.Wallet{}).Where("id = ?", wallets[1].ID).Update("chiliz_spicy_address", "spicy-duplicate").Error; err == nil {
+	if err := db.WithContext(ctx).Model(&models.Wallet{}).Where(clause.Eq{Column: "id", Value: wallets[1].ID}).Update("chiliz_spicy_address", "spicy-duplicate").Error; err == nil {
 		t.Fatal("partial unique index must reject duplicate non-empty Chiliz Spicy addresses")
 	}
 }
@@ -951,12 +955,13 @@ func TestOutboundPolicySchemaIsRegistered(t *testing.T) {
 			"VelocityWindowSecs": false,
 		},
 		"outbound_address_whitelists": {
-			"MerchantID": false,
-			"DomainID":   false,
-			"Chain":      false,
-			"Token":      false,
-			"Address":    false,
-			"IsActive":   false,
+			"MerchantID":    false,
+			"DomainID":      false,
+			"Chain":         false,
+			"Token":         false,
+			"CasePreserved": false,
+			"Address":       false,
+			"IsActive":      false,
 		},
 		"admins": {
 			"Role": false,
@@ -1346,8 +1351,8 @@ func TestEmbeddedMigrationArtifactsAreValid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("latest migration id: %v", err)
 	}
-	if latest != "202607180014_canonical_block_money_event_sequence_invariants" {
-		t.Fatalf("latest migration id = %q, want canonical block and money-event sequence migration", latest)
+	if latest != "202612290015_outbound_whitelist_address_case" {
+		t.Fatalf("latest migration id = %q, want whitelist address case migration", latest)
 	}
 }
 
@@ -1357,6 +1362,9 @@ func TestApplyGORMMigrationsAppliesBlankDatabase(t *testing.T) {
 
 	if err := ApplyGORMMigrations(ctx, db); err != nil {
 		t.Fatalf("apply migrations to blank database: %v", err)
+	}
+	if err := ApplyGORMMigrations(ctx, db); err != nil {
+		t.Fatalf("repeat migrations on complete schema: %v", err)
 	}
 	if err := VerifySchema(ctx, db); err != nil {
 		t.Fatalf("verify blank database schema: %v", err)
@@ -1391,7 +1399,7 @@ func TestVerifySchemaReportsMissingIndexDrift(t *testing.T) {
 	if err := ApplyGORMMigrations(ctx, db); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
-	if err := db.WithContext(ctx).Exec("DROP INDEX IF EXISTS " + quotePostgresIdentifier("idx_api_rate_limit_counters_reset_at")).Error; err != nil {
+	if err := db.WithContext(ctx).Migrator().DropIndex(&models.APIRateLimitCounter{}, "idx_api_rate_limit_counters_reset_at"); err != nil {
 		t.Fatalf("drop test index: %v", err)
 	}
 
@@ -1405,6 +1413,13 @@ func TestVerifySchemaReportsMissingIndexDrift(t *testing.T) {
 }
 
 func TestVerifySchemaReportsStaleFinancialPartialIndexShapes(t *testing.T) {
+	type staleBlock struct {
+		ChainID, Number int64 `gorm:"index:ux_blocks_one_canonical_height"`
+	}
+	type staleEvent struct {
+		AggregateType, AggregateID string `gorm:"uniqueIndex:ux_money_event_outbox_aggregate_sequence,where:sequence > 0"`
+		Sequence                   int64  `gorm:"uniqueIndex:ux_money_event_outbox_aggregate_sequence,where:sequence > 0"`
+	}
 	db := openDatabasePostgresTestDB(t)
 	ctx := context.Background()
 
@@ -1412,26 +1427,26 @@ func TestVerifySchemaReportsStaleFinancialPartialIndexShapes(t *testing.T) {
 		t.Fatalf("apply migrations: %v", err)
 	}
 
-	if err := db.WithContext(ctx).Exec("DROP INDEX IF EXISTS " + quotePostgresIdentifier(canonicalBlockHeightIndexName)).Error; err != nil {
+	if err := db.WithContext(ctx).Migrator().DropIndex(&models.Block{}, canonicalBlockHeightIndexName); err != nil {
 		t.Fatalf("drop canonical block index: %v", err)
 	}
-	if err := db.WithContext(ctx).Exec("CREATE INDEX " + quotePostgresIdentifier(canonicalBlockHeightIndexName) + " ON blocks (chain_id, number)").Error; err != nil {
+	if err := db.WithContext(ctx).Table("blocks").Migrator().CreateIndex(&staleBlock{}, canonicalBlockHeightIndexName); err != nil {
 		t.Fatalf("create stale canonical block index: %v", err)
 	}
 	if err := VerifySchema(ctx, db); err == nil || !strings.Contains(err.Error(), "blocks index "+canonicalBlockHeightIndexName+" is missing or stale") {
 		t.Fatalf("VerifySchema canonical index error = %v", err)
 	}
 
-	if err := db.WithContext(ctx).Exec("DROP INDEX IF EXISTS " + quotePostgresIdentifier(canonicalBlockHeightIndexName)).Error; err != nil {
+	if err := db.WithContext(ctx).Migrator().DropIndex(&models.Block{}, canonicalBlockHeightIndexName); err != nil {
 		t.Fatalf("drop stale canonical block index: %v", err)
 	}
-	if err := db.WithContext(ctx).Exec("CREATE UNIQUE INDEX " + quotePostgresIdentifier(canonicalBlockHeightIndexName) + " ON blocks (chain_id, number) WHERE canonical = true").Error; err != nil {
+	if err := db.WithContext(ctx).Migrator().CreateIndex(&models.Block{}, canonicalBlockHeightIndexName); err != nil {
 		t.Fatalf("restore canonical block index: %v", err)
 	}
-	if err := db.WithContext(ctx).Exec("DROP INDEX IF EXISTS " + quotePostgresIdentifier(moneyEventAggregateSequenceIndexName)).Error; err != nil {
+	if err := db.WithContext(ctx).Migrator().DropIndex(&models.MoneyEventOutbox{}, moneyEventAggregateSequenceIndexName); err != nil {
 		t.Fatalf("drop money event sequence index: %v", err)
 	}
-	if err := db.WithContext(ctx).Exec("CREATE UNIQUE INDEX " + quotePostgresIdentifier(moneyEventAggregateSequenceIndexName) + " ON money_event_outboxes (aggregate_type, aggregate_id, sequence) WHERE sequence > 0").Error; err != nil {
+	if err := db.WithContext(ctx).Table("money_event_outboxes").Migrator().CreateIndex(&staleEvent{}, moneyEventAggregateSequenceIndexName); err != nil {
 		t.Fatalf("create stale money event sequence index: %v", err)
 	}
 	if err := VerifySchema(ctx, db); err == nil || !strings.Contains(err.Error(), "money_event_outboxes index "+moneyEventAggregateSequenceIndexName+" is missing or stale") {
@@ -1506,55 +1521,7 @@ func openDatabasePostgresTestDB(t *testing.T) *gorm.DB {
 		t.Skip("set OUTBOX_TEST_DATABASE_URL to run database Postgres tests")
 	}
 
-	adminDB, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatalf("connect test postgres: %v", err)
-	}
-	if err := adminDB.Exec(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`).Error; err != nil {
-		t.Fatalf("enable uuid extension: %v", err)
-	}
-	schemaName := "database_test_" + strings.ReplaceAll(uuid.NewString(), "-", "_")
-	quotedSchema := quotePostgresIdentifier(schemaName)
-	if err := adminDB.Exec("CREATE SCHEMA " + quotedSchema).Error; err != nil {
-		t.Fatalf("create test schema: %v", err)
-	}
-	if err := adminDB.Exec(
-		"CREATE FUNCTION " + quotedSchema + ".uuid_generate_v4() RETURNS uuid LANGUAGE SQL VOLATILE PARALLEL SAFE AS 'SELECT public.uuid_generate_v4()'",
-	).Error; err != nil {
-		t.Fatalf("create schema-local uuid function: %v", err)
-	}
-
-	db, err := gorm.Open(postgres.Open(databasePostgresDSNWithSearchPath(dsn, schemaName)), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatalf("connect schema-scoped test postgres: %v", err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatalf("get test sql db: %v", err)
-	}
-	sqlDB.SetMaxOpenConns(1)
-	t.Cleanup(func() {
-		_ = sqlDB.Close()
-		_ = adminDB.Exec("DROP SCHEMA IF EXISTS " + quotedSchema + " CASCADE").Error
-		if adminSQL, err := adminDB.DB(); err == nil {
-			_ = adminSQL.Close()
-		}
-	})
-	return db
-}
-
-func databasePostgresDSNWithSearchPath(dsn string, schemaName string) string {
-	searchPath := schemaName
-	if strings.Contains(dsn, "://") {
-		parsed, err := url.Parse(dsn)
-		if err == nil {
-			query := parsed.Query()
-			query.Set("search_path", searchPath)
-			parsed.RawQuery = query.Encode()
-			return parsed.String()
-		}
-	}
-	return strings.TrimSpace(dsn) + " search_path=" + searchPath
+	return testdb.Open(t, dsn)
 }
 
 func databaseTestLedgerEntry(key string) models.LedgerEntry {
@@ -1685,4 +1652,172 @@ func requireConstraintSpecValue(t *testing.T, spec checkConstraintSpec, value st
 		}
 	}
 	t.Fatalf("constraint %s does not allow %q", spec.name, value)
+}
+
+func TestLedgerEntryMutationPermissionEndsAtNestedTransactionBoundary(t *testing.T) {
+	db := openDatabasePostgresTestDB(t)
+	if err := db.AutoMigrate(&models.LedgerEntry{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReconcileLedgerEntryImmutabilityGuard(t.Context(), db); err != nil {
+		t.Fatal(err)
+	}
+	row := databaseTestLedgerEntry(uuid.NewString())
+	if err := db.Create(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	err := db.Transaction(func(outer *gorm.DB) error {
+		if err := WithLedgerEntryMutationAllowed(t.Context(), outer, func(scoped *gorm.DB) error {
+			return scoped.Model(&row).Update("description", "approved migration").Error
+		}); err != nil {
+			return err
+		}
+		// A separate savepoint absorbs the expected PostgreSQL error, so
+		// the outer transaction can still commit the approved change.
+		err := outer.Transaction(func(tx *gorm.DB) error {
+			return tx.Model(&row).UpdateColumn("description", "unapproved mutation").Error
+		})
+		if err == nil || !strings.Contains(err.Error(), "ledger_entries is append-only") {
+			t.Fatalf("nested permission leaked, mutation returned %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var persisted models.LedgerEntry
+	if err := db.Where(clause.Eq{Column: "id", Value: row.ID}).Take(&persisted).Error; err != nil {
+		t.Fatal(err)
+	}
+	if persisted.Description != "approved migration" {
+		t.Fatalf("description = %q", persisted.Description)
+	}
+}
+
+func TestReconcileChainStatesPreservesZeroBitcoinID(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	db := openDatabasePostgresTestDB(t)
+	if err := db.AutoMigrate(&models.ChainState{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.ChainState{ChainID: -1}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for pass := 0; pass < 2; pass++ {
+		if err := ReconcileChainStates(t.Context(), db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count int64
+	if err := db.Model(&models.ChainState{}).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("unsupported checkpoint remained after reconciliation, count=%d err=%v", count, err)
+	}
+	btc := models.ChainState{ChainID: constants.Bitcoin, LastProcessedBlock: 123}
+	if err := db.Create(&btc).Error; err != nil {
+		t.Fatal(err)
+	}
+	if btc.ChainID != constants.Bitcoin {
+		t.Fatalf("Bitcoin ID unexpectedly incremented to %d", btc.ChainID)
+	}
+	if err := db.Create(&models.ChainState{ChainID: constants.Ethereum}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.ChainState{ChainID: -1}).Error; err == nil {
+		t.Fatal("invalid chain id passed the supported chain check")
+	}
+	var stored models.ChainState
+	if err := db.Where(clause.Eq{Column: "chain_id", Value: constants.Bitcoin}).Take(&stored).Error; err != nil || stored.LastProcessedBlock != 123 {
+		t.Fatalf("Bitcoin checkpoint %+v, err=%v", stored, err)
+	}
+}
+
+func TestProductionMigrationsRepairLegacyChainIDAndDetectDrift(t *testing.T) {
+	t.Setenv("APP_ENV", "production")
+	ctx := t.Context()
+	db := openDatabasePostgresTestDB(t)
+	type serialCheckpoint struct {
+		ChainID            int64 `gorm:"type:bigserial;primaryKey"`
+		LastProcessedBlock int64
+	}
+	if err := db.Table("chain_states").Migrator().CreateTable(&serialCheckpoint{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Table("chain_states").Create(map[string]any{"chain_id": int64(constants.Bitcoin), "last_processed_block": 123}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyGORMMigrations(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifySchema(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	var bitcoin models.ChainState
+	if err := db.Where(clause.Eq{Column: "chain_id", Value: constants.Bitcoin}).Take(&bitcoin).Error; err != nil || bitcoin.LastProcessedBlock != 123 {
+		t.Fatalf("Bitcoin checkpoint changed during serial upgrade, got %+v err=%v", bitcoin, err)
+	}
+	if err := db.Table("chain_states").Create(map[string]any{"last_processed_block": 456}).Error; err == nil {
+		t.Fatal("chain_states.chain_id still generates an implicit chain")
+	}
+
+	const check = "chain_states_supported_chain_id_check"
+	if err := db.Migrator().DropConstraint(&models.ChainState{}, check); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifySchema(ctx, db); err == nil || !strings.Contains(err.Error(), "chain_states.chain_id") {
+		t.Fatalf("missing chain check went undetected, err=%v", err)
+	}
+	type staleCheckpoint struct {
+		ChainID int64 `gorm:"check:chain_states_supported_chain_id_check,chain_id IN (0,1)"`
+	}
+	if err := db.Table("chain_states").Migrator().CreateConstraint(&staleCheckpoint{}, check); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifySchema(ctx, db); err == nil || !strings.Contains(err.Error(), "chain_states.chain_id") {
+		t.Fatalf("stale chain check went undetected, err=%v", err)
+	}
+	if err := ApplyGORMMigrations(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.ChainState{ChainID: constants.Base}).Error; err != nil {
+		t.Fatalf("supported chain rejected after repair: %v", err)
+	}
+	if err := db.Create(&models.ChainState{ChainID: -1}).Error; err == nil {
+		t.Fatal("unsupported chain accepted after repair")
+	}
+}
+
+func TestProductionRejectsUnknownChainBeforeChangingCheckpoints(t *testing.T) {
+	db := openDatabasePostgresTestDB(t)
+	app := &application.App{DB: db}
+	if err := db.AutoMigrate(&models.ChainState{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.ChainState{ChainID: -1, LastProcessedBlock: 555, LastProcessedHash: "keep"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("ALLOW_AUTOMIGRATE_IN_PRODUCTION", "true")
+	for _, apply := range []func() error{
+		func() error { return ApplyGORMMigrations(t.Context(), db) },
+		func() error { return Migrate(app) },
+	} {
+		if err := apply(); err == nil || !strings.Contains(err.Error(), "unsupported chain ID -1") {
+			t.Fatalf("expected operator review before migration, got %v", err)
+		}
+		var legacy models.ChainState
+		if err := db.Where(clause.Eq{Column: "chain_id", Value: -1}).Take(&legacy).Error; err != nil || legacy.LastProcessedBlock != 555 || legacy.LastProcessedHash != "keep" {
+			t.Fatalf("unsupported checkpoint changed, got %+v err=%v", legacy, err)
+		}
+		if db.Migrator().HasTable(&models.Block{}) {
+			t.Fatal("started migration despite unknown chain")
+		}
+	}
+	t.Setenv("APP_ENV", "development")
+	if err := Migrate(app); err != nil {
+		t.Fatal(err)
+	}
+	var count int64
+	if err := db.Model(&models.ChainState{}).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("development cleanup count=%d err=%v", count, err)
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -101,12 +102,12 @@ func (p *PaymentCreateParams) Validate() error {
 		}
 	}
 	if p.SuccessURL != nil && strings.TrimSpace(*p.SuccessURL) != "" {
-		if _, err := url.ParseRequestURI(strings.TrimSpace(*p.SuccessURL)); err != nil {
+		if !ValidCheckoutReturnURL(*p.SuccessURL) {
 			return errors.New("invalid SuccessURL")
 		}
 	}
 	if p.CancelURL != nil && strings.TrimSpace(*p.CancelURL) != "" {
-		if _, err := url.ParseRequestURI(strings.TrimSpace(*p.CancelURL)); err != nil {
+		if !ValidCheckoutReturnURL(*p.CancelURL) {
 			return errors.New("invalid CancelURL")
 		}
 	}
@@ -161,6 +162,19 @@ func (p *PaymentCreateParams) Validate() error {
 	p.SuccessURL = trim(p.SuccessURL)
 	p.CancelURL = trim(p.CancelURL)
 	p.RequiredMemo = trim(p.RequiredMemo)
+	for _, field := range []struct {
+		name  string
+		value *string
+		limit int
+	}{
+		{"order_id", p.OrderID, 128}, {"product_id", p.ProductID, 128}, {"user_id", p.UserID, 128},
+		{"amount", p.Amount, 80}, {"currency", p.Currency, 20}, {"symbol", p.Symbol, 20},
+		{"token", p.Token, 128}, {"required_memo", p.RequiredMemo, 180},
+	} {
+		if field.value != nil && (strings.ContainsRune(*field.value, 0) || utf8.RuneCountInString(*field.value) > field.limit) {
+			return errors.New("invalid " + field.name + " length or characters")
+		}
+	}
 	if p.SettlementPolicy != nil {
 		policy := strings.ToLower(strings.TrimSpace(*p.SettlementPolicy))
 		switch policy {
@@ -257,4 +271,24 @@ func DecimalToRaw(value string, decimals uint8) (string, error) {
 		return "", errors.New("amount must be greater than zero")
 	}
 	return raw, nil
+}
+
+// ValidCheckoutReturnURL is applied on input and redirect, including links
+// created before URL validation was introduced. Local absolute paths are OK.
+func ValidCheckoutReturnURL(value string) bool {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return true
+	}
+	if len(value) > 500 || strings.Contains(value, "\\") || strings.HasPrefix(value, "//") {
+		return false
+	}
+	u, err := url.Parse(value)
+	if err != nil || u.User != nil || u.Opaque != "" {
+		return false
+	}
+	if strings.HasPrefix(value, "/") {
+		return u.Host == "" && u.Scheme == ""
+	}
+	return u.Hostname() != "" && (u.Scheme == "https" || u.Scheme == "http")
 }

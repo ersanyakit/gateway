@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"math"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type ProductRepo struct {
@@ -53,16 +55,19 @@ func (r *ProductRepo) FindByToken(ctx context.Context, token string) (*models.Pr
 	err := r.db.WithContext(ctx).
 		Preload("Merchant").
 		Preload("Domain").
-		First(&product, "link_token = ? AND is_active = ?", strings.TrimSpace(token), true).Error
+		First(&product, clause.And(eq("link_token", strings.TrimSpace(token)), eq("is_active", true))).Error
 	if err != nil {
 		return nil, err
+	}
+	if !product.Merchant.IsActive || product.Domain.MerchantID != product.MerchantID || product.Domain.ID != product.DomainID {
+		return nil, gorm.ErrRecordNotFound
 	}
 	return &product, nil
 }
 
 func (r *ProductRepo) FindByID(ctx context.Context, id uuid.UUID) (*models.Product, error) {
 	var product models.Product
-	err := r.db.WithContext(ctx).First(&product, "id = ?", id).Error
+	err := r.db.WithContext(ctx).First(&product, eq("id", id)).Error
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +88,7 @@ func (r *ProductRepo) Update(ctx context.Context, product *models.Product) error
 	product.UpdatedAt = time.Now()
 	result := r.db.WithContext(ctx).
 		Model(&models.Product{}).
-		Where("id = ? AND merchant_id = ?", product.ID, product.MerchantID).
+		Where(clause.And(eq("id", product.ID), eq("merchant_id", product.MerchantID))).
 		Updates(map[string]interface{}{
 			"domain_id":        product.DomainID,
 			"name":             product.Name,
@@ -118,11 +123,64 @@ func (r *ProductRepo) ListByMerchant(ctx context.Context, merchantID uuid.UUID, 
 	var products []models.Product
 	err := r.db.WithContext(ctx).
 		Preload("Domain").
-		Where("merchant_id = ?", merchantID).
-		Order("created_at DESC").
+		Where(eq("merchant_id", merchantID)).
+		Order(desc("created_at")).
 		Limit(limit).
 		Find(&products).Error
 	return products, err
+}
+
+const PaymentLinkPageLimit = 100
+
+func (r *ProductRepo) ListByDomainPage(ctx context.Context, merchantID, domainID uuid.UUID, active *bool, page, limit int) ([]models.Product, int64, error) {
+	if merchantID == uuid.Nil || domainID == uuid.Nil || page < 1 || limit < 1 || limit > PaymentLinkPageLimit || page-1 > math.MaxInt/limit {
+		return nil, 0, gorm.ErrInvalidData
+	}
+	query := r.db.WithContext(ctx).Model(&models.Product{}).
+		Where(eq("merchant_id", merchantID)).Where(eq("domain_id", domainID))
+	if active != nil {
+		query = query.Where(eq("is_active", *active))
+	}
+	var total int64
+	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var products []models.Product
+	err := query.Order(desc("created_at")).Order(desc("id")).
+		Limit(limit).Offset((page - 1) * limit).Find(&products).Error
+	return products, total, err
+}
+
+// DeactivateForDomain serializes requests for this link only. Existing
+// checkouts retain the product snapshot captured when they were opened.
+func (r *ProductRepo) DeactivateForDomain(ctx context.Context, merchantID, domainID, productID uuid.UUID) (*models.Product, bool, error) {
+	if merchantID == uuid.Nil || domainID == uuid.Nil || productID == uuid.Nil {
+		return nil, false, gorm.ErrRecordNotFound
+	}
+	scope := clause.And(eq("id", productID), eq("merchant_id", merchantID), eq("domain_id", domainID))
+	var product models.Product
+	changed := false
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).Take(&product, scope).Error; err != nil {
+			return err
+		}
+		if !product.IsActive {
+			return nil
+		}
+		result := tx.Model(&product).Where(scope).Update("is_active", false)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return gorm.ErrRecordNotFound
+		}
+		changed = true
+		return nil
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return &product, changed, nil
 }
 
 func (r *ProductRepo) ListPage(ctx context.Context, page, limit int) ([]models.Product, int64, error) {
@@ -140,7 +198,7 @@ func (r *ProductRepo) ListPage(ctx context.Context, page, limit int) ([]models.P
 	err := r.db.WithContext(ctx).
 		Preload("Merchant").
 		Preload("Domain").
-		Order("created_at DESC").
+		Order(desc("created_at")).
 		Limit(limit).Offset((page - 1) * limit).
 		Find(&products).Error
 	return products, total, err

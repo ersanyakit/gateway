@@ -2,11 +2,6 @@ package database
 
 import (
 	"context"
-	"core/application"
-	"core/constants"
-	"core/models"
-	"core/services/dbmigrations"
-	"database/sql"
 	"fmt"
 	"log"
 	"os"
@@ -14,9 +9,16 @@ import (
 	"strings"
 	"time"
 
+	"core/application"
+	"core/constants"
+	"core/models"
+	"core/services/dbmigrations"
+	pgmigrate "core/services/dbmigrations/postgres"
+
 	"github.com/joho/godotenv"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 )
 
@@ -98,18 +100,8 @@ func AutoMigrateEnabled() bool {
 
 func EnableExtensions(ctx context.Context, db *gorm.DB, extensions map[string]string) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-
 		for name, schema := range extensions {
-
-			query := fmt.Sprintf(`CREATE EXTENSION IF NOT EXISTS "%s"`, name)
-
-			if schema != "" {
-				query += fmt.Sprintf(` WITH SCHEMA "%s"`, schema)
-			}
-
-			query += ";"
-
-			if err := tx.Exec(query).Error; err != nil {
+			if err := pgmigrate.EnableExtension(tx, name, schema); err != nil {
 				return fmt.Errorf("failed to enable extension %s: %w", name, err)
 			}
 		}
@@ -175,20 +167,39 @@ func Migrate(app *application.App) error {
 		return err
 	}
 
-	if err := ApplyGORMMigrations(ctx, app.DB); err != nil {
-		return err
-	}
-
-	return ReconcileChainStates(ctx, app.DB)
+	return applyGORMMigrations(ctx, app.DB, !IsProductionEnv())
 }
 
+// ApplyGORMMigrations is the controlled production entrypoint. An unsupported
+// chain may have real funds or pending observations and must be reviewed.
 func ApplyGORMMigrations(ctx context.Context, db *gorm.DB) error {
+	return applyGORMMigrations(ctx, db, false)
+}
+
+func applyGORMMigrations(ctx context.Context, db *gorm.DB, cleanupUnsupported bool) error {
+	if db == nil {
+		return gorm.ErrInvalidDB
+	}
+	if !cleanupUnsupported && db.WithContext(ctx).Migrator().HasTable(&models.ChainState{}) {
+		var unknown []int64
+		if err := db.WithContext(ctx).Model(&models.ChainState{}).
+			Where(clause.Neq{Column: "chain_id", Value: supportedChainIDs()}).
+			Limit(1).Pluck("chain_id", &unknown).Error; err != nil {
+			return err
+		}
+		if len(unknown) > 0 {
+			return fmt.Errorf("chain_states contains unsupported chain ID %d, review the checkpoint before migrating", unknown[0])
+		}
+	}
 	// Some invariants need deterministic legacy-data reconciliation before
 	// GORM can safely create their indexes. This must remain before AutoMigrate.
 	if err := dbmigrations.Prepare(ctx, db); err != nil {
 		return err
 	}
 	if err := db.WithContext(ctx).AutoMigrate(autoMigrateModels()...); err != nil {
+		return err
+	}
+	if err := configureChainStates(ctx, db, cleanupUnsupported); err != nil {
 		return err
 	}
 	if err := ReconcileWalletChilizSpicyAddressIndex(ctx, db); err != nil {
@@ -211,11 +222,9 @@ func WithLedgerEntryMutationAllowed(ctx context.Context, db *gorm.DB, fn func(*g
 		return gorm.ErrInvalidData
 	}
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		tx = tx.Set(models.LedgerEntryMutationContextKey, true)
+		tx = tx.Set(models.LedgerEntryMutationContextKey, true).Session(&gorm.Session{})
 		if tx.Dialector != nil && tx.Dialector.Name() == "postgres" {
-			if err := tx.Exec(`SET LOCAL app.allow_ledger_entry_mutation = 'true'`).Error; err != nil {
-				return err
-			}
+			return pgmigrate.WithLedgerMutation(tx, fn)
 		}
 		return fn(tx)
 	})
@@ -620,6 +629,7 @@ func requiredSchemaColumns() []requiredSchemaColumn {
 		{table: "outbound_address_whitelists", model: &models.OutboundAddressWhitelist{}, field: "Chain"},
 		{table: "outbound_address_whitelists", model: &models.OutboundAddressWhitelist{}, field: "Token"},
 		{table: "outbound_address_whitelists", model: &models.OutboundAddressWhitelist{}, field: "Address"},
+		{table: "outbound_address_whitelists", model: &models.OutboundAddressWhitelist{}, field: "CasePreserved"},
 		{table: "outbound_address_whitelists", model: &models.OutboundAddressWhitelist{}, field: "IsActive"},
 		{table: "provider_health_snapshots", model: &models.ProviderHealthSnapshot{}, field: "ID"},
 		{table: "provider_health_snapshots", model: &models.ProviderHealthSnapshot{}, field: "ChainID"},
@@ -937,19 +947,14 @@ func ReconcileLedgerEntryCheckConstraints(ctx context.Context, db *gorm.DB) erro
 			if found && checkConstraintValuesMatch(definition, spec.values) {
 				continue
 			}
-			if err := tx.Exec(fmt.Sprintf(
-				`ALTER TABLE %s DROP CONSTRAINT IF EXISTS %s`,
-				quotePostgresIdentifier(spec.table),
-				quotePostgresIdentifier(spec.name),
-			)).Error; err != nil {
-				return err
+			migrator := tx.Migrator()
+			ledger := &models.LedgerEntry{}
+			if migrator.HasConstraint(ledger, spec.name) {
+				if err := migrator.DropConstraint(ledger, spec.name); err != nil {
+					return err
+				}
 			}
-			if err := tx.Exec(fmt.Sprintf(
-				`ALTER TABLE %s ADD CONSTRAINT %s CHECK (%s)`,
-				quotePostgresIdentifier(spec.table),
-				quotePostgresIdentifier(spec.name),
-				checkConstraintExpression(spec),
-			)).Error; err != nil {
+			if err := migrator.CreateConstraint(ledger, spec.name); err != nil {
 				return err
 			}
 		}
@@ -964,7 +969,7 @@ func ReconcileWalletChilizSpicyAddressIndex(ctx context.Context, db *gorm.DB) er
 	if db.Dialector == nil || db.Dialector.Name() != "postgres" {
 		return nil
 	}
-	definition, predicate, unique, found, err := postgresIndexDefinition(
+	columns, predicate, unique, found, err := postgresIndexShape(
 		ctx,
 		db,
 		"wallets",
@@ -973,23 +978,18 @@ func ReconcileWalletChilizSpicyAddressIndex(ctx context.Context, db *gorm.DB) er
 	if err != nil {
 		return err
 	}
-	if found && walletChilizSpicyIndexMatches(definition, predicate, unique) {
+	if found && walletChilizSpicyIndexMatches(columns, predicate, unique) {
 		return nil
 	}
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec(fmt.Sprintf(
-			`DROP INDEX IF EXISTS %s`,
-			quotePostgresIdentifier(walletChilizSpicyIndexName),
-		)).Error; err != nil {
-			return err
+		migrator := tx.Migrator()
+		wallet := &models.Wallet{}
+		if migrator.HasIndex(wallet, walletChilizSpicyIndexName) {
+			if err := migrator.DropIndex(wallet, walletChilizSpicyIndexName); err != nil {
+				return err
+			}
 		}
-		return tx.Exec(fmt.Sprintf(
-			`CREATE UNIQUE INDEX %s ON %s (%s) WHERE %s <> ''`,
-			quotePostgresIdentifier(walletChilizSpicyIndexName),
-			quotePostgresIdentifier("wallets"),
-			quotePostgresIdentifier("chiliz_spicy_address"),
-			quotePostgresIdentifier("chiliz_spicy_address"),
-		)).Error
+		return migrator.CreateIndex(wallet, walletChilizSpicyIndexName)
 	})
 }
 
@@ -1001,35 +1001,7 @@ func ReconcileLedgerEntryImmutabilityGuard(ctx context.Context, db *gorm.DB) err
 		return nil
 	}
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec(fmt.Sprintf(`
-			CREATE OR REPLACE FUNCTION %s()
-			RETURNS trigger AS $$
-			BEGIN
-				IF current_setting('app.%s', true) IN ('1', 'on', 'true') THEN
-					IF TG_OP = 'DELETE' THEN
-						RETURN OLD;
-					END IF;
-					RETURN NEW;
-				END IF;
-				RAISE EXCEPTION 'ledger_entries is append-only';
-			END;
-			$$ LANGUAGE plpgsql
-		`, quotePostgresIdentifier(ledgerEntryImmutabilityFunctionName), models.LedgerEntryMutationContextKey)).Error; err != nil {
-			return err
-		}
-		if err := tx.Exec(fmt.Sprintf(
-			`DROP TRIGGER IF EXISTS %s ON %s`,
-			quotePostgresIdentifier(ledgerEntryImmutabilityTriggerName),
-			quotePostgresIdentifier("ledger_entries"),
-		)).Error; err != nil {
-			return err
-		}
-		return tx.Exec(fmt.Sprintf(
-			`CREATE TRIGGER %s BEFORE UPDATE OR DELETE ON %s FOR EACH ROW EXECUTE FUNCTION %s()`,
-			quotePostgresIdentifier(ledgerEntryImmutabilityTriggerName),
-			quotePostgresIdentifier("ledger_entries"),
-			quotePostgresIdentifier(ledgerEntryImmutabilityFunctionName),
-		)).Error
+		return pgmigrate.InstallLedgerGuard(tx, ledgerEntryImmutabilityTriggerName, ledgerEntryImmutabilityFunctionName)
 	})
 }
 
@@ -1074,11 +1046,18 @@ func VerifySchema(ctx context.Context, db *gorm.DB) error {
 		}
 	}
 	if db.Dialector != nil && db.Dialector.Name() == "postgres" {
-		definition, predicate, unique, found, err := postgresIndexDefinition(ctx, db, "wallets", walletChilizSpicyIndexName)
+		current, err := pgmigrate.ChainIDsCurrent(db.WithContext(ctx), supportedChainIDs())
 		if err != nil {
 			return err
 		}
-		if !found || !walletChilizSpicyIndexMatches(definition, predicate, unique) {
+		if !current {
+			return fmt.Errorf("schema check failed: chain_states.chain_id must be a non-generated bigint without a default and with the current supported chain check")
+		}
+		columns, predicate, unique, found, err := postgresIndexShape(ctx, db, "wallets", walletChilizSpicyIndexName)
+		if err != nil {
+			return err
+		}
+		if !found || !walletChilizSpicyIndexMatches(columns, predicate, unique) {
 			return fmt.Errorf("schema check failed: wallets index %s is missing or stale", walletChilizSpicyIndexName)
 		}
 		for _, invariant := range []struct {
@@ -1113,30 +1092,8 @@ func VerifySchema(ctx context.Context, db *gorm.DB) error {
 }
 
 func postgresIndexShape(ctx context.Context, db *gorm.DB, tableName, indexName string) (columns string, predicate string, unique bool, found bool, err error) {
-	err = db.WithContext(ctx).Raw(`
-		SELECT COALESCE(string_agg(attribute.attname, ',' ORDER BY key.ordinality), ''),
-		       COALESCE(pg_get_expr(index.indpred, index.indrelid), ''),
-		       index.indisunique
-		FROM pg_index index
-		JOIN pg_class index_class ON index_class.oid = index.indexrelid
-		JOIN pg_class table_class ON table_class.oid = index.indrelid
-		JOIN pg_namespace namespace ON namespace.oid = table_class.relnamespace
-		CROSS JOIN LATERAL unnest(index.indkey) WITH ORDINALITY AS key(attnum, ordinality)
-		LEFT JOIN pg_attribute attribute
-		  ON attribute.attrelid = index.indrelid
-		 AND attribute.attnum = key.attnum
-		WHERE namespace.nspname = current_schema()
-		  AND table_class.relname = ?
-		  AND index_class.relname = ?
-		GROUP BY index.indexrelid, index.indpred, index.indrelid, index.indisunique
-	`, tableName, indexName).Row().Scan(&columns, &predicate, &unique)
-	if err == sql.ErrNoRows {
-		return "", "", false, false, nil
-	}
-	if err != nil {
-		return "", "", false, false, err
-	}
-	return columns, predicate, unique, true, nil
+	index, found, err := pgmigrate.LookupIndex(db.WithContext(ctx), tableName, indexName)
+	return index.Columns, index.Predicate, index.Unique, found, err
 }
 
 func postgresIndexShapeMatches(columns, predicate string, unique bool, expectedColumns []string, expectedPredicate string) bool {
@@ -1155,36 +1112,8 @@ func postgresIndexShapeMatches(columns, predicate string, unique bool, expectedC
 	return normalizePostgresIndexExpression(predicate) == normalizePostgresIndexExpression(expectedPredicate)
 }
 
-func postgresIndexDefinition(ctx context.Context, db *gorm.DB, tableName, indexName string) (definition string, predicate string, unique bool, found bool, err error) {
-	err = db.WithContext(ctx).Raw(`
-		SELECT pg_get_indexdef(i.indexrelid), COALESCE(pg_get_expr(i.indpred, i.indrelid), ''), i.indisunique
-		FROM pg_index i
-		JOIN pg_class idx ON idx.oid = i.indexrelid
-		JOIN pg_class tbl ON tbl.oid = i.indrelid
-		JOIN pg_namespace n ON n.oid = tbl.relnamespace
-		WHERE n.nspname = current_schema()
-		  AND tbl.relname = ?
-		  AND idx.relname = ?
-	`, tableName, indexName).Row().Scan(&definition, &predicate, &unique)
-	if err == sql.ErrNoRows {
-		return "", "", false, false, nil
-	}
-	if err != nil {
-		return "", "", false, false, err
-	}
-	return definition, predicate, unique, true, nil
-}
-
-func walletChilizSpicyIndexMatches(definition string, predicate string, unique bool) bool {
-	if !unique {
-		return false
-	}
-	normalizedDefinition := normalizePostgresIndexExpression(definition)
-	if !strings.Contains(normalizedDefinition, "chiliz_spicy_address") {
-		return false
-	}
-	normalizedPredicate := normalizePostgresIndexExpression(predicate)
-	return normalizedPredicate == "chiliz_spicy_address<>''"
+func walletChilizSpicyIndexMatches(columns string, predicate string, unique bool) bool {
+	return postgresIndexShapeMatches(columns, predicate, unique, []string{"chiliz_spicy_address"}, "chiliz_spicy_address <> ''")
 }
 
 func normalizePostgresIndexExpression(value string) string {
@@ -1198,23 +1127,7 @@ func normalizePostgresIndexExpression(value string) string {
 }
 
 func postgresConstraintDefinition(ctx context.Context, db *gorm.DB, tableName, constraintName string) (string, bool, error) {
-	var definition string
-	err := db.WithContext(ctx).Raw(`
-		SELECT pg_get_constraintdef(c.oid)
-		FROM pg_constraint c
-		JOIN pg_class t ON t.oid = c.conrelid
-		JOIN pg_namespace n ON n.oid = t.relnamespace
-		WHERE n.nspname = current_schema()
-		  AND t.relname = ?
-		  AND c.conname = ?
-	`, tableName, constraintName).Row().Scan(&definition)
-	if err == sql.ErrNoRows {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	return definition, true, nil
+	return pgmigrate.ConstraintDefinition(db.WithContext(ctx), tableName, constraintName)
 }
 
 func postgresTriggerMatches(ctx context.Context, db *gorm.DB, tableName, triggerName string, functionName string) (bool, error) {
@@ -1224,82 +1137,7 @@ func postgresTriggerMatches(ctx context.Context, db *gorm.DB, tableName, trigger
 	if db.Dialector == nil || db.Dialector.Name() != "postgres" {
 		return true, nil
 	}
-	var row struct {
-		Found              bool
-		IsRow              bool
-		IsBefore           bool
-		HasUpdate          bool
-		HasDelete          bool
-		HasInsert          bool
-		HasTruncate        bool
-		FunctionName       string
-		FunctionDefinition string
-	}
-	err := db.WithContext(ctx).Raw(`
-		SELECT TRUE AS found,
-		       (tg.tgtype & 1) = 1 AS is_row,
-		       (tg.tgtype & 2) = 2 AS is_before,
-		       (tg.tgtype & 16) = 16 AS has_update,
-		       (tg.tgtype & 8) = 8 AS has_delete,
-		       (tg.tgtype & 4) = 4 AS has_insert,
-		       (tg.tgtype & 32) = 32 AS has_truncate,
-		       p.proname AS function_name,
-		       pg_get_functiondef(p.oid) AS function_definition
-		FROM pg_trigger tg
-		JOIN pg_class t ON t.oid = tg.tgrelid
-		JOIN pg_namespace n ON n.oid = t.relnamespace
-		JOIN pg_proc p ON p.oid = tg.tgfoid
-		JOIN pg_namespace pn ON pn.oid = p.pronamespace
-		WHERE n.nspname = current_schema()
-		  AND pn.nspname = current_schema()
-		  AND t.relname = ?
-		  AND tg.tgname = ?
-		  AND NOT tg.tgisinternal
-	`, tableName, triggerName).Row().Scan(
-		&row.Found,
-		&row.IsRow,
-		&row.IsBefore,
-		&row.HasUpdate,
-		&row.HasDelete,
-		&row.HasInsert,
-		&row.HasTruncate,
-		&row.FunctionName,
-		&row.FunctionDefinition,
-	)
-	if err == sql.ErrNoRows {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if !row.Found || !row.IsRow || !row.IsBefore || !row.HasUpdate || !row.HasDelete || row.HasInsert || row.HasTruncate {
-		return false, nil
-	}
-	if row.FunctionName != functionName {
-		return false, nil
-	}
-	return ledgerEntryImmutabilityFunctionDefinitionMatches(row.FunctionDefinition), nil
-}
-
-func ledgerEntryImmutabilityFunctionDefinitionMatches(definition string) bool {
-	for _, marker := range []string{
-		"current_setting('app." + models.LedgerEntryMutationContextKey + "'",
-		"TG_OP = 'DELETE'",
-		"RAISE EXCEPTION 'ledger_entries is append-only'",
-	} {
-		if !strings.Contains(definition, marker) {
-			return false
-		}
-	}
-	return true
-}
-
-func checkConstraintExpression(spec checkConstraintSpec) string {
-	quotedValues := make([]string, 0, len(spec.values))
-	for _, value := range spec.values {
-		quotedValues = append(quotedValues, quotePostgresLiteral(value))
-	}
-	return fmt.Sprintf("%s IN (%s)", quotePostgresIdentifier(spec.column), strings.Join(quotedValues, ","))
+	return pgmigrate.TriggerMatches(db.WithContext(ctx), tableName, triggerName, functionName)
 }
 
 func checkConstraintValuesMatch(definition string, expectedValues []string) bool {
@@ -1330,38 +1168,30 @@ func postgresConstraintStringLiterals(definition string) map[string]struct{} {
 	return values
 }
 
-func quotePostgresIdentifier(identifier string) string {
-	return `"` + strings.ReplaceAll(identifier, `"`, `""`) + `"`
-}
-
-func quotePostgresLiteral(value string) string {
-	return `'` + strings.ReplaceAll(value, `'`, `''`) + `'`
-}
-
-func ReconcileChainStates(ctx context.Context, db *gorm.DB) error {
+func supportedChainIDs() []int64 {
 	ids := constants.AllChainIDs()
-	values := make([]int64, 0, len(ids))
-	checkValues := make([]string, 0, len(ids))
-	for _, id := range ids {
-		values = append(values, int64(id))
-		checkValues = append(checkValues, fmt.Sprintf("%d", id))
+	values := make([]int64, len(ids))
+	for i, id := range ids {
+		values[i] = int64(id)
 	}
+	return values
+}
 
+// ReconcileChainStates retains the development cleanup behavior. Controlled
+// production migrations use configureChainStates without deleting checkpoints.
+func ReconcileChainStates(ctx context.Context, db *gorm.DB) error {
+	return configureChainStates(ctx, db, !IsProductionEnv())
+}
+
+func configureChainStates(ctx context.Context, db *gorm.DB, cleanupUnsupported bool) error {
+	values := supportedChainIDs()
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("chain_id NOT IN ?", values).Delete(&models.ChainState{}).Error; err != nil {
-			return err
+		if cleanupUnsupported {
+			if err := tx.Where(clause.Neq{Column: "chain_id", Value: values}).Delete(&models.ChainState{}).Error; err != nil {
+				return err
+			}
 		}
-		if err := tx.Exec(`ALTER TABLE chain_states ALTER COLUMN chain_id DROP DEFAULT`).Error; err != nil {
-			return err
-		}
-		if err := tx.Exec(`ALTER TABLE chain_states DROP CONSTRAINT IF EXISTS chain_states_supported_chain_id_check`).Error; err != nil {
-			return err
-		}
-		checkSQL := fmt.Sprintf(
-			`ALTER TABLE chain_states ADD CONSTRAINT chain_states_supported_chain_id_check CHECK (chain_id IN (%s))`,
-			strings.Join(checkValues, ","),
-		)
-		return tx.Exec(checkSQL).Error
+		return pgmigrate.ConfigureChainIDs(tx, values)
 	})
 }
 

@@ -16,35 +16,62 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
-func TestWebhookDeliveryClaimDueSourceContract(t *testing.T) {
-	sourceBytes, err := os.ReadFile("webhook_delivery_repo.go")
+func TestWebhookDeliveryClaimSkipsLockedRowsAndRespectsLiveLease(t *testing.T) {
+	db := openMoneyEventOutboxPostgresTestDB(t)
+	if err := db.AutoMigrate(&models.WebhookDelivery{}); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.DB()
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := string(sourceBytes)
-	for _, token := range []string{
-		"func (r *WebhookDeliveryRepo) ClaimDue",
-		"FOR UPDATE OF wd SKIP LOCKED",
-		"ROW_NUMBER() OVER",
-		"duplicate webhook delivery event_id suppressed before delivery",
-		"WebhookDeliveryStatusPending",
-		"WebhookDeliveryStatusFailed",
-		"next_retry_at IS NULL OR next_retry_at <= ?",
-		"WebhookDeliveryStatusProcessing",
-		"next_retry_at",
-	} {
-		if !strings.Contains(source, token) {
-			t.Fatalf("ClaimDue source missing %q", token)
-		}
+	pool.SetMaxOpenConns(2)
+	merchantID, domainID := uuid.New(), uuid.New()
+	future := time.Now().UTC().Add(time.Hour)
+	rows := []models.WebhookDelivery{
+		webhookDeliveryTestRow(merchantID, domainID, "locked", models.WebhookDeliveryStatusPending, nil),
+		webhookDeliveryTestRow(merchantID, domainID, "duplicate", models.WebhookDeliveryStatusPending, nil),
+		webhookDeliveryTestRow(merchantID, domainID, "duplicate", models.WebhookDeliveryStatusProcessing, &future),
+		webhookDeliveryTestRow(merchantID, domainID, "eligible", models.WebhookDeliveryStatusFailed, nil),
 	}
-	claimBody := source[strings.Index(source, "func (r *WebhookDeliveryRepo) ClaimDue"):]
-	claimBody = claimBody[:strings.Index(claimBody, "\nfunc ")]
-	for _, terminalStatus := range []string{models.WebhookDeliveryStatusSucceeded, models.WebhookDeliveryStatusDeadLetter} {
-		if strings.Contains(claimBody, terminalStatus) {
-			t.Fatalf("ClaimDue must not claim terminal status %q", terminalStatus)
-		}
+	rows[0].UpdatedAt = time.Now().Add(-2 * time.Minute)
+	rows[1].UpdatedAt = time.Now().Add(-time.Minute)
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	tx := db.Begin()
+	defer tx.Rollback()
+	var locked models.WebhookDelivery
+	if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).First(&locked, eq("id", rows[0].ID)).Error; err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	repo := NewWebhookDeliveryRepo(db)
+	claimed, err := repo.ClaimDue(ctx, 1, time.Minute)
+	if err != nil || len(claimed) != 1 || claimed[0].ID != rows[3].ID {
+		t.Fatalf("claim with held row lock = %#v, %v", claimed, err)
+	}
+	duplicate, err := repo.Find(ctx, rows[1].ID)
+	if err != nil || duplicate.Status != models.WebhookDeliveryStatusDeadLetter || duplicate.FailureCategory != "duplicate" {
+		t.Fatalf("duplicate = %#v, %v", duplicate, err)
+	}
+}
+
+func TestWebhookBusinessPayloadKeepsLargeIntegersDistinct(t *testing.T) {
+	first, err := webhookBusinessPayload(`{"amount":9007199254740992}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := webhookBusinessPayload(`{"amount":9007199254740993}`)
+	if err != nil || first == second {
+		t.Fatalf("distinct integer payloads compared equal: %q, %q, %v", first, second, err)
+	}
+	if _, err := webhookBusinessPayload(`{} {}`); err == nil {
+		t.Fatal("accepted trailing JSON")
 	}
 }
 
@@ -71,26 +98,28 @@ func TestWebhookReplaySourceContract(t *testing.T) {
 	}
 }
 
-func TestLatestByMerchantDomainsSourceContract(t *testing.T) {
-	sourceBytes, err := os.ReadFile("webhook_delivery_repo.go")
-	if err != nil {
+func TestLatestByMerchantDomainsSelectsNewestInScope(t *testing.T) {
+	db := openMoneyEventOutboxPostgresTestDB(t)
+	if err := db.AutoMigrate(&models.WebhookDelivery{}); err != nil {
 		t.Fatal(err)
 	}
-	source := string(sourceBytes)
-	body := source[strings.Index(source, "func (r *WebhookDeliveryRepo) LatestByMerchantDomains"):]
-	body = body[:strings.Index(body, "\nfunc ")]
-	for _, token := range []string{
-		"merchant_id = ? AND domain_id IN ?",
-		"Order(\"updated_at DESC, created_at DESC\")",
-		"out[row.DomainID]",
-		"merchantID == uuid.Nil",
-	} {
-		if !strings.Contains(body, token) {
-			t.Fatalf("LatestByMerchantDomains source missing %q", token)
-		}
+	merchantID, domainID, otherDomain := uuid.New(), uuid.New(), uuid.New()
+	rows := []models.WebhookDelivery{
+		webhookDeliveryTestRow(merchantID, domainID, "old", models.WebhookDeliveryStatusSucceeded, nil),
+		webhookDeliveryTestRow(merchantID, domainID, "new", models.WebhookDeliveryStatusDeadLetter, nil),
+		webhookDeliveryTestRow(uuid.New(), domainID, "other-merchant", models.WebhookDeliveryStatusPending, nil),
+		webhookDeliveryTestRow(merchantID, otherDomain, "second", models.WebhookDeliveryStatusFailed, nil),
+		webhookDeliveryTestRow(merchantID, uuid.New(), "excluded-domain", models.WebhookDeliveryStatusPending, nil),
 	}
-	if strings.Contains(body, "ListPage") || strings.Contains(body, "status = ?") {
-		t.Fatal("LatestByMerchantDomains must not reuse unscoped admin list queries")
+	rows[0].UpdatedAt = time.Now().Add(-time.Hour)
+	rows[2].UpdatedAt = time.Now().Add(time.Hour)
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	repo := NewWebhookDeliveryRepo(db)
+	result, err := repo.LatestByMerchantDomains(context.Background(), merchantID, []uuid.UUID{domainID, domainID, uuid.Nil, otherDomain})
+	if err != nil || len(result) != 2 || result[domainID].ID != rows[1].ID || result[otherDomain].ID != rows[3].ID {
+		t.Fatalf("latest rows = %#v, %v", result, err)
 	}
 }
 
@@ -441,7 +470,7 @@ func TestWebhookDeliveryHasActivePaymentDeliveryOnlyIncludesRetryableWork(t *tes
 	if err != nil || !active {
 		t.Fatalf("failed delivery active = %v, err=%v", active, err)
 	}
-	if err := db.Model(&models.WebhookDelivery{}).Where("id = ?", failed.ID).Update("status", models.WebhookDeliveryStatusDeadLetter).Error; err != nil {
+	if err := db.Model(&models.WebhookDelivery{}).Where(eq("id", failed.ID)).Update("status", models.WebhookDeliveryStatusDeadLetter).Error; err != nil {
 		t.Fatal(err)
 	}
 	active, err = repo.HasActivePaymentDelivery(ctx, paymentID)
@@ -530,7 +559,7 @@ func TestWebhookDeliveryClaimDuePreservesResourceOrder(t *testing.T) {
 		t.Fatalf("claimed later resource event while earlier retry was active: %#v", claimed)
 	}
 
-	if err := db.Model(&models.WebhookDelivery{}).Where("id = ?", first.ID).Updates(map[string]any{
+	if err := db.Model(&models.WebhookDelivery{}).Where(eq("id", first.ID)).Updates(map[string]any{
 		"status":        models.WebhookDeliveryStatusSucceeded,
 		"next_retry_at": nil,
 	}).Error; err != nil {
@@ -646,7 +675,7 @@ func TestWebhookDeliveryReplayDoesNotRaceActiveOriginal(t *testing.T) {
 		t.Fatalf("active original replay = delivery:%#v created:%v, want original no-op", delivery, created)
 	}
 	var replayCount int64
-	if err := db.Model(&models.WebhookDelivery{}).Where("original_delivery_id = ?", root.ID).Count(&replayCount).Error; err != nil {
+	if err := db.Model(&models.WebhookDelivery{}).Where(eq("original_delivery_id", root.ID)).Count(&replayCount).Error; err != nil {
 		t.Fatal(err)
 	}
 	if replayCount != 0 {
@@ -732,7 +761,7 @@ func TestWebhookDeliveryExpiredLeaseStaleWorkerCannotOverwriteNewClaim(t *testin
 	}
 	firstToken := *firstClaim[0].LeaseToken
 	if err := db.Model(&models.WebhookDelivery{}).
-		Where("id = ?", row.ID).
+		Where(eq("id", row.ID)).
 		Update("next_retry_at", time.Now().UTC().Add(-time.Second)).Error; err != nil {
 		t.Fatalf("expire first lease: %v", err)
 	}
@@ -784,7 +813,7 @@ func TestWebhookDeliveryExpiredLeaseStaleWorkerCannotOverwriteNewClaim(t *testin
 	}
 
 	var got models.WebhookDelivery
-	if err := db.First(&got, "id = ?", row.ID).Error; err != nil {
+	if err := db.First(&got, eq("id", row.ID)).Error; err != nil {
 		t.Fatal(err)
 	}
 	if got.Status != models.WebhookDeliveryStatusSucceeded || got.Attempts != 1 || got.LeaseToken != nil || got.DeliveredAt == nil {
@@ -820,10 +849,10 @@ func TestWebhookDeliveryClaimDueSuppressesDuplicateActiveEventIDs(t *testing.T) 
 	}
 
 	var olderAfter, newerAfter models.WebhookDelivery
-	if err := db.First(&olderAfter, "id = ?", older.ID).Error; err != nil {
+	if err := db.First(&olderAfter, eq("id", older.ID)).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.First(&newerAfter, "id = ?", newer.ID).Error; err != nil {
+	if err := db.First(&newerAfter, eq("id", newer.ID)).Error; err != nil {
 		t.Fatal(err)
 	}
 	if olderAfter.Status != models.WebhookDeliveryStatusProcessing || olderAfter.OperatorAction != "delivery_in_progress" {
@@ -865,7 +894,7 @@ func TestWebhookDeliveryClaimDueSuppressesDuplicatesOutsideClaimLimit(t *testing
 	}
 
 	var newerAfter models.WebhookDelivery
-	if err := db.First(&newerAfter, "id = ?", newer.ID).Error; err != nil {
+	if err := db.First(&newerAfter, eq("id", newer.ID)).Error; err != nil {
 		t.Fatal(err)
 	}
 	if newerAfter.Status != models.WebhookDeliveryStatusDeadLetter ||
@@ -964,7 +993,7 @@ func TestWebhookDeliveryMarkAttemptRejectsWorkerAfterAcknowledgedSuccess(t *test
 		t.Fatalf("stale attempt error = %v, want ErrWebhookDeliveryLeaseLost", err)
 	}
 	var got models.WebhookDelivery
-	if err := db.First(&got, "id = ?", row.ID).Error; err != nil {
+	if err := db.First(&got, eq("id", row.ID)).Error; err != nil {
 		t.Fatal(err)
 	}
 	if got.Status != models.WebhookDeliveryStatusSucceeded || got.Attempts != row.Attempts || got.DeliveredAt == nil || !got.DeliveredAt.Equal(deliveredAt) {
@@ -1000,4 +1029,61 @@ func webhookDeliveryTestRow(merchantID, domainID uuid.UUID, eventID, status stri
 
 func ptrTime(value time.Time) *time.Time {
 	return &value
+}
+
+func TestWebhookDeliveryMerchantReplaySerializesConcurrentRequests(t *testing.T) {
+	db := openMoneyEventOutboxPostgresTestDB(t)
+	if err := db.AutoMigrate(&models.WebhookDelivery{}); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.SetMaxOpenConns(6)
+	root := webhookDeliveryTestRow(uuid.New(), uuid.New(), "event", models.WebhookDeliveryStatusDeadLetter, nil)
+	if err := db.Create(&root).Error; err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	repo := NewWebhookDeliveryRepo(db)
+	params := WebhookReplayParams{
+		DeliveryID: root.ID, MerchantID: &root.MerchantID, DomainID: &root.DomainID, FailedOnly: true,
+	}
+	type outcome struct {
+		row     *models.WebhookDelivery
+		created bool
+		err     error
+	}
+	const contenders = 8
+	start := make(chan struct{})
+	results := make(chan outcome, contenders)
+	for range contenders {
+		go func() {
+			<-start
+			row, created, err := repo.EnqueueReplay(ctx, params)
+			results <- outcome{row, created, err}
+		}()
+	}
+	close(start)
+	created := 0
+	var id uuid.UUID
+	for range contenders {
+		result := <-results
+		if result.err != nil || result.row == nil || result.row.ID == uuid.Nil {
+			t.Fatalf("merchant replay failed: %v", result.err)
+		}
+		if result.created {
+			created++
+		}
+		if id != uuid.Nil && id != result.row.ID {
+			t.Fatalf("multiple active delivery IDs %s and %s", id, result.row.ID)
+		}
+		id = result.row.ID
+	}
+	original, err := repo.Find(ctx, root.ID)
+	if err != nil || created != 1 || original.ReplayCount != 1 {
+		t.Fatalf("expected one new replay, created=%d original=%+v err=%v", created, original, err)
+	}
 }

@@ -80,11 +80,11 @@ func (r *SweepJobRepo) EnqueueForTransaction(ctx context.Context, txModel models
 		// Reorg correction locks the transaction before it updates the sweep job.
 		// Keep the same transaction -> sweep order here to avoid an ABBA deadlock
 		// between canonical reappearance and correction.
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&out, "transaction_unique_hash = ?", txModel.UniqueHash).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&out, eq("transaction_unique_hash", txModel.UniqueHash)).Error; err != nil {
 			return err
 		}
 		if out.Status == models.SweepJobStatusDeadLetter && out.LastError == sweepSourceReorgRevivalReason && canonical {
-			if err := tx.Model(&models.SweepJob{}).Where("id = ?", out.ID).Updates(map[string]any{
+			if err := tx.Model(&models.SweepJob{}).Where(eq("id", out.ID)).Updates(map[string]any{
 				"status":           models.SweepJobStatusPending,
 				"attempts":         0,
 				"last_error":       "",
@@ -96,7 +96,7 @@ func (r *SweepJobRepo) EnqueueForTransaction(ctx context.Context, txModel models
 			}).Error; err != nil {
 				return err
 			}
-			if err := tx.First(&out, "id = ?", out.ID).Error; err != nil {
+			if err := tx.First(&out, eq("id", out.ID)).Error; err != nil {
 				return err
 			}
 			// Revival is a new lifecycle occurrence of the same durable job. Its
@@ -114,6 +114,37 @@ func (r *SweepJobRepo) EnqueueForTransaction(ctx context.Context, txModel models
 	return &out, queued, nil
 }
 
+func runnableSweep(table string, now time.Time) clause.Expression {
+	return clause.And(
+		in(table+".status", []string{models.SweepJobStatusPending, models.SweepJobStatusFailed, models.SweepJobStatusProcessing}),
+		clause.Or(eq(table+".next_run_at", nil), lte(table+".next_run_at", now)),
+		clause.Or(eq(table+".locked_until", nil), lt(table+".locked_until", now)),
+	)
+}
+
+// A worker may take only the earliest due job per wallet and chain. Compare
+// IDs as well because batched inserts can share a timestamp. A locked oldest
+// row must still exclude its siblings while a concurrent worker claims it.
+func claimableSweeps(tx *gorm.DB, now time.Time) *gorm.DB {
+	earlier := clause.Or(
+		lt("other.created_at", column("sweep_jobs.created_at")),
+		clause.And(eq("other.created_at", column("sweep_jobs.created_at")), lt("other.id", column("sweep_jobs.id"))),
+	)
+	blocking := aliasedTable(tx.Model(&models.SweepJob{}), "sweep_jobs", "other").
+		Select("id").
+		Where(eq("other.wallet_id", column("sweep_jobs.wallet_id"))).
+		Where(eq("other.chain_id", column("sweep_jobs.chain_id"))).
+		Where(clause.Or(
+			clause.And(eq("other.status", models.SweepJobStatusProcessing), gte("other.locked_until", now)),
+			clause.And(runnableSweep("other", now), earlier),
+		))
+	return tx.Model(&models.SweepJob{}).
+		Where(runnableSweep("sweep_jobs", now)).
+		Where(clause.Not(existsQuery(blocking))).
+		Order(asc("created_at")).Order(asc("id")).
+		Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate, Options: clause.LockingOptionsSkipLocked})
+}
+
 func (r *SweepJobRepo) ClaimDue(ctx context.Context, limit int, lockFor time.Duration) ([]models.SweepJob, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50
@@ -125,49 +156,9 @@ func (r *SweepJobRepo) ClaimDue(ctx context.Context, limit int, lockFor time.Dur
 	lockUntil := now.Add(lockFor)
 	var jobs []models.SweepJob
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Raw(`
-			WITH ranked_due AS (
-				SELECT
-					sj.id,
-					sj.created_at,
-					ROW_NUMBER() OVER (
-						PARTITION BY sj.wallet_id, sj.chain_id
-						ORDER BY sj.created_at ASC
-					) AS wallet_rank
-				FROM sweep_jobs sj
-				WHERE sj.status IN ?
-				  AND (sj.next_run_at IS NULL OR sj.next_run_at <= ?)
-				  AND (sj.locked_until IS NULL OR sj.locked_until < ?)
-				  AND NOT EXISTS (
-					SELECT 1
-					FROM sweep_jobs active
-					WHERE active.wallet_id = sj.wallet_id
-					  AND active.chain_id = sj.chain_id
-					  AND active.status = ?
-					  AND active.locked_until IS NOT NULL
-					  AND active.locked_until >= ?
-				  )
-			),
-			due AS (
-				SELECT id
-				FROM ranked_due
-				WHERE wallet_rank = 1
-				ORDER BY created_at ASC
-				LIMIT ?
-			)
-			SELECT sj.*
-			FROM sweep_jobs sj
-			JOIN due ON due.id = sj.id
-			ORDER BY sj.created_at ASC
-			FOR UPDATE OF sj SKIP LOCKED
-		`,
-			[]string{models.SweepJobStatusPending, models.SweepJobStatusFailed, models.SweepJobStatusProcessing},
-			now,
-			now,
-			models.SweepJobStatusProcessing,
-			now,
-			limit,
-		).Scan(&jobs).Error; err != nil {
+		// Return the original state so callers can distinguish stale processing
+		// leases from first attempts before deciding whether to broadcast.
+		if err := claimableSweeps(tx, now).Limit(limit).Find(&jobs).Error; err != nil {
 			return err
 		}
 		if len(jobs) == 0 {
@@ -178,7 +169,7 @@ func (r *SweepJobRepo) ClaimDue(ctx context.Context, limit int, lockFor time.Dur
 			ids = append(ids, job.ID)
 		}
 		return tx.Model(&models.SweepJob{}).
-			Where("id IN ?", ids).
+			Where(in("id", ids)).
 			Updates(map[string]any{
 				"status":       models.SweepJobStatusProcessing,
 				"locked_until": &lockUntil,
@@ -203,8 +194,8 @@ func (r *SweepJobRepo) AssignBatch(ctx context.Context, batchID uuid.UUID, batch
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		for index, id := range jobIDs {
 			result := tx.Model(&models.SweepJob{}).
-				Where("id = ?", id).
-				Where("status IN ?", []string{models.SweepJobStatusPending, models.SweepJobStatusFailed}).
+				Where(eq("id", id)).
+				Where(in("status", []string{models.SweepJobStatusPending, models.SweepJobStatusFailed})).
 				Updates(map[string]any{
 					"batch_id":      &batchID,
 					"batch_key":     batchKey,
@@ -235,13 +226,16 @@ func (r *SweepJobRepo) ReservePrefundAttempt(ctx context.Context, id uuid.UUID, 
 	cutoff := now.Add(-retryAfter)
 	result := r.db.WithContext(ctx).
 		Model(&models.SweepJob{}).
-		Where("id = ?", id).
-		Where("status IN ?", []string{models.SweepJobStatusPending, models.SweepJobStatusProcessing, models.SweepJobStatusFailed}).
-		Where("(prefund_max_attempts = 0 AND prefund_attempts < ?) OR (prefund_max_attempts > 0 AND prefund_attempts < prefund_max_attempts)", maxAttempts).
-		Where("prefunded_at IS NULL OR prefunded_at <= ?", cutoff).
-		Where("prefund_last_attempt_at IS NULL OR prefund_last_attempt_at <= ?", cutoff).
+		Where(eq("id", id)).
+		Where(in("status", []string{models.SweepJobStatusPending, models.SweepJobStatusProcessing, models.SweepJobStatusFailed})).
+		Where(clause.Or(
+			clause.And(eq("prefund_max_attempts", 0), lt("prefund_attempts", maxAttempts)),
+			clause.And(gt("prefund_max_attempts", 0), lt("prefund_attempts", column("prefund_max_attempts"))),
+		)).
+		Where(clause.Or(eq("prefunded_at", nil), lte("prefunded_at", cutoff))).
+		Where(clause.Or(eq("prefund_last_attempt_at", nil), lte("prefund_last_attempt_at", cutoff))).
 		Updates(map[string]any{
-			"prefund_max_attempts":    gorm.Expr("CASE WHEN prefund_max_attempts = 0 THEN ? ELSE prefund_max_attempts END", maxAttempts),
+			"prefund_max_attempts":    chooseValue(eq("prefund_max_attempts", 0), maxAttempts, column("prefund_max_attempts")),
 			"prefund_last_attempt_at": &now,
 			"operator_action":         "",
 			"updated_at":              now,
@@ -256,9 +250,9 @@ func (r *SweepJobRepo) MarkPrefunded(ctx context.Context, id uuid.UUID) error {
 	now := time.Now()
 	return r.db.WithContext(ctx).
 		Model(&models.SweepJob{}).
-		Where("id = ?", id).
+		Where(eq("id", id)).
 		Updates(map[string]any{
-			"prefund_attempts":         gorm.Expr("prefund_attempts + 1"),
+			"prefund_attempts":         increment("prefund_attempts"),
 			"prefund_last_error":       "",
 			"prefund_failure_category": "",
 			"prefund_last_attempt_at":  &now,
@@ -272,14 +266,17 @@ func (r *SweepJobRepo) MarkPrefundFailed(ctx context.Context, id uuid.UUID, err 
 	now := time.Now()
 	return r.db.WithContext(ctx).
 		Model(&models.SweepJob{}).
-		Where("id = ?", id).
+		Where(eq("id", id)).
 		Updates(map[string]any{
-			"prefund_attempts":         gorm.Expr("prefund_attempts + 1"),
+			"prefund_attempts":         increment("prefund_attempts"),
 			"prefund_last_error":       sweepJobErrorText(err, ""),
 			"prefund_failure_category": sweepJobFailureCategory(err),
 			"prefund_last_attempt_at":  &now,
-			"operator_action":          gorm.Expr("CASE WHEN prefund_max_attempts > 0 AND prefund_attempts + 1 >= prefund_max_attempts THEN ? ELSE operator_action END", models.SweepOperatorActionReviewGasFunding),
-			"updated_at":               now,
+			"operator_action": chooseValue(
+				clause.And(gt("prefund_max_attempts", 0), lte("prefund_max_attempts", increment("prefund_attempts"))),
+				models.SweepOperatorActionReviewGasFunding, column("operator_action"),
+			),
+			"updated_at": now,
 		}).Error
 }
 
@@ -291,19 +288,19 @@ func (r *SweepJobRepo) MarkSucceeded(ctx context.Context, id uuid.UUID, txHash s
 	}
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var job models.SweepJob
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&job, "id = ?", id).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&job, eq("id", id)).Error; err != nil {
 			return err
 		}
 		if job.Status != models.SweepJobStatusProcessing || (job.LockedUntil != nil && job.LockedUntil.Before(now)) {
 			return ErrSweepJobStateConflict
 		}
-		if err := tx.Model(&models.SweepJob{}).Where("id = ?", id).Updates(map[string]any{
+		if err := tx.Model(&models.SweepJob{}).Where(eq("id", id)).Updates(map[string]any{
 			"status": models.SweepJobStatusSucceeded, "sweep_tx_hash": txHash,
 			"last_error": "", "failure_category": "", "locked_until": nil, "next_run_at": nil, "updated_at": now,
 		}).Error; err != nil {
 			return err
 		}
-		if err := tx.First(&job, "id = ?", id).Error; err != nil {
+		if err := tx.First(&job, eq("id", id)).Error; err != nil {
 			return err
 		}
 		return recordSweepLifecycleOccurrenceWithDB(ctx, tx, constants.WebhookEventSweepSucceededV1, job, nil, "")
@@ -313,7 +310,7 @@ func (r *SweepJobRepo) MarkSucceeded(ctx context.Context, id uuid.UUID, txHash s
 func (r *SweepJobRepo) MarkFailed(ctx context.Context, id uuid.UUID, err error) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var job models.SweepJob
-		if readErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&job, "id = ?", id).Error; readErr != nil {
+		if readErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&job, eq("id", id)).Error; readErr != nil {
 			return readErr
 		}
 		if job.Status == models.SweepJobStatusSucceeded || job.Status == models.SweepJobStatusDeadLetter {
@@ -337,13 +334,13 @@ func (r *SweepJobRepo) MarkFailed(ctx context.Context, id uuid.UUID, err error) 
 			next := now.Add(sweepRetryBackoff(attempts))
 			nextRunAt = &next
 		}
-		if err := tx.Model(&models.SweepJob{}).Where("id = ?", id).Updates(map[string]any{
+		if err := tx.Model(&models.SweepJob{}).Where(eq("id", id)).Updates(map[string]any{
 			"status": status, "attempts": attempts, "last_error": sweepJobErrorText(err, ""),
 			"failure_category": category, "locked_until": nil, "next_run_at": nextRunAt, "updated_at": now,
 		}).Error; err != nil {
 			return err
 		}
-		if err := tx.First(&job, "id = ?", id).Error; err != nil {
+		if err := tx.First(&job, eq("id", id)).Error; err != nil {
 			return err
 		}
 		eventType := constants.WebhookEventSweepFailedV1
@@ -368,8 +365,8 @@ func (r *SweepJobRepo) DeferForNetworkState(ctx context.Context, id uuid.UUID, d
 	next := now.Add(retryAfter)
 	result := r.db.WithContext(ctx).
 		Model(&models.SweepJob{}).
-		Where("id = ?", id).
-		Where("status IN ?", []string{models.SweepJobStatusPending, models.SweepJobStatusProcessing, models.SweepJobStatusFailed}).
+		Where(eq("id", id)).
+		Where(in("status", []string{models.SweepJobStatusPending, models.SweepJobStatusProcessing, models.SweepJobStatusFailed})).
 		Updates(map[string]any{
 			"status":           models.SweepJobStatusPending,
 			"last_error":       sweepJobErrorText(nil, detail),
@@ -391,20 +388,20 @@ func (r *SweepJobRepo) MarkBroadcastUncertain(ctx context.Context, id uuid.UUID,
 	now := time.Now()
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var job models.SweepJob
-		if loadErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&job, "id = ?", id).Error; loadErr != nil {
+		if loadErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&job, eq("id", id)).Error; loadErr != nil {
 			return loadErr
 		}
 		if job.Status == models.SweepJobStatusSucceeded || job.Status == models.SweepJobStatusDeadLetter || (job.LockedUntil != nil && job.LockedUntil.Before(now)) {
 			return ErrSweepJobStateConflict
 		}
-		if updateErr := tx.Model(&models.SweepJob{}).Where("id = ?", id).Updates(map[string]any{
-			"status": models.SweepJobStatusDeadLetter, "attempts": gorm.Expr("attempts + 1"),
+		if updateErr := tx.Model(&models.SweepJob{}).Where(eq("id", id)).Updates(map[string]any{
+			"status": models.SweepJobStatusDeadLetter, "attempts": increment("attempts"),
 			"last_error": sweepJobErrorText(err, "broadcast outcome uncertain"), "failure_category": models.SweepFailureCategoryBroadcastUncertain,
 			"operator_action": models.SweepOperatorActionReconcileBroadcast, "locked_until": nil, "next_run_at": nil, "updated_at": now,
 		}).Error; updateErr != nil {
 			return updateErr
 		}
-		if loadErr := tx.First(&job, "id = ?", id).Error; loadErr != nil {
+		if loadErr := tx.First(&job, eq("id", id)).Error; loadErr != nil {
 			return loadErr
 		}
 		return recordSweepLifecycleOccurrenceWithDB(ctx, tx, constants.WebhookEventSweepDeadLetteredV1, job, nil, job.LastError)
@@ -419,20 +416,20 @@ func (r *SweepJobRepo) MarkNeedsOperatorAction(ctx context.Context, id uuid.UUID
 	now := time.Now()
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var job models.SweepJob
-		if loadErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&job, "id = ?", id).Error; loadErr != nil {
+		if loadErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&job, eq("id", id)).Error; loadErr != nil {
 			return loadErr
 		}
 		if job.Status == models.SweepJobStatusSucceeded {
 			return ErrSweepJobStateConflict
 		}
-		if updateErr := tx.Model(&models.SweepJob{}).Where("id = ?", id).Updates(map[string]any{
+		if updateErr := tx.Model(&models.SweepJob{}).Where(eq("id", id)).Updates(map[string]any{
 			"status": models.SweepJobStatusDeadLetter, "last_error": sweepJobErrorText(err, "operator action required"),
 			"failure_category": sweepJobFailureCategory(err), "operator_action": action,
 			"locked_until": nil, "next_run_at": nil, "updated_at": now,
 		}).Error; updateErr != nil {
 			return updateErr
 		}
-		if loadErr := tx.First(&job, "id = ?", id).Error; loadErr != nil {
+		if loadErr := tx.First(&job, eq("id", id)).Error; loadErr != nil {
 			return loadErr
 		}
 		return recordSweepLifecycleOccurrenceWithDB(ctx, tx, constants.WebhookEventSweepDeadLetteredV1, job, nil, job.LastError)
@@ -449,14 +446,14 @@ func fenceSweepJobsForSourceReorgWithDB(ctx context.Context, tx *gorm.DB, txMode
 	var jobs []models.SweepJob
 	if err := tx.WithContext(ctx).
 		Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("transaction_unique_hash = ?", txModel.UniqueHash).
-		Where("status IN ?", []string{
+		Where(eq("transaction_unique_hash", txModel.UniqueHash)).
+		Where(in("status", []string{
 			models.SweepJobStatusPending,
 			models.SweepJobStatusProcessing,
 			models.SweepJobStatusFailed,
 			models.SweepJobStatusSucceeded,
-		}).
-		Order("id ASC").
+		})).
+		Order(asc("id")).
 		Find(&jobs).Error; err != nil {
 		return err
 	}
@@ -491,7 +488,7 @@ func fenceSweepJobsForSourceReorgWithDB(ctx context.Context, tx *gorm.DB, txMode
 		}
 		result := tx.WithContext(ctx).
 			Model(&models.SweepJob{}).
-			Where("id = ? AND status = ?", jobs[i].ID, jobs[i].Status).
+			Where(clause.And(eq("id", jobs[i].ID), eq("status", jobs[i].Status))).
 			Updates(updates)
 		if result.Error != nil {
 			return result.Error
@@ -499,7 +496,7 @@ func fenceSweepJobsForSourceReorgWithDB(ctx context.Context, tx *gorm.DB, txMode
 		if result.RowsAffected != 1 {
 			return ErrSweepJobStateConflict
 		}
-		if err := tx.WithContext(ctx).First(&jobs[i], "id = ?", jobs[i].ID).Error; err != nil {
+		if err := tx.WithContext(ctx).First(&jobs[i], eq("id", jobs[i].ID)).Error; err != nil {
 			return err
 		}
 		if err := recordSweepLifecycleOccurrenceWithDB(ctx, tx, constants.WebhookEventSweepDeadLetteredV1, jobs[i], &txModel, reason); err != nil {
@@ -528,7 +525,7 @@ func (r *SweepJobRepo) RecordOperatorRecovery(ctx context.Context, id uuid.UUID,
 	note = sweepJobErrorText(nil, note)
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var job models.SweepJob
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&job, "id = ?", id).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&job, eq("id", id)).Error; err != nil {
 			return err
 		}
 		if sweepRecoveryIsCurrent(job) {
@@ -571,10 +568,10 @@ func (r *SweepJobRepo) RecordOperatorRecovery(ctx context.Context, id uuid.UUID,
 			updates["status"] = models.SweepJobStatusDeadLetter
 			updates["next_run_at"] = nil
 		}
-		if err := tx.Model(&models.SweepJob{}).Where("id = ?", id).Updates(updates).Error; err != nil {
+		if err := tx.Model(&models.SweepJob{}).Where(eq("id", id)).Updates(updates).Error; err != nil {
 			return err
 		}
-		if err := tx.First(&job, "id = ?", id).Error; err != nil {
+		if err := tx.First(&job, eq("id", id)).Error; err != nil {
 			return err
 		}
 		return recordSweepLifecycleOccurrenceWithDB(ctx, tx, eventType, job, nil, job.LastError)
@@ -616,7 +613,7 @@ func sweepRecoveryTimesEqual(left, right time.Time) bool {
 
 func (r *SweepJobRepo) Find(ctx context.Context, id uuid.UUID) (*models.SweepJob, error) {
 	var job models.SweepJob
-	if err := r.db.WithContext(ctx).First(&job, "id = ?", id).Error; err != nil {
+	if err := r.db.WithContext(ctx).First(&job, eq("id", id)).Error; err != nil {
 		return nil, err
 	}
 	return &job, nil
@@ -628,8 +625,8 @@ func (r *SweepJobRepo) ListDeadLetters(ctx context.Context, limit int) ([]models
 	}
 	var jobs []models.SweepJob
 	err := r.db.WithContext(ctx).
-		Where("status = ?", models.SweepJobStatusDeadLetter).
-		Order("updated_at DESC").
+		Where(eq("status", models.SweepJobStatusDeadLetter)).
+		Order(desc("updated_at")).
 		Limit(limit).
 		Find(&jobs).Error
 	return jobs, err
@@ -649,9 +646,9 @@ func (r *SweepJobRepo) CountByStatus(ctx context.Context, statuses ...string) (m
 	}
 	err := r.db.WithContext(ctx).
 		Model(&models.SweepJob{}).
-		Select("status, COUNT(*) AS count").
-		Where("status IN ?", statuses).
-		Group("status").
+		Clauses(project(field("status"), rowCount("count"))).
+		Where(in("status", statuses)).
+		Clauses(clause.GroupBy{Columns: []clause.Column{column("status")}}).
 		Scan(&rows).Error
 	if err != nil {
 		return nil, err
@@ -662,20 +659,22 @@ func (r *SweepJobRepo) CountByStatus(ctx context.Context, statuses ...string) (m
 	return out, nil
 }
 
+func missingFinalizedSweeps(db *gorm.DB) *gorm.DB {
+	userWallet := db.Model(&models.Wallet{}).Select("id").
+		Where(eq("id", column("transactions.wallet_id"))).
+		Where(ne("hd_address_id", 0))
+	existing := db.Model(&models.SweepJob{}).Select("id").
+		Where(eq("transaction_unique_hash", column("transactions.unique_hash")))
+	return confirmedDeposits(db).
+		Where(ne("merchant_id", nil)).
+		Where(ne("finalized_at", nil)).
+		Where(existsQuery(userWallet)).
+		Where(clause.Not(existsQuery(existing)))
+}
+
 func (r *SweepJobRepo) CountMissingFinalizedTransactions(ctx context.Context) (int64, error) {
 	var total int64
-	err := r.db.WithContext(ctx).
-		Model(&models.Transaction{}).
-		Joins("JOIN wallets ON wallets.id = transactions.wallet_id").
-		Joins("LEFT JOIN sweep_jobs ON sweep_jobs.transaction_unique_hash = transactions.unique_hash").
-		Where("transactions.wallet_id IS NOT NULL").
-		Where("transactions.merchant_id IS NOT NULL").
-		Where("transactions.finalized_at IS NOT NULL").
-		Where("transactions.status = ?", models.TransactionStatusConfirmed).
-		Where("transactions.amount ~ '^[0-9]+$'").
-		Where("transactions.amount::numeric > 0").
-		Where("wallets.hd_address_id <> 0").
-		Where("sweep_jobs.id IS NULL").
+	err := missingFinalizedSweeps(r.db.WithContext(ctx)).
 		Count(&total).Error
 	return total, err
 }
@@ -690,14 +689,14 @@ func (r *SweepJobRepo) ListPage(ctx context.Context, page, limit int, status str
 	status = strings.TrimSpace(status)
 	q := r.db.WithContext(ctx).Model(&models.SweepJob{})
 	if status != "" {
-		q = q.Where("status = ?", status)
+		q = q.Where(eq("status", status))
 	}
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	var rows []models.SweepJob
-	err := q.Order("created_at DESC").
+	err := q.Order(desc("created_at")).
 		Limit(limit).
 		Offset((page - 1) * limit).
 		Find(&rows).Error
@@ -709,19 +708,8 @@ func (r *SweepJobRepo) EnqueueMissingFinalizedTransactions(ctx context.Context, 
 		limit = 500
 	}
 	var txs []models.Transaction
-	if err := r.db.WithContext(ctx).
-		Model(&models.Transaction{}).
-		Joins("JOIN wallets ON wallets.id = transactions.wallet_id").
-		Joins("LEFT JOIN sweep_jobs ON sweep_jobs.transaction_unique_hash = transactions.unique_hash").
-		Where("transactions.wallet_id IS NOT NULL").
-		Where("transactions.merchant_id IS NOT NULL").
-		Where("transactions.finalized_at IS NOT NULL").
-		Where("transactions.status = ?", models.TransactionStatusConfirmed).
-		Where("transactions.amount ~ '^[0-9]+$'").
-		Where("transactions.amount::numeric > 0").
-		Where("wallets.hd_address_id <> 0").
-		Where("sweep_jobs.id IS NULL").
-		Order("transactions.finalized_at ASC, transactions.created_at ASC").
+	if err := missingFinalizedSweeps(r.db.WithContext(ctx)).
+		Order(asc("finalized_at")).Order(asc("created_at")).Order(asc("id")).
 		Limit(limit).
 		Find(&txs).Error; err != nil {
 		return nil, err
@@ -747,7 +735,7 @@ func canonicalSweepSourceForRevival(ctx context.Context, tx *gorm.DB, supplied m
 	if tx.Migrator().HasTable(&models.Transaction{}) {
 		err := tx.WithContext(ctx).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&source, "unique_hash = ?", supplied.UniqueHash).Error
+			First(&source, eq("unique_hash", supplied.UniqueHash)).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return source, false, nil
 		}
@@ -778,7 +766,7 @@ func recordSweepLifecycleEventWithDB(ctx context.Context, tx *gorm.DB, eventType
 		if !tx.Migrator().HasTable(&models.Transaction{}) {
 			return nil
 		}
-		if err := tx.WithContext(ctx).First(&source, "unique_hash = ?", job.TransactionUniqueHash).Error; err != nil {
+		if err := tx.WithContext(ctx).First(&source, eq("unique_hash", job.TransactionUniqueHash)).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				// A broken legacy job can still be moved to a safe failed state even
 				// when its source transaction has already been removed. There is no
@@ -795,7 +783,7 @@ func recordSweepLifecycleEventWithDB(ctx context.Context, tx *gorm.DB, eventType
 	var existing int64
 	if err := tx.WithContext(ctx).
 		Model(&models.MoneyEventOutbox{}).
-		Where("event_id = ?", payload.EventID).
+		Where(eq("event_id", payload.EventID)).
 		Count(&existing).Error; err != nil {
 		return err
 	}
@@ -815,7 +803,7 @@ func recordSweepLifecycleEventWithDB(ctx context.Context, tx *gorm.DB, eventType
 	var occurrence int64
 	if err := tx.WithContext(ctx).
 		Model(&models.MoneyEventOutbox{}).
-		Where("aggregate_type = ? AND aggregate_id = ? AND event_type = ?", webhooksvc.EntityTypeSweep, job.ID.String(), eventType).
+		Where(clause.And(eq("aggregate_type", webhooksvc.EntityTypeSweep), eq("aggregate_id", job.ID.String()), eq("event_type", eventType))).
 		Count(&occurrence).Error; err != nil {
 		return err
 	}

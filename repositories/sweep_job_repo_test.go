@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func TestSweepJobRepoEnqueueForTransactionIsIdempotent(t *testing.T) {
@@ -45,13 +45,13 @@ func TestSweepJobRepoEnqueueForTransactionIsIdempotent(t *testing.T) {
 	}
 
 	var count int64
-	if err := db.WithContext(ctx).Model(&models.SweepJob{}).Where("transaction_unique_hash = ?", txModel.UniqueHash).Count(&count).Error; err != nil {
+	if err := db.WithContext(ctx).Model(&models.SweepJob{}).Where(eq("transaction_unique_hash", txModel.UniqueHash)).Count(&count).Error; err != nil {
 		t.Fatalf("count jobs: %v", err)
 	}
 	if count != 1 {
 		t.Fatalf("job count = %d, want 1", count)
 	}
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, "event_id = ?", first.ID.String()+":"+constants.WebhookEventSweepRequestedV1, 1)
+	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", first.ID.String()+":"+constants.WebhookEventSweepRequestedV1), 1)
 }
 
 func TestSweepJobRepoRevivesReorgDeadLetterOnCanonicalTransactionReappearance(t *testing.T) {
@@ -70,12 +70,12 @@ func TestSweepJobRepoRevivesReorgDeadLetterOnCanonicalTransactionReappearance(t 
 	if err != nil || !created {
 		t.Fatalf("initial enqueue created=%v err=%v", created, err)
 	}
-	if err := db.Model(&models.SweepJob{}).Where("id = ?", job.ID).Updates(map[string]any{
+	if err := db.Model(&models.SweepJob{}).Where(eq("id", job.ID)).Updates(map[string]any{
 		"status": models.SweepJobStatusDeadLetter, "last_error": "source transaction was reorged", "attempts": 4,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Model(&models.Transaction{}).Where("id = ?", txModel.ID).Updates(map[string]any{
+	if err := db.Model(&models.Transaction{}).Where(eq("id", txModel.ID)).Updates(map[string]any{
 		"status": models.TransactionStatusReorged, "reorged_at": &now,
 	}).Error; err != nil {
 		t.Fatal(err)
@@ -87,7 +87,7 @@ func TestSweepJobRepoRevivesReorgDeadLetterOnCanonicalTransactionReappearance(t 
 	if queued || stale.Status != models.SweepJobStatusDeadLetter {
 		t.Fatalf("stale confirmed snapshot revived reorged source: queued=%v job=%#v", queued, stale)
 	}
-	if err := db.Model(&models.Transaction{}).Where("id = ?", txModel.ID).Updates(map[string]any{
+	if err := db.Model(&models.Transaction{}).Where(eq("id", txModel.ID)).Updates(map[string]any{
 		"status": models.TransactionStatusConfirmed, "finalized_at": &now, "reorged_at": nil,
 	}).Error; err != nil {
 		t.Fatal(err)
@@ -99,7 +99,7 @@ func TestSweepJobRepoRevivesReorgDeadLetterOnCanonicalTransactionReappearance(t 
 	if !queued || revived.Status != models.SweepJobStatusPending || revived.Attempts != 0 || revived.LastError != "" || revived.NextRunAt == nil {
 		t.Fatalf("revived sweep = queued:%v job:%#v", queued, revived)
 	}
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, "event_id = ?", job.ID.String()+":"+constants.WebhookEventSweepRequestedV1, 1)
+	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", job.ID.String()+":"+constants.WebhookEventSweepRequestedV1), 1)
 }
 
 func TestSweepJobRepoRollsBackJobWhenRequestedOutboxCannotPersist(t *testing.T) {
@@ -114,7 +114,7 @@ func TestSweepJobRepoRollsBackJobWhenRequestedOutboxCannotPersist(t *testing.T) 
 	if _, _, err := NewSweepJobRepo(db).EnqueueForTransaction(context.Background(), txModel); err == nil {
 		t.Fatal("enqueue succeeded without lifecycle outbox table")
 	}
-	requirePostgresCount(t, db, &models.SweepJob{}, "transaction_unique_hash = ?", txModel.UniqueHash, 0)
+	requirePostgresCount(t, db, &models.SweepJob{}, eq("transaction_unique_hash", txModel.UniqueHash), 0)
 }
 
 func TestSweepJobRepoLifecycleTransitionsPersistCanonicalOutboxSnapshots(t *testing.T) {
@@ -136,7 +136,7 @@ func TestSweepJobRepoLifecycleTransitionsPersistCanonicalOutboxSnapshots(t *test
 		db := openMoneyEventOutboxPostgresTestDB(t)
 		repo, _, job := seedSweepLifecycleJob(t, db, "lifecycle-failed")
 		job.MaxAttempts = 2
-		if err := db.Model(&models.SweepJob{}).Where("id = ?", job.ID).Update("max_attempts", 2).Error; err != nil {
+		if err := db.Model(&models.SweepJob{}).Where(eq("id", job.ID)).Update("max_attempts", 2).Error; err != nil {
 			t.Fatal(err)
 		}
 		markSweepJobProcessing(t, db, job.ID)
@@ -178,7 +178,7 @@ func TestSweepJobRepoLifecycleTransitionsRollbackWithOutbox(t *testing.T) {
 	t.Run("dead letter", func(t *testing.T) {
 		db := openMoneyEventOutboxPostgresTestDB(t)
 		repo, _, job := seedSweepLifecycleJob(t, db, "rollback-dead-letter")
-		if err := db.Model(&models.SweepJob{}).Where("id = ?", job.ID).Update("max_attempts", 1).Error; err != nil {
+		if err := db.Model(&models.SweepJob{}).Where(eq("id", job.ID)).Update("max_attempts", 1).Error; err != nil {
 			t.Fatal(err)
 		}
 		markSweepJobProcessing(t, db, job.ID)
@@ -250,7 +250,7 @@ func TestSweepJobSourceReorgFenceCoversEveryRunnableStateAndEmitsLifecycle(t *te
 			if tc.status == models.SweepJobStatusSucceeded {
 				updates["sweep_tx_hash"] = "0xalready-broadcast"
 			}
-			if err := db.Model(&models.SweepJob{}).Where("id = ?", job.ID).Updates(updates).Error; err != nil {
+			if err := db.Model(&models.SweepJob{}).Where(eq("id", job.ID)).Updates(updates).Error; err != nil {
 				t.Fatal(err)
 			}
 
@@ -360,7 +360,7 @@ func TestSweepJobRepoOperatorRecoveryIsAtomicConcurrentAndIdempotent(t *testing.
 	if reloaded.Status != models.SweepJobStatusSucceeded || reloaded.SweepTxHash != "0xreplacement" || reloaded.RecoveryAction != models.SweepRecoveryActionMarkSuccess {
 		t.Fatalf("recovered job = %#v", reloaded)
 	}
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, "event_id = ?", job.ID.String()+":"+constants.WebhookEventSweepSucceededV1, 1)
+	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", job.ID.String()+":"+constants.WebhookEventSweepSucceededV1), 1)
 
 	_, _, competingJob := seedSweepLifecycleJob(t, db, "operator-recovery-competing")
 	markSweepJobProcessing(t, db, competingJob.ID)
@@ -404,8 +404,8 @@ func TestSweepJobRepoOperatorRecoveryIsAtomicConcurrentAndIdempotent(t *testing.
 	}
 	var recoveryEvents int64
 	if err := db.Model(&models.MoneyEventOutbox{}).
-		Where("aggregate_type = ? AND aggregate_id = ?", webhooksvc.EntityTypeSweep, competingJob.ID.String()).
-		Where("event_type IN ?", []string{constants.WebhookEventSweepFailedV1, constants.WebhookEventSweepSucceededV1}).
+		Where(clause.And(eq("aggregate_type", webhooksvc.EntityTypeSweep), eq("aggregate_id", competingJob.ID.String()))).
+		Where(in("event_type", []string{constants.WebhookEventSweepFailedV1, constants.WebhookEventSweepSucceededV1})).
 		Count(&recoveryEvents).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -436,7 +436,7 @@ func TestSweepJobRepoDefersForNetworkStateWithoutConsumingAttempt(t *testing.T) 
 	}
 
 	var reloaded models.SweepJob
-	if err := db.WithContext(ctx).First(&reloaded, "id = ?", job.ID).Error; err != nil {
+	if err := db.WithContext(ctx).First(&reloaded, eq("id", job.ID)).Error; err != nil {
 		t.Fatalf("reload sweep job: %v", err)
 	}
 	if reloaded.Status != models.SweepJobStatusPending || reloaded.Attempts != 0 || reloaded.LockedUntil != nil || reloaded.NextRunAt == nil || !reloaded.NextRunAt.After(time.Now()) {
@@ -484,7 +484,7 @@ func TestSweepJobRepoClaimDueRecoversStaleProcessingAndSerializesWalletChain(t *
 	}
 
 	var sameWalletPending models.SweepJob
-	if err := db.WithContext(ctx).First(&sameWalletPending, "transaction_unique_hash = ?", "same-wallet-pending").Error; err != nil {
+	if err := db.WithContext(ctx).First(&sameWalletPending, eq("transaction_unique_hash", "same-wallet-pending")).Error; err != nil {
 		t.Fatalf("reload same wallet pending: %v", err)
 	}
 	if sameWalletPending.Status != models.SweepJobStatusPending {
@@ -493,7 +493,7 @@ func TestSweepJobRepoClaimDueRecoversStaleProcessingAndSerializesWalletChain(t *
 
 	for hash := range claimedByHash {
 		var reloaded models.SweepJob
-		if err := db.WithContext(ctx).First(&reloaded, "transaction_unique_hash = ?", hash).Error; err != nil {
+		if err := db.WithContext(ctx).First(&reloaded, eq("transaction_unique_hash", hash)).Error; err != nil {
 			t.Fatalf("reload claimed %s: %v", hash, err)
 		}
 		if reloaded.Status != models.SweepJobStatusProcessing || reloaded.LockedUntil == nil || !reloaded.LockedUntil.After(time.Now()) {
@@ -752,7 +752,7 @@ func TestSweepJobRepoPrefundReservationIsIdempotentAndLimitAware(t *testing.T) {
 	}
 
 	oldAttempt := now.Add(-2 * time.Hour)
-	if err := db.WithContext(ctx).Model(&models.SweepJob{}).Where("id = ?", job.ID).Update("prefund_last_attempt_at", &oldAttempt).Error; err != nil {
+	if err := db.WithContext(ctx).Model(&models.SweepJob{}).Where(eq("id", job.ID)).Update("prefund_last_attempt_at", &oldAttempt).Error; err != nil {
 		t.Fatalf("age prefund attempt: %v", err)
 	}
 	afterLimit, err := repo.ReservePrefundAttempt(ctx, job.ID, time.Hour, 1)
@@ -783,7 +783,7 @@ func TestSweepJobRepoAssignBatchPersistsPlanMetadata(t *testing.T) {
 	}
 
 	var rows []models.SweepJob
-	if err := db.WithContext(ctx).Order("batch_ordinal ASC").Find(&rows, "batch_id = ?", batchID).Error; err != nil {
+	if err := db.WithContext(ctx).Order(asc("batch_ordinal")).Find(&rows, eq("batch_id", batchID)).Error; err != nil {
 		t.Fatalf("load batch rows: %v", err)
 	}
 	if len(rows) != 2 || rows[0].BatchOrdinal != 1 || rows[1].BatchOrdinal != 2 || rows[0].BatchSize != 2 || rows[1].BatchPolicy != "treasury" {
@@ -956,21 +956,47 @@ func TestSweepJobRepoEnqueueMissingFinalizedTransactions(t *testing.T) {
 	}
 }
 
-func TestSweepJobClaimDueUsesPostgresSkipLockedAndProcessingRecovery(t *testing.T) {
-	source, err := os.ReadFile("sweep_job_repo.go")
-	if err != nil {
-		t.Fatalf("read sweep_job_repo.go: %v", err)
+func TestSweepJobClaimDueSkipsLockedWalletAndBreaksTimestampTies(t *testing.T) {
+	db := openMoneyEventOutboxPostgresTestDB(t)
+	if err := db.AutoMigrate(&models.SweepJob{}); err != nil {
+		t.Fatal(err)
 	}
-	text := string(source)
-	for _, want := range []string{
-		"FOR UPDATE OF sj SKIP LOCKED",
-		"models.SweepJobStatusProcessing",
-		"sj.status IN ?",
-		"active.locked_until >= ?",
-	} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("ClaimDue source missing %q", want)
-		}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.SetMaxOpenConns(2)
+	merchantID, walletID := uuid.New(), uuid.New()
+	due := time.Now().UTC().Add(-time.Minute)
+	rows := []models.SweepJob{
+		sweepJobTestJob("first", walletID, merchantID, constants.Ethereum, models.SweepJobStatusProcessing, due, nil, &due),
+		sweepJobTestJob("sibling", walletID, merchantID, constants.Ethereum, models.SweepJobStatusPending, due, nil, nil),
+		sweepJobTestJob("other", uuid.New(), merchantID, constants.Ethereum, models.SweepJobStatusPending, due.Add(time.Second), nil, nil),
+	}
+	rows[0].ID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
+	rows[1].ID = uuid.MustParse("00000000-0000-0000-0000-000000000002")
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	tx := db.Begin()
+	defer tx.Rollback()
+	var locked models.SweepJob
+	if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).First(&locked, eq("id", rows[0].ID)).Error; err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	repo := NewSweepJobRepo(db)
+	claimed, err := repo.ClaimDue(ctx, 1, time.Minute)
+	if err != nil || len(claimed) != 1 || claimed[0].ID != rows[2].ID {
+		t.Fatalf("claim with locked wallet = %#v, %v", claimed, err)
+	}
+	if err := tx.Rollback().Error; err != nil {
+		t.Fatal(err)
+	}
+	claimed, err = repo.ClaimDue(ctx, 5, time.Minute)
+	if err != nil || len(claimed) != 1 || claimed[0].ID != rows[0].ID || claimed[0].Status != models.SweepJobStatusProcessing {
+		t.Fatalf("expected only stale processing job after rollback, got %#v, %v", claimed, err)
 	}
 }
 
@@ -1049,7 +1075,7 @@ func seedSweepLifecycleJob(t *testing.T, db *gorm.DB, uniqueHash string) (*Sweep
 func markSweepJobProcessing(t *testing.T, db *gorm.DB, id uuid.UUID) {
 	t.Helper()
 	lockedUntil := time.Now().UTC().Add(time.Minute)
-	if err := db.Model(&models.SweepJob{}).Where("id = ?", id).Updates(map[string]any{
+	if err := db.Model(&models.SweepJob{}).Where(eq("id", id)).Updates(map[string]any{
 		"status": models.SweepJobStatusProcessing, "locked_until": &lockedUntil, "next_run_at": nil,
 	}).Error; err != nil {
 		t.Fatalf("mark sweep job processing: %v", err)
@@ -1059,8 +1085,8 @@ func markSweepJobProcessing(t *testing.T, db *gorm.DB, id uuid.UUID) {
 func assertSweepLifecycleEvents(t *testing.T, db *gorm.DB, jobID uuid.UUID, eventTypes ...string) {
 	t.Helper()
 	var rows []models.MoneyEventOutbox
-	if err := db.Where("aggregate_type = ? AND aggregate_id = ?", webhooksvc.EntityTypeSweep, jobID.String()).
-		Order("sequence ASC").Find(&rows).Error; err != nil {
+	if err := db.Where(clause.And(eq("aggregate_type", webhooksvc.EntityTypeSweep), eq("aggregate_id", jobID.String()))).
+		Order(asc("sequence")).Find(&rows).Error; err != nil {
 		t.Fatal(err)
 	}
 	if len(rows) != len(eventTypes) {
@@ -1076,7 +1102,7 @@ func assertSweepLifecycleEvents(t *testing.T, db *gorm.DB, jobID uuid.UUID, even
 func assertSweepLifecyclePayload(t *testing.T, db *gorm.DB, jobID uuid.UUID, eventType, status, sweepTxHash string) {
 	t.Helper()
 	var event models.MoneyEventOutbox
-	if err := db.First(&event, "event_id = ?", jobID.String()+":"+eventType).Error; err != nil {
+	if err := db.First(&event, eq("event_id", jobID.String()+":"+eventType)).Error; err != nil {
 		t.Fatal(err)
 	}
 	var payload webhooksvc.LifecyclePayload
