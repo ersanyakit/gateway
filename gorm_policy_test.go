@@ -5,19 +5,30 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 // Parse the source directly so tests and files behind optional build tags
 // follow the same policy. Comments, documentation and example strings are
 // not executable calls.
 func TestGORMQueryPolicy(t *testing.T) {
+	err := checkGORMTree(os.DirFS("."), func(where, problem string) {
+		t.Errorf("%s: %s, use GORM models and typed clauses", where, problem)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func checkGORMTree(root fs.FS, report func(string, string)) error {
 	files := token.NewFileSet()
-	err := filepath.WalkDir(".", func(path string, entry fs.DirEntry, err error) error {
+	return fs.WalkDir(root, ".", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -28,10 +39,22 @@ func TestGORMQueryPolicy(t *testing.T) {
 			}
 			return nil
 		}
-		if !strings.HasSuffix(path, ".go") || entry.Type()&fs.ModeSymlink != 0 {
+		if entry.Type()&fs.ModeSymlink != 0 {
 			return nil
 		}
-		file, err := parser.ParseFile(files, path, nil, parser.ParseComments)
+		switch strings.ToLower(filepath.Ext(path)) {
+		case ".sql", ".ddl", ".psql":
+			report(path, "SQL artifact")
+			return nil
+		case ".go":
+		default:
+			return nil
+		}
+		source, err := fs.ReadFile(root, path)
+		if err != nil {
+			return err
+		}
+		file, err := parser.ParseFile(files, path, source, parser.ParseComments)
 		if err != nil {
 			return err
 		}
@@ -47,17 +70,49 @@ func TestGORMQueryPolicy(t *testing.T) {
 			}
 		}
 		checkGORMCalls(file, func(n ast.Node, problem string) {
-			t.Errorf("%s: %s, use GORM models and typed clauses", files.Position(n.Pos()), problem)
+			report(files.Position(n.Pos()).String(), problem)
 		})
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 }
 
 var gormIdentifier = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*\.)*([A-Za-z_][A-Za-z0-9_]*|\*)$`)
 var queryStatement = regexp.MustCompile(`(?i)^\s*(select|insert|update|delete|with|alter|drop|create|truncate|call|begin|show|set)\b[\s(]`)
+
+// A general-purpose writer can also contain human text such as "Create payment
+// link". Match recognizable statement prefixes there, and shorter command
+// fragments only on GORM builders. Expressions and typed deparsers are valid.
+var sqlCommand = regexp.MustCompile(`(?is)^\s*(?:` +
+	`(?:create|alter|drop)\s+(?:(?:or\s+replace|unique|temporary|temp|unlogged|materialized|constraint)\s+)*` +
+	`(?:table|index|view|schema|database|extension|function|procedure|trigger|type|sequence|constraint|role|policy|domain|rule)\b|` +
+	`(?:insert|merge)\s+into\b|delete\s+from\b|update\s+\S+\s+set\b|truncate\s+|lock\s+table\b|` +
+	`select\s+(?:[*(0-9?]|(?:distinct\s+)?\S+(?:\s*,\s*\S+)*\s+from\b)|with\s+\S+\s+as\s*\()`)
+
+func gormWriter(receiver ast.Expr, imports map[string]string) bool {
+	id, ok := ast.Unparen(receiver).(*ast.Ident)
+	if !ok || id.Obj == nil {
+		return false
+	}
+	field, ok := id.Obj.Decl.(*ast.Field)
+	if !ok {
+		return false
+	}
+	typ := field.Type
+	if ptr, ok := typ.(*ast.StarExpr); ok {
+		typ = ptr.X
+	}
+	sel, ok := typ.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	switch imports[gormReceiver(sel.X)] {
+	case "gorm.io/gorm/clause":
+		return sel.Sel.Name == "Builder" || sel.Sel.Name == "Writer"
+	case "gorm.io/gorm":
+		return sel.Sel.Name == "Statement"
+	}
+	return false
+}
 
 func checkGORMCalls(file *ast.File, report func(ast.Node, string)) {
 	imports := map[string]string{}
@@ -71,15 +126,27 @@ func checkGORMCalls(file *ast.File, report func(ast.Node, string)) {
 	}
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch expr := n.(type) {
+		case *ast.SelectorExpr:
+			// Catch type aliases, pointer types and new(T) as well as literals.
+			if pkg, ok := expr.X.(*ast.Ident); ok && pkg.Obj == nil {
+				switch imports[pkg.Name] {
+				case "gorm.io/gorm/clause":
+					if expr.Sel.Name == "Expr" || expr.Sel.Name == "NamedExpr" {
+						report(expr, "raw clause expression")
+					}
+
+				}
+			}
+			if buf, ok := expr.X.(*ast.SelectorExpr); ok && buf.Sel.Name == "SQL" &&
+				strings.HasPrefix(expr.Sel.Name, "Write") && (gormReceiver(buf.X) == "Statement" || gormWriter(buf.X, imports)) {
+				report(expr, "direct write to GORM statement SQL buffer")
+			}
 		case *ast.CompositeLit:
 			typ, ok := expr.Type.(*ast.SelectorExpr)
 			if !ok || imports[gormReceiver(typ.X)] != "gorm.io/gorm/clause" {
 				break
 			}
-			switch typ.Sel.Name {
-			case "Expr", "NamedExpr":
-				report(typ, "raw clause expression")
-			case "Column", "Table":
+			if typ.Sel.Name == "Column" || typ.Sel.Name == "Table" {
 				for _, elt := range expr.Elts {
 					if field, ok := elt.(*ast.KeyValueExpr); ok && gormReceiver(field.Key) == "Raw" && gormReceiver(field.Value) != "false" {
 						report(field, "unquoted GORM identifier")
@@ -101,6 +168,11 @@ func checkGORMCalls(file *ast.File, report func(ast.Node, string)) {
 			}
 			method, args := sel.Sel.Name, expr.Args
 			switch method {
+			case "WriteString":
+				if text, ok := gormString(args[0], 0); ok &&
+					(sqlCommand.MatchString(text) || gormWriter(sel.X, imports) && queryStatement.MatchString(text+" ")) {
+					report(sel, "handwritten SQL command")
+				}
 			case "Exec", "ExecContext", "Raw", "QueryContext", "QueryRow", "QueryRowContext", "PrepareContext":
 				if _, callback := args[0].(*ast.FuncLit); method != "Raw" || !callback {
 					report(sel.Sel, "direct "+method+" call")
@@ -140,10 +212,6 @@ func checkGORMCalls(file *ast.File, report func(ast.Node, string)) {
 					for _, name := range names {
 						value, ok := gormString(name, 0)
 						if !ok || gormIdentifier.MatchString(value) {
-							continue
-						}
-						// Derived table with GORM-bound subquery and alias.
-						if method == "Table" && value == "(?) ?" && len(expr.Args) == 3 {
 							continue
 						}
 						report(name, "query fragment in "+method)
@@ -238,11 +306,13 @@ func TestGORMQueryPolicyExamples(t *testing.T) {
 import (
 	orm "gorm.io/gorm"
 	c "gorm.io/gorm/clause"
+	other "example.org/display"
 	store "database/sql"
 	"syscall"
 )
-func f(handle *store.DB) {
+func f(handle *store.DB, b c.Builder, stmt *orm.Statement) {
 	const cond = "id = ?"
+	const ddl = "AL" + "TER " + "TABLE "
 `
 	for _, test := range []struct {
 		receiver, member, arguments string
@@ -250,8 +320,8 @@ func f(handle *store.DB) {
 	}{
 		{"tx", "Where", `(c.Eq{Column:"id",Value:"a = b"})`, false},
 		{"db", "Select", `("id","merchant_id")`, false},
-		{"db", "Table", `("(?) ?", subquery,c.Table{Name:"events"})`, false},
-		{"db", "Table", `("pg_catalog.pg_index")`, false},
+		{"db", "Table", `("(?) ?", subquery,c.Table{Name:"events"})`, true},
+		{"db", "Table", `("inventory.records")`, false},
 		{"db", "Joins", `("Merchant")`, false},
 		{"ctx", "Query", `("status")`, false},
 		{"syscall", "Exec", `(path,argv,env)`, false},
@@ -264,6 +334,26 @@ func f(handle *store.DB) {
 		{"tx", "Exec", "(query)", true},
 		{"orm", "Expr", "(query)", true},
 		{"c", "Expr", "{SQL:query}", true},
+		{"c", "NamedExpr", "{SQL:query}", true},
+		{"other", "RawStmt", "{}", false},
+		{"other", "Expr", "{}", false},
+		{"db.Statement.SQL", "WriteString", "(query)", true},
+		{"tx.Statement.SQL", "WriteByte", "(ch)", true},
+		{"stmt.SQL", "Write", "(buf)", true},
+		{"db.Statement.SQL", "String", "()", false},
+		{"report.SQL", "WriteString", "(message)", false},
+		{"b", "WriteString", "(ddl)", true},
+		{"b", "WriteString", `("SE"+"LECT ")`, true},
+		{"b", "WriteString", `("lock "+"table ")`, true},
+		{"b", "WriteString", `(" AS ")`, false},
+		{"b", "WriteString", "(pg.Deparse(node))", false},
+		{"buf", "WriteString", `("CREATE "+"UNIQUE INDEX ")`, true},
+		{"buf", "WriteString", `("in"+"sert into events")`, true},
+		{"buf", "WriteString", `("SE"+"LECT id, name "+"FROM records")`, true},
+		{"buf", "WriteString", `("UP"+"DATE records "+"SET name = ?")`, true},
+		{"buf", "WriteString", `("DELETE "+"FROM ")`, true},
+		{"buf", "WriteString", `("Select an asset")`, false},
+		{"buf", "WriteString", `("Create payment link")`, false},
 		{"c", "Column", "{Raw:true}", true},
 		{"handle", "Query", "(query)", true},
 		{"sqlDB", "QueryRowContext", "(ctx,query)", true},
@@ -279,5 +369,26 @@ func f(handle *store.DB) {
 		if blocked != test.blocked {
 			t.Errorf("%s: blocked=%v, want %v", snippet, blocked, test.blocked)
 		}
+	}
+}
+
+func TestGORMQueryPolicyArtifacts(t *testing.T) {
+	tree := fstest.MapFS{
+		"migrations/init.sql":       {},
+		"schema.DDL":                {},
+		"tests/fixture.psql":        {},
+		"docs/query.sql.md":         {},
+		"third_party/lib/setup.sql": {},
+		"module/vendor/lib/db.ddl":  {},
+		"static/sample.psql":        {},
+		"generated/demo.sql":        {},
+	}
+	var blocked []string
+	err := checkGORMTree(tree, func(path, _ string) { blocked = append(blocked, path) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(blocked, ","); got != "migrations/init.sql,schema.DDL,tests/fixture.psql" {
+		t.Errorf("unexpected SQL artifacts: %s", got)
 	}
 }

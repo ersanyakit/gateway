@@ -11,7 +11,7 @@ import (
 )
 
 func TestOutboundPolicyRepoFindEffectiveUsesMostSpecificScope(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.OutboundPolicySetting{}); err != nil {
 		t.Fatalf("automigrate outbound policy tables: %v", err)
 	}
@@ -47,7 +47,7 @@ func TestOutboundPolicyRepoFindEffectiveUsesMostSpecificScope(t *testing.T) {
 }
 
 func TestOutboundPolicyRepoWhitelistNormalizeMatchAndToggle(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.OutboundAddressWhitelist{}); err != nil {
 		t.Fatalf("automigrate outbound whitelist tables: %v", err)
 	}
@@ -91,7 +91,7 @@ func TestOutboundPolicyRepoWhitelistNormalizeMatchAndToggle(t *testing.T) {
 }
 
 func TestOutboundPolicyRepoRejectsInvalidRawLimits(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.OutboundPolicySetting{}); err != nil {
 		t.Fatalf("automigrate outbound policy tables: %v", err)
 	}
@@ -102,7 +102,7 @@ func TestOutboundPolicyRepoRejectsInvalidRawLimits(t *testing.T) {
 }
 
 func TestActivityLogIsAppendOnly(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.ActivityLog{}); err != nil {
 		t.Fatalf("automigrate activity logs: %v", err)
 	}

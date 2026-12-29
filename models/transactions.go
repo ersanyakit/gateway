@@ -16,7 +16,7 @@ const (
 )
 
 type Transaction struct {
-	ID         uuid.UUID         `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID         uuid.UUID         `gorm:"type:uuid;primaryKey" json:"id"`
 	ChainID    constants.ChainID `gorm:"type:bigint;not null;index" json:"chain_id"`
 	UniqueHash string            `gorm:"type:varchar(256);uniqueIndex" json:"unique_hash"`
 

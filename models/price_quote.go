@@ -8,7 +8,7 @@ import (
 )
 
 type PriceQuote struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	PaymentID uuid.UUID         `gorm:"type:uuid;not null;index" json:"payment_id"`
 	ChainID   constants.ChainID `gorm:"type:bigint;not null;index" json:"chain_id"`

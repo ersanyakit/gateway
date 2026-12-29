@@ -74,6 +74,7 @@ func (rl *rateLimiter) cleanupLoop() {
 
 var (
 	paymentCreateLimiter = newRateLimiter(20, time.Minute)
+	supportLimiter       = newRateLimiter(5, time.Minute)
 	checkoutLimiter      = newRateLimiter(60, time.Minute)
 	apiKeyLimiter        = newRateLimiter(envInt("API_KEY_RATE_LIMIT_PER_MINUTE", 120), time.Minute)
 	adminAuthLimiter     = newRateLimiter(envInt("ADMIN_AUTH_RATE_LIMIT_PER_MINUTE", 8), time.Minute)
@@ -203,4 +204,13 @@ func adminAuthRateKey(c fiber.Ctx) string {
 		tempSession = strings.TrimSpace(c.Cookies("admin_totp_setup"))
 	}
 	return "admin-auth:" + c.IP() + ":" + hashRateLimitSecret(email+"|"+tempSession)
+}
+
+func RateLimitSupport() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		if !supportLimiter.allow(c.IP()) {
+			return c.SendStatus(fiber.StatusTooManyRequests)
+		}
+		return c.Next()
+	}
 }

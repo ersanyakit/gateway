@@ -253,11 +253,17 @@ func TestDealerHomeLanguage(t *testing.T) {
 }
 
 func TestDealerPublicAuthRoutesRenderLaunchPath(t *testing.T) {
+	t.Setenv("OIDC_AUTHORITY", "")
+	t.Setenv("OIDC_ISSUER_URL", "https://issuer.example.test/realms/business")
+	t.Setenv("OIDC_CLIENT_ID", "merchant-client")
+	t.Setenv("OIDC_REDIRECT_URI", "https://gateway.example.test/auth/oidc/callback")
+	t.Setenv("OIDC_CLIENT_SECRET", "")
 	app := fiber.New(fiber.Config{Views: fiberhtml.New("../../views", ".html")})
 	app.Get("/", HandleDealerHome())
 	app.Get("/merchant/login", HandleDealerLogin())
 	app.Get("/merchant/register", HandleDealerRegister())
 	app.Get("/merchant/onboarding", HandleDealerOnboarding())
+	app.Get("/admin/login", HandleAdminLogin())
 
 	for _, tc := range []struct {
 		name  string
@@ -270,6 +276,7 @@ func TestDealerPublicAuthRoutesRenderLaunchPath(t *testing.T) {
 			wants: []string{
 				"Gateway Checkout",
 				"Create payment link",
+				`href="/auth/oidc/login"`,
 				`href="/merchant/register"`,
 				`href="/merchant/login"`,
 				`href="/swagger/index.html"`,
@@ -281,8 +288,14 @@ func TestDealerPublicAuthRoutesRenderLaunchPath(t *testing.T) {
 			wants: []string{
 				"Üye işyeri girişi",
 				`href="/auth/oidc/login"`,
+				`class="auth-divider"`,
 				`href="/merchant/register"`,
 			},
+		},
+		{
+			name:  "admin login",
+			path:  "/admin/login",
+			wants: []string{`href="/admin/auth/oidc/login"`, `action="/admin/login"`},
 		},
 		{
 			name: "merchant register",
@@ -327,43 +340,160 @@ func TestDealerPublicAuthRoutesRenderLaunchPath(t *testing.T) {
 	}
 }
 
-func TestDealerOIDCMissingConfigRendersRecoveryWithoutSecrets(t *testing.T) {
-	t.Setenv("OIDC_AUTHORITY", "")
-	t.Setenv("OIDC_AUTH_URL", "")
+func TestOIDCLoginSettings(t *testing.T) {
+	const issuer = "https://issuer.example.test/realms/business"
+	const callback = "http://localhost:3000/auth/oidc/callback?tenant=1"
 	t.Setenv("OIDC_ISSUER_URL", "")
-	t.Setenv("OIDC_CLIENT_ID", "")
-	t.Setenv("OIDC_REDIRECT_URI", "")
-	t.Setenv("OIDC_CLIENT_SECRET", "super-secret-client-value")
+	t.Setenv("OIDC_CLIENT_SECRET", "")
+	for _, tc := range []struct {
+		name, authority, clientID, redirect string
+		valid                               bool
+	}{
+		{"valid with paths", issuer, "gateway", callback, true},
+		{"missing issuer", "  ", "gateway", callback, false},
+		{"missing client", issuer, "  ", callback, false},
+		{"missing callback", issuer, "gateway", "", false},
+		{"invalid scheme", "ftp://issuer.example.test", "gateway", callback, false},
+		{"missing host", "https://:443", "gateway", callback, false},
+		{"relative callback", issuer, "gateway", "/auth/oidc/callback", false},
+		{"malformed callback", issuer, "gateway", "https://gateway.example.test:bad/callback", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("OIDC_AUTHORITY", tc.authority)
+			t.Setenv("OIDC_CLIENT_ID", tc.clientID)
+			t.Setenv("OIDC_REDIRECT_URI", tc.redirect)
+			got, ok := configuredOIDCLogin()
+			if ok != tc.valid {
+				t.Fatalf("configured = %v, want %v", ok, tc.valid)
+			}
+			if ok && (got.authority != issuer || got.redirectURI != callback) {
+				t.Fatal("OIDC issuer or callback path changed")
+			}
+		})
+	}
+}
 
-	app := fiber.New(fiber.Config{Views: fiberhtml.New("../../views", ".html")})
+func TestDealerOIDCConfiguredRedirectUsesProviderDiscovery(t *testing.T) {
+	const realm = "/realms/business"
+	const callback = "http://localhost:3000/auth/oidc/callback?tenant=1"
+	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != realm+"/.well-known/openid-configuration" {
+			http.NotFound(w, r)
+			return
+		}
+		base := "http://" + r.Host + realm
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"issuer":                 base,
+			"authorization_endpoint": base + "/authorize",
+			"token_endpoint":         base + "/token",
+		})
+	}))
+	defer issuer.Close()
+	t.Setenv("OIDC_AUTHORITY", issuer.URL+realm)
+	t.Setenv("OIDC_CLIENT_ID", "mock-client")
+	t.Setenv("OIDC_CLIENT_SECRET", "")
+	t.Setenv("OIDC_REDIRECT_URI", callback)
+	t.Setenv("OIDC_PROMPT", "")
+	t.Setenv("OIDC_SCOPES", "")
+	t.Setenv("DEALER_SESSION_SECRET", "mock-session-key")
+
+	app := fiber.New()
 	app.Get("/auth/oidc/login", HandleOIDCLogin())
-
 	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/auth/oidc/login", nil))
-	if err != nil {
-		t.Fatalf("oidc missing request failed: %v", err)
-	}
-	if resp.StatusCode != fiber.StatusNotImplemented {
-		t.Fatalf("oidc missing status = %d, want %d", resp.StatusCode, fiber.StatusNotImplemented)
-	}
-	bodyBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := string(bodyBytes)
-	for _, want := range []string{
-		"OIDC ayarı eksik",
-		"OIDC_AUTHORITY/OIDC_AUTH_URL",
-		"OIDC_CLIENT_ID",
-		"OIDC_REDIRECT_URI",
-		`href="/merchant/login"`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("oidc missing body missing %q", want)
+	defer resp.Body.Close()
+	location, err := resp.Location()
+	if err != nil || resp.StatusCode != http.StatusSeeOther || location.Path != realm+"/authorize" {
+		t.Fatalf("expected a provider redirect, status %d, err %v", resp.StatusCode, err)
+	}
+	query := location.Query()
+	if query.Get("redirect_uri") != callback || query.Get("client_id") != "mock-client" ||
+		query.Get("state") == "" || query.Get("nonce") == "" {
+		t.Fatal("OIDC authorization parameters incomplete")
+	}
+}
+
+func TestDealerOIDCUnavailableKeepsPasswordLogin(t *testing.T) {
+	t.Setenv("OIDC_AUTHORITY", "")
+	t.Setenv("OIDC_ISSUER_URL", "")
+	t.Setenv("OIDC_CLIENT_ID", "mock-client")
+	t.Setenv("OIDC_REDIRECT_URI", "http://localhost:3000/auth/oidc/callback")
+	t.Setenv("OIDC_CLIENT_SECRET", "mock-secret")
+	t.Setenv("OIDC_PROVIDER_NAME", "Mock Identity")
+	app := fiber.New(fiber.Config{Views: fiberhtml.New("../../views", ".html")})
+	app.Get("/", HandleDealerHome())
+	app.Get("/merchant/login", HandleDealerLogin())
+	app.Get("/admin/login", HandleAdminLogin())
+	app.Get("/auth/oidc/login", HandleOIDCLogin())
+	app.Get("/admin/auth/oidc/login", HandleAdminOIDCLogin())
+
+	for _, path := range []string{"/", "/merchant/login", "/admin/login"} {
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != http.StatusOK || !strings.Contains(string(b), `autocomplete="current-password"`) {
+			t.Fatalf("%s password form unavailable, status %d, err %v", path, resp.StatusCode, err)
+		}
+		for _, unexpected := range []string{"/auth/oidc/login", "Mock Identity", "auth-divider", ">veya</span>"} {
+			if strings.Contains(string(b), unexpected) {
+				t.Fatalf("%s offers unconfigured sign-in method: %q", path, unexpected)
+			}
 		}
 	}
-	assertNoDealerPublicAuthSecretLeak(t, "oidc missing", body)
-	if strings.Contains(body, "super-secret-client-value") {
-		t.Fatal("oidc missing page leaked OIDC client secret value")
+
+	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "provider-private-diagnostic", http.StatusServiceUnavailable)
+	}))
+	defer issuer.Close()
+	for _, tc := range []struct{ name, authority string }{
+		{"missing", ""}, {"malformed", "invalid"}, {"discovery failed", issuer.URL},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("OIDC_AUTHORITY", tc.authority)
+			for _, route := range []struct{ start, login string }{
+				{"/auth/oidc/login", "/merchant/login"},
+				{"/admin/auth/oidc/login", "/admin/login"},
+			} {
+				resp, err := app.Test(httptest.NewRequest(http.MethodGet, route.start, nil))
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp.Body.Close()
+				if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != route.login {
+					t.Fatalf("%s did not return to %s, status %d", route.start, route.login, resp.StatusCode)
+				}
+				req := httptest.NewRequest(http.MethodGet, route.login, nil)
+				for _, cookie := range resp.Cookies() {
+					if cookie.Name != flashErrorCookie || flashCookieValue(cookie.Value) != oidcUnavailableMessage {
+						t.Fatalf("%s set unexpected cookie %q or message", route.start, cookie.Name)
+					}
+					req.AddCookie(cookie)
+				}
+				page, err := app.Test(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				b, err := io.ReadAll(page.Body)
+				page.Body.Close()
+				body := string(b)
+				if err != nil || page.StatusCode != http.StatusOK || !strings.Contains(body, oidcUnavailableMessage) ||
+					strings.Count(body, `action="`+route.login+`"`) != 1 {
+					t.Fatalf("%s did not render a single usable recovery form", route.login)
+				}
+				assertNoDealerPublicAuthSecretLeak(t, route.login, body)
+				for _, unexpected := range []string{"OIDC_", "mock-secret", "provider-private-diagnostic", issuer.URL} {
+					if strings.Contains(body, unexpected) {
+						t.Fatalf("%s exposed configuration or provider diagnostics", route.login)
+					}
+				}
+			}
+		})
 	}
 }
 
@@ -1479,7 +1609,8 @@ func TestMerchantDashboardOverviewMoneyStateEvidenceContract(t *testing.T) {
 		`{{if or (eq .ActivePanel "") (eq .ActivePanel "overview")}}`,
 		`class="merchant-dashboard-overview grid"`,
 		`href="{{.DashboardURL}}"{{if or (eq .ActivePanel "") (eq .ActivePanel "overview")}} aria-current="page"{{end}}`,
-		`class="merchant-sidebar-intro"`,
+		`{{template "dealer/partials/tree_header" .}}`,
+		`class="tree-branch"`,
 		`class="merchant-nav-sections"`,
 		`class="merchant-nav-group merchant-nav-group-utility"`,
 		`class="merchant-dashboard-header"`,

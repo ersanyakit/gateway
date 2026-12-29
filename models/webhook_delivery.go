@@ -15,7 +15,7 @@ const (
 )
 
 type WebhookDelivery struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	MerchantID    uuid.UUID  `gorm:"type:uuid;not null;index" json:"merchant_id"`
 	DomainID      uuid.UUID  `gorm:"type:uuid;not null;index" json:"domain_id"`
@@ -55,7 +55,7 @@ type WebhookDelivery struct {
 }
 
 type WebhookResourceSequence struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	MerchantID   uuid.UUID `gorm:"type:uuid;not null;index" json:"merchant_id"`
 	DomainID     uuid.UUID `gorm:"type:uuid;not null;index:ux_webhook_resource_sequence,unique" json:"domain_id"`

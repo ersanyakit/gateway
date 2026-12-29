@@ -29,48 +29,62 @@
       <span class="admin-activity-spacer"></span>
       <span class="admin-activity-dot"></span>
     </div>
-    <aside class="admin-sidebar" aria-label="Admin menüsü">
-      <div class="admin-sidebar-head">
-        <p class="admin-sidebar-title">Admin menü</p>
-        <span class="admin-sidebar-current">{{.AdminPanel}}</span>
-      </div>
-      <nav class="admin-nav-list">
-        <div class="admin-nav-group">
-          <p class="admin-nav-group-title">Genel</p>
-          <a class="admin-nav-link" href="{{.AdminOverviewURL}}" aria-selected="{{if eq .AdminPanel "overview"}}true{{else}}false{{end}}"><span>Overview</span><span class="admin-nav-dot"></span></a>
-          <a class="admin-nav-link" href="{{.AdminMerchantsURL}}" aria-selected="{{if or (eq .AdminPanel "merchants") (eq .AdminPanel "merchant-detail")}}true{{else}}false{{end}}"><span>Üye işyerleri</span><span class="admin-nav-dot"></span></a>
-          <a class="admin-nav-link" href="{{.AdminPaymentsURL}}" aria-selected="{{if eq .AdminPanel "payments"}}true{{else}}false{{end}}"><span>Payments</span><span class="admin-nav-dot"></span></a>
-          <a class="admin-nav-link" href="{{.AdminLinksURL}}" aria-selected="{{if eq .AdminPanel "links"}}true{{else}}false{{end}}"><span>Pay Links</span><span class="admin-nav-dot"></span></a>
-        </div>
-        <div class="admin-nav-group">
-	          <p class="admin-nav-group-title">Para Akışı</p>
-	          <a class="admin-nav-link" href="{{.AdminVaultURL}}" aria-selected="{{if eq .AdminPanel "vault"}}true{{else}}false{{end}}"><span>Vault</span><span class="admin-nav-dot"></span></a>
-	          <a class="admin-nav-link" href="{{.AdminAssetsURL}}" aria-selected="{{if eq .AdminPanel "assets"}}true{{else}}false{{end}}"><span>Assets</span><span class="admin-nav-dot"></span></a>
-	          <a class="admin-nav-link" href="{{.AdminDepositsURL}}" aria-selected="{{if eq .AdminPanel "deposits"}}true{{else}}false{{end}}"><span>Deposits</span><span class="admin-nav-dot"></span></a>
-          <a class="admin-nav-link" href="{{.AdminWithdrawalsURL}}" aria-selected="{{if eq .AdminPanel "withdrawals"}}true{{else}}false{{end}}"><span>Withdrawals</span><span class="admin-nav-dot"></span></a>
-          <a class="admin-nav-link" href="{{.AdminRefundsURL}}" aria-selected="{{if eq .AdminPanel "refunds"}}true{{else}}false{{end}}"><span>Refunds</span><span class="admin-nav-dot"></span></a>
-          <a class="admin-nav-link" href="{{.AdminSweepURL}}" aria-selected="{{if eq .AdminPanel "sweep"}}true{{else}}false{{end}}"><span>Sweep</span><span class="admin-nav-dot"></span></a>
-          <a class="admin-nav-link" href="{{.AdminRecoverURL}}" aria-selected="{{if eq .AdminPanel "recover"}}true{{else}}false{{end}}"><span>Recover Funds</span><span class="admin-nav-dot"></span></a>
-        </div>
-        <div class="admin-nav-group">
-          <p class="admin-nav-group-title">Testler</p>
-          <a class="admin-nav-link" href="{{.AdminTestsURL}}" aria-selected="{{if eq .AdminPanel "tests"}}true{{else}}false{{end}}"><span>Test Menüsü</span><span class="admin-nav-dot"></span></a>
-          <a class="admin-nav-link" href="{{.AdminTestDepositURL}}" aria-selected="{{if eq .AdminPanel "test-deposit"}}true{{else}}false{{end}}"><span>Test Deposit</span><span class="admin-nav-dot"></span></a>
-        </div>
-        <div class="admin-nav-group">
-          <p class="admin-nav-group-title">Sistem</p>
-          <a class="admin-nav-link" href="{{.AdminWalletsURL}}" aria-selected="{{if eq .AdminPanel "wallets"}}true{{else}}false{{end}}"><span>Wallets</span><span class="admin-nav-dot"></span></a>
-          <a class="admin-nav-link" href="{{.AdminActivityURL}}" aria-selected="{{if eq .AdminPanel "activity"}}true{{else}}false{{end}}"><span>Activity</span><span class="admin-nav-dot"></span></a>
-          <a class="admin-nav-link" href="{{.AdminWebhooksURL}}" aria-selected="{{if eq .AdminPanel "webhooks"}}true{{else}}false{{end}}"><span>Webhooks</span><span class="admin-nav-dot"></span></a>
-          <a class="admin-nav-link" href="{{.AdminReconciliationURL}}" aria-selected="{{if eq .AdminPanel "reconciliation"}}true{{else}}false{{end}}"><span>Reconciliation</span><span class="admin-nav-dot"></span></a>
-          <a class="admin-nav-link" href="{{.AdminReadinessURL}}" aria-selected="{{if eq .AdminPanel "readiness"}}true{{else}}false{{end}}"><span>Readiness</span><span class="admin-nav-dot"></span></a>
-          <a class="admin-nav-link" href="{{.AdminMetricsURL}}" aria-selected="{{if eq .AdminPanel "metrics"}}true{{else}}false{{end}}"><span>Metrics</span><span class="admin-nav-dot"></span></a>
-          <a class="admin-nav-link" href="{{.AdminProviderHealthURL}}" aria-selected="{{if eq .AdminPanel "provider-health"}}true{{else}}false{{end}}"><span>Provider Health</span><span class="admin-nav-dot"></span></a>
-          <a class="admin-nav-link" href="{{.AdminNetworksURL}}" aria-selected="{{if eq .AdminPanel "networks"}}true{{else}}false{{end}}"><span>Network Modları</span><span class="admin-nav-dot"></span></a>
-          <a class="admin-nav-link" href="{{.AdminRescanURL}}" aria-selected="{{if eq .AdminPanel "rescan"}}true{{else}}false{{end}}"><span>Rescan</span><span class="admin-nav-dot"></span></a>
-          <a class="admin-nav-link" href="/admin/admins" aria-selected="{{if eq .AdminPanel "admins"}}true{{else}}false{{end}}"><span>Adminler</span><span class="admin-nav-dot"></span></a>
-          <a class="admin-nav-link" href="{{.AdminSecurityURL}}" aria-selected="{{if eq .AdminPanel "security"}}true{{else}}false{{end}}"><span>Güvenlik</span><span class="admin-nav-dot"></span></a>
-        </div>
+    <aside class="panel-tree admin-tree" aria-label="Yönetim menüsü">
+      {{template "dealer/partials/tree_header" .}}
+      <nav class="tree-body" id="panel-tree-links" aria-label="Yönetim bölümleri">
+        <a class="tree-item" href="{{.AdminOverviewURL}}" {{if eq .AdminPanel "overview"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/get-started.avif"><span>Genel Bakış</span></a>
+        <details class="tree-branch"{{if or (or (eq .AdminPanel "merchants") (eq .AdminPanel "merchant-detail")) (eq .AdminPanel "payments") (eq .AdminPanel "links")}} open{{end}}>
+          <summary><img width="30" height="30" alt="" src="/assets/illustrations/payment-link.avif">İşletmeler</summary>
+          <div class="tree-children">
+            <a class="tree-item" href="{{.AdminMerchantsURL}}" {{if or (eq .AdminPanel "merchants") (eq .AdminPanel "merchant-detail")}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/merchant-login.avif"><span>Üye işyerleri</span></a>
+            <a class="tree-item" href="{{.AdminPaymentsURL}}" {{if eq .AdminPanel "payments"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/scan.avif"><span>Payments</span></a>
+            <a class="tree-item" href="{{.AdminLinksURL}}" {{if eq .AdminPanel "links"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/payment-link.avif"><span>Pay Links</span></a>
+          </div>
+        </details>
+        <details class="tree-branch"{{if or (eq .AdminPanel "vault") (eq .AdminPanel "assets") (eq .AdminPanel "deposits") (eq .AdminPanel "withdrawals") (eq .AdminPanel "refunds") (eq .AdminPanel "sweep") (eq .AdminPanel "recover")}} open{{end}}>
+          <summary><img width="30" height="30" alt="" src="/assets/illustrations/wallet.avif">Para Akışı</summary>
+          <div class="tree-children">
+            <a class="tree-item" href="{{.AdminVaultURL}}" {{if eq .AdminPanel "vault"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/vault.avif"><span>Vault</span></a>
+            <a class="tree-item" href="{{.AdminAssetsURL}}" {{if eq .AdminPanel "assets"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/networks.avif"><span>Assets</span></a>
+            <a class="tree-item" href="{{.AdminDepositsURL}}" {{if eq .AdminPanel "deposits"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/wallet.avif"><span>Deposits</span></a>
+            <a class="tree-item" href="{{.AdminWithdrawalsURL}}" {{if eq .AdminPanel "withdrawals"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/payment-link.avif"><span>Withdrawals</span></a>
+            <a class="tree-item" href="{{.AdminRefundsURL}}" {{if eq .AdminPanel "refunds"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/confirmations.avif"><span>Refunds</span></a>
+            <a class="tree-item" href="{{.AdminSweepURL}}" {{if eq .AdminPanel "sweep"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/scan.avif"><span>Sweep</span></a>
+            <a class="tree-item" href="{{.AdminRecoverURL}}" {{if eq .AdminPanel "recover"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/vault.avif"><span>Recover Funds</span></a>
+          </div>
+        </details>
+        <details class="tree-branch"{{if or (eq .AdminPanel "tests") (eq .AdminPanel "test-deposit")}} open{{end}}>
+          <summary><img width="30" height="30" alt="" src="/assets/illustrations/scan.avif">Testler</summary>
+          <div class="tree-children">
+            <a class="tree-item" href="{{.AdminTestsURL}}" {{if eq .AdminPanel "tests"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/get-started.avif"><span>Test Menüsü</span></a>
+            <a class="tree-item" href="{{.AdminTestDepositURL}}" {{if eq .AdminPanel "test-deposit"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/scan.avif"><span>Test Deposit</span></a>
+          </div>
+        </details>
+        <details class="tree-branch"{{if or (eq .AdminPanel "wallets") (eq .AdminPanel "activity") (eq .AdminPanel "webhooks") (eq .AdminPanel "reconciliation") (eq .AdminPanel "readiness") (eq .AdminPanel "metrics") (eq .AdminPanel "provider-health") (eq .AdminPanel "networks") (eq .AdminPanel "rescan")}} open{{end}}>
+          <summary><img width="30" height="30" alt="" src="/assets/illustrations/webhook.avif">Sistem</summary>
+          <div class="tree-children">
+            <a class="tree-item" href="{{.AdminWalletsURL}}" {{if eq .AdminPanel "wallets"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/wallet.avif"><span>Wallets</span></a>
+            <a class="tree-item" href="{{.AdminActivityURL}}" {{if eq .AdminPanel "activity"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/confirmations.avif"><span>Activity</span></a>
+            <a class="tree-item" href="{{.AdminWebhooksURL}}" {{if eq .AdminPanel "webhooks"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/webhook.avif"><span>Webhooks</span></a>
+            <a class="tree-item" href="{{.AdminReconciliationURL}}" {{if eq .AdminPanel "reconciliation"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/vault.avif"><span>Reconciliation</span></a>
+            <a class="tree-item" href="{{.AdminReadinessURL}}" {{if eq .AdminPanel "readiness"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/get-started.avif"><span>Readiness</span></a>
+            <a class="tree-item" href="{{.AdminMetricsURL}}" {{if eq .AdminPanel "metrics"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/confirmations.avif"><span>Metrics</span></a>
+            <a class="tree-item" href="{{.AdminProviderHealthURL}}" {{if eq .AdminPanel "provider-health"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/webhook.avif"><span>Provider Health</span></a>
+            <a class="tree-item" href="{{.AdminNetworksURL}}" {{if eq .AdminPanel "networks"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/networks.avif"><span>Network Modları</span></a>
+            <a class="tree-item" href="{{.AdminRescanURL}}" {{if eq .AdminPanel "rescan"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/scan.avif"><span>Rescan</span></a>
+          </div>
+        </details>
+        <details class="tree-branch"{{if or (eq .AdminPanel "admins") (eq .AdminPanel "security") (eq .AdminPanel "support")}} open{{end}}>
+          <summary><img width="30" height="30" alt="" src="/assets/illustrations/vault.avif">Yönetim</summary>
+          <div class="tree-children">
+            {{if or (eq .AdminRole "owner") (eq .AdminRole "operator")}}
+            <a class="tree-item" href="/admin/support"{{if eq .AdminPanel "support"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/support.avif"><span>Destek talepleri</span></a>
+            {{end}}
+            <a class="tree-item" href="/admin/admins" {{if eq .AdminPanel "admins"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/merchant-login.avif"><span>Adminler</span></a>
+            <a class="tree-item" href="{{.AdminSecurityURL}}" {{if eq .AdminPanel "security"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/vault.avif"><span>Güvenlik</span></a>
+          </div>
+        </details>
+        <p class="tree-empty" role="status" hidden>Sonuç bulunamadı.</p>
       </nav>
     </aside>
     <div class="admin-main" data-panel="{{.AdminPanel}}">

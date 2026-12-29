@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -28,7 +27,7 @@ type velocityFixture struct {
 func newVelocityFixture(t *testing.T) velocityFixture {
 	t.Helper()
 	clearOutboundPolicyTestEnv(t)
-	db := testdb.Open(t, os.Getenv("TEST_DATABASE_URL"))
+	db := testdb.Open(t)
 	if err := db.AutoMigrate(
 		&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.PaymentSession{},
 		&models.WithdrawalRequest{}, &models.Refund{}, &models.OutboundPolicySetting{},

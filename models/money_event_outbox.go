@@ -1,9 +1,13 @@
 package models
 
 import (
+	"encoding/json"
+	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 const (
@@ -15,7 +19,7 @@ const (
 )
 
 type MoneyEventOutbox struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	EventID      string `gorm:"size:256;not null;uniqueIndex:ux_money_event_outboxes_event_id" json:"event_id"`
 	EventType    string `gorm:"size:120;not null;index" json:"event_type"`
@@ -29,7 +33,7 @@ type MoneyEventOutbox struct {
 	DomainID   uuid.UUID `gorm:"type:uuid;not null;index;uniqueIndex:ux_money_event_outboxes_idempotency_scope,priority:2;index:idx_money_event_outbox_aggregate_sequence,priority:2;uniqueIndex:ux_money_event_outbox_aggregate_sequence,priority:2,where:sequence > 0" json:"domain_id"`
 
 	IdempotencyKey string `gorm:"size:256;not null;uniqueIndex:ux_money_event_outboxes_idempotency_scope,priority:3" json:"idempotency_key"`
-	PayloadJSON    string `gorm:"type:jsonb;not null;check:money_event_outboxes_payload_object_check,jsonb_typeof(payload_json) = 'object'" json:"payload_json"`
+	PayloadJSON    string `gorm:"type:json;not null;check:money_event_outboxes_payload_object_check,CAST(payload_json AS TEXT) LIKE '{%}'" json:"payload_json"`
 
 	Status   string `gorm:"size:32;not null;index" json:"status"`
 	Attempts uint   `gorm:"not null;default:0" json:"attempts"`
@@ -40,4 +44,13 @@ type MoneyEventOutbox struct {
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (event *MoneyEventOutbox) BeforeCreate(*gorm.DB) error {
+	payload := strings.TrimSpace(event.PayloadJSON)
+	if !strings.HasPrefix(payload, "{") || !json.Valid([]byte(payload)) {
+		return errors.New("outbox payload must be a JSON object")
+	}
+	event.PayloadJSON = payload
+	return ensureUUID(&event.ID)
 }

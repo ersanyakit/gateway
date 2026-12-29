@@ -13,7 +13,7 @@ const (
 )
 
 type IdempotencyKey struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	DomainID   uuid.UUID `gorm:"type:uuid;not null;index:ux_idempotency_scope,unique" json:"domain_id"`
 	MerchantID uuid.UUID `gorm:"type:uuid;not null;index" json:"merchant_id"`

@@ -34,7 +34,7 @@ func TestWithdrawalWalletBusyErrorIsComparable(t *testing.T) {
 }
 
 func TestWithdrawalRequestRepoCreateWithHoldRequiresLedger(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.WithdrawalRequest{}); err != nil {
 		t.Fatalf("automigrate withdrawal requests: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestWithdrawalRequestRepoCreateWithHoldRequiresLedger(t *testing.T) {
 }
 
 func TestWithdrawalRequestRepoCreateRecoverWithHoldReleasesSweepLockedBalance(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.WithdrawalRequest{}, &models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate recovery withdrawal tables: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestWithdrawalRequestRepoCreateRecoverWithHoldReleasesSweepLockedBalance(t 
 }
 
 func TestWithdrawalRequestRepoSumActiveAmountRawByMerchantSince(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.WithdrawalRequest{}); err != nil {
 		t.Fatalf("automigrate withdrawal request tables: %v", err)
 	}
@@ -141,7 +141,7 @@ func TestWithdrawalRequestRepoSumActiveAmountRawByMerchantSince(t *testing.T) {
 }
 
 func TestWithdrawalRequestRepoApproveRequiresExistingHoldBeforeTransfer(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.WithdrawalRequest{}, &models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate withdrawal hold tables: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestWithdrawalRequestRepoApproveRequiresExistingHoldBeforeTransfer(t *testi
 }
 
 func TestWithdrawalRequestRepoApproveTransferFailureReleasesPreBroadcastHold(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.WithdrawalRequest{}, &models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate withdrawal hold tables: %v", err)
 	}
@@ -234,7 +234,7 @@ func TestWithdrawalRequestRepoApproveTransferFailureReleasesPreBroadcastHold(t *
 }
 
 func TestWithdrawalRequestRepoApproveBroadcastUncertainPreservesProcessingHold(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.WithdrawalRequest{}, &models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate withdrawal hold tables: %v", err)
 	}
@@ -293,7 +293,7 @@ func TestOutboundTransferFailureBroadcastUncertainClassifier(t *testing.T) {
 }
 
 func TestWithdrawalRequestRepoRecordBroadcastRequiresHashAndKeepsProcessing(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.WithdrawalRequest{}); err != nil {
 		t.Fatalf("automigrate withdrawal tables: %v", err)
 	}
@@ -332,7 +332,7 @@ func TestWithdrawalRequestRepoRecordBroadcastRequiresHashAndKeepsProcessing(t *t
 }
 
 func TestWithdrawalRequestRepoApproveStopsAtBroadcastAndFinalizesLater(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.WithdrawalRequest{}, &models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate withdrawal lifecycle tables: %v", err)
 	}
@@ -392,7 +392,7 @@ func TestWithdrawalRequestRepoApproveStopsAtBroadcastAndFinalizesLater(t *testin
 }
 
 func TestWithdrawalRequestRepoMarkFailedPreservesHoldAfterBroadcast(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.WithdrawalRequest{}, &models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate withdrawal hold tables: %v", err)
 	}
@@ -433,7 +433,7 @@ func TestWithdrawalRequestRepoMarkFailedPreservesHoldAfterBroadcast(t *testing.T
 }
 
 func TestWithdrawalRequestRepoRecordBroadcastRequiresTxHashAndStoresTimestamp(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.WithdrawalRequest{}); err != nil {
 		t.Fatalf("automigrate withdrawal tables: %v", err)
 	}
@@ -474,7 +474,7 @@ func TestWithdrawalRequestRepoRecordBroadcastRequiresTxHashAndStoresTimestamp(t 
 }
 
 func TestWithdrawalLifecycleTransitionsRecordAtomicOutboxEvents(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.WithdrawalRequest{}, &models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate payout lifecycle tables: %v", err)
 	}
@@ -551,12 +551,12 @@ func TestWithdrawalLifecycleTransitionsRecordAtomicOutboxEvents(t *testing.T) {
 	if finalizedPayload["status"] != models.WithdrawalStatusFinalized || finalizedPayload["tx_hash"] != "0xbroadcast" {
 		t.Fatalf("finalized payout payload = %#v", finalizedPayload)
 	}
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", rejected.ID.String()+":"+constants.WebhookEventPayoutRejectedV1), 1)
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", failed.ID.String()+":"+constants.WebhookEventPayoutFailedV1), 1)
+	requireRecordCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", rejected.ID.String()+":"+constants.WebhookEventPayoutRejectedV1), 1)
+	requireRecordCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", failed.ID.String()+":"+constants.WebhookEventPayoutFailedV1), 1)
 }
 
 func TestWithdrawalBroadcastRollsBackWhenLifecycleOutboxInsertFails(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.WithdrawalRequest{}); err != nil {
 		t.Fatal(err)
 	}
@@ -584,7 +584,7 @@ func TestWithdrawalBroadcastRollsBackWhenLifecycleOutboxInsertFails(t *testing.T
 	if after.TxHash != "" || after.BroadcastedAt != nil || after.ReviewedAt != nil || after.Status != models.WithdrawalStatusProcessing {
 		t.Fatalf("payout transition did not roll back: %#v", after)
 	}
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("aggregate_id", request.ID.String()), 0)
+	requireRecordCount(t, db, &models.MoneyEventOutbox{}, eq("aggregate_id", request.ID.String()), 0)
 }
 
 func seedWithdrawalOwner(t *testing.T, db *gorm.DB) (uuid.UUID, uuid.UUID, uuid.UUID) {

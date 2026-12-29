@@ -21,7 +21,7 @@ func registrationParams(t *testing.T, email, repeated string) types.MerchantPara
 }
 
 func TestConcurrentMerchantRegistrationNormalizesBeforeInsert(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}); err != nil {
 		t.Fatal(err)
 	}
@@ -48,14 +48,14 @@ func TestConcurrentMerchantRegistrationNormalizesBeforeInsert(t *testing.T) {
 	if created.Load() != 1 {
 		t.Fatalf("created %d accounts", created.Load())
 	}
-	requirePostgresCount(t, db, &models.Merchant{}, eq("email", canonical), 1)
+	requireRecordCount(t, db, &models.Merchant{}, eq("email", canonical), 1)
 	if _, err := repo.Create(registrationParams(t, "other@example.com", canonical)); err == nil {
 		t.Fatal("accepted different confirmation email")
 	}
 }
 
 func TestMerchantRegistrationPreservesInactiveAndSoftDeleteRules(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}); err != nil {
 		t.Fatal(err)
 	}
@@ -89,5 +89,5 @@ func TestMerchantRegistrationPreservesInactiveAndSoftDeleteRules(t *testing.T) {
 	if err := repo.DeleteByEmail(params); !errors.Is(err, gorm.ErrDuplicatedKey) {
 		t.Fatalf("ambiguous deletion: %v", err)
 	}
-	requirePostgresCount(t, db, &models.Merchant{}, lowerEq("email", "legacy@example.com"), 2)
+	requireRecordCount(t, db, &models.Merchant{}, lowerEq("email", "legacy@example.com"), 2)
 }

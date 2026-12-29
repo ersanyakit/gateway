@@ -2337,14 +2337,8 @@ const docTemplate = `{
                 ],
                 "summary": "Start merchant OIDC login",
                 "responses": {
-                    "302": {
-                        "description": "Redirect to OIDC provider",
-                        "schema": {
-                            "type": "string"
-                        }
-                    },
-                    "501": {
-                        "description": "HTML page explaining missing OIDC configuration",
+                    "303": {
+                        "description": "Redirect to the OIDC provider or back to merchant login if unavailable",
                         "schema": {
                             "type": "string"
                         }

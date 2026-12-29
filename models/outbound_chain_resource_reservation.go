@@ -21,7 +21,7 @@ const (
 )
 
 type OutboundChainResourceReservation struct {
-	ID                    uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID                    uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 	OutboundTransactionID uuid.UUID `gorm:"type:uuid;not null;index" json:"outbound_transaction_id"`
 
 	ResourceType string `gorm:"size:32;not null;index:idx_outbound_resource_type_status,priority:1" json:"resource_type"`

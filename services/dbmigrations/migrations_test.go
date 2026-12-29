@@ -16,14 +16,16 @@ func TestMigrationArtifactsUseGORMModels(t *testing.T) {
 	if err != nil {
 		t.Fatalf("latest id: %v", err)
 	}
-	if latest != "202612290015_outbound_whitelist_address_case" {
-		t.Fatalf("latest id = %q, want whitelist address case migration", latest)
+	if latest != "202612300017_support_inbox" {
+		t.Fatalf("latest id = %q, want support inbox migration", latest)
 	}
 
 	artifacts := Artifacts()
 	for id, expected := range map[string][]any{
-		canonicalBlockMoneyEventSequenceMigrationID: {&models.Block{}, &models.MoneyEventOutbox{}, &models.WebhookDelivery{}, &models.NetworkOperationalState{}},
-		latest: {&models.OutboundAddressWhitelist{}},
+		canonicalBlockMoneyEventSequenceMigrationID:    {&models.Block{}, &models.MoneyEventOutbox{}, &models.WebhookDelivery{}, &models.NetworkOperationalState{}},
+		"202612290015_outbound_whitelist_address_case": {&models.OutboundAddressWhitelist{}},
+		"202612300016_transaction_locks":               {&models.TransactionLock{}},
+		latest:                                         {&models.SupportRequest{}},
 	} {
 		modelTypes := map[reflect.Type]bool{}
 		for _, artifact := range artifacts {
@@ -84,7 +86,6 @@ func TestMigrationArtifactsValidatePreAutoMigrateSteps(t *testing.T) {
 	artifact := Artifacts()[len(Artifacts())-1]
 	artifact.PreAutoMigrate = []GORMStep{{
 		Name:           "missing_action",
-		Dialect:        "postgres",
 		RequiredTables: []string{"blocks"},
 	}}
 	if err := ValidateArtifacts([]Artifact{artifact}); err == nil {

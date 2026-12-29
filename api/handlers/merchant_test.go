@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -47,7 +46,7 @@ func postMerchantCommand(t *testing.T, app *fiber.App, path string, data map[str
 }
 
 func TestLegacyMerchantRegistrationAndLookups(t *testing.T) {
-	db := testdb.Open(t, os.Getenv("TEST_DATABASE_URL"))
+	db := testdb.Open(t)
 	if err := db.AutoMigrate(&models.Merchant{}); err != nil {
 		t.Fatal(err)
 	}

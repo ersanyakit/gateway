@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"errors"
-	"fmt"
 	"math"
 	"math/big"
 	"os"
@@ -338,8 +337,51 @@ func outboundPolicyAmount(raw string) (*big.Int, error) {
 	return value, nil
 }
 
-func outboundPolicyError(reason string) error {
-	return fmt.Errorf("%w: %s", errOutboundPolicyRejected, reason)
+// Only locally defined policy reasons and known business errors can be
+// shown to callers. An outer error can include database or provider details.
+type outboundRejection string
+
+func (e outboundRejection) Error() string {
+	return errOutboundPolicyRejected.Error() + ": " + string(e)
+}
+func (e outboundRejection) Unwrap() error { return errOutboundPolicyRejected }
+
+func outboundPolicyError(reason string) error { return outboundRejection(reason) }
+
+func transferErrorMessage(err error, fallback string) string {
+	var rejection outboundRejection
+	if errors.As(err, &rejection) {
+		return rejection.Error()
+	}
+	var unavailable *networkops.UnavailableError
+	if errors.As(err, &unavailable) {
+		return unavailable.Error()
+	}
+	for _, businessError := range []error{
+		repositories.ErrRefundLimitExceeded, repositories.ErrRefundPaymentInvalid,
+		repositories.ErrRefundAmountInvalid, repositories.ErrRefundDestination,
+		repositories.ErrInsufficientAvailableBalance, repositories.ErrLedgerReservationRequired,
+	} {
+		if errors.Is(err, businessError) {
+			return businessError.Error()
+		}
+	}
+	return fallback
+}
+
+// Stored errors may be old RPC responses. Keep the response field and use
+// the transfer state to explain whether a new payment would be premature.
+func transferStatusError(detail, status, txHash string) string {
+	if strings.TrimSpace(detail) == "" {
+		return ""
+	}
+	if status == models.WithdrawalStatusRejected {
+		return "transfer request rejected"
+	}
+	if status == models.WithdrawalStatusProcessing || strings.TrimSpace(txHash) != "" {
+		return "check the transaction status before requesting another transfer"
+	}
+	return "transfer could not be completed"
 }
 
 func outboundScopedEnvBool(bases []string, check outboundPolicyCheck) bool {
@@ -440,5 +482,5 @@ func logV1OutboundPolicyFailure(c fiber.Ctx, repo *repositories.ActivityLogRepo,
 	if err == nil {
 		return
 	}
-	logDealerActivity(c, repo, &domain.MerchantID, "api", domain.DomainURL, event, "failed", subjectType, subjectID, err.Error())
+	logDealerActivity(c, repo, &domain.MerchantID, "api", domain.DomainURL, event, "failed", subjectType, subjectID, transferErrorMessage(err, "could not verify transfer eligibility"))
 }

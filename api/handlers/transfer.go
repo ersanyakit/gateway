@@ -32,7 +32,7 @@ func HandleWithdraw(walletRepo *repositories.WalletRepo, chains *blockchain.Chai
 		if err := c.Bind().Body(&params); err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 				"success": false,
-				"error":   "Invalid JSON body: " + err.Error(),
+				"error":   "Invalid JSON body",
 			})
 		}
 
@@ -108,7 +108,7 @@ func HandleSweep(walletRepo *repositories.WalletRepo, chains *blockchain.ChainFa
 		if err := c.Bind().Body(&params); err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 				"success": false,
-				"error":   "Invalid JSON body: " + err.Error(),
+				"error":   "Invalid JSON body",
 			})
 		}
 

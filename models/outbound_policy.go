@@ -11,7 +11,7 @@ import (
 )
 
 type OutboundPolicySetting struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	MerchantID *uuid.UUID `gorm:"type:uuid;index" json:"merchant_id,omitempty"`
 	DomainID   *uuid.UUID `gorm:"type:uuid;index" json:"domain_id,omitempty"`
@@ -32,7 +32,7 @@ type OutboundPolicySetting struct {
 
 func (p *OutboundPolicySetting) BeforeCreate(tx *gorm.DB) error {
 	normalizeOutboundPolicySetting(p)
-	return nil
+	return ensureUUID(&p.ID)
 }
 
 func (p *OutboundPolicySetting) BeforeUpdate(tx *gorm.DB) error {
@@ -41,7 +41,7 @@ func (p *OutboundPolicySetting) BeforeUpdate(tx *gorm.DB) error {
 }
 
 type OutboundAddressWhitelist struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	MerchantID *uuid.UUID `gorm:"type:uuid;index" json:"merchant_id,omitempty"`
 	DomainID   *uuid.UUID `gorm:"type:uuid;index" json:"domain_id,omitempty"`
@@ -62,7 +62,7 @@ type OutboundAddressWhitelist struct {
 func (w *OutboundAddressWhitelist) BeforeCreate(tx *gorm.DB) error {
 	normalizeOutboundWhitelist(w)
 	w.CasePreserved = true
-	return nil
+	return ensureUUID(&w.ID)
 }
 
 func (w *OutboundAddressWhitelist) BeforeUpdate(tx *gorm.DB) error {

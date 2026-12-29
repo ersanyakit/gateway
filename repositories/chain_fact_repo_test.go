@@ -109,7 +109,7 @@ func TestBuildChainFactAllowsMempoolObservationWithoutBlock(t *testing.T) {
 }
 
 func TestChainFactRepoRecordTransactionKeepsOverlongMemoInRawMetadata(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.ChainFact{}); err != nil {
 		t.Fatalf("automigrate chain facts: %v", err)
 	}
@@ -140,10 +140,10 @@ func TestChainFactRepoRecordTransactionKeepsOverlongMemoInRawMetadata(t *testing
 	if raw["memo"] != longMemo {
 		t.Fatal("raw metadata must retain the full overlong memo")
 	}
-	requirePostgresCount(t, db, &models.ChainFact{}, eq("event_id", fact.EventID), 1)
+	requireRecordCount(t, db, &models.ChainFact{}, eq("event_id", fact.EventID), 1)
 }
 
-func TestBuildChainFactSanitizesNullByteMemoForPostgres(t *testing.T) {
+func TestBuildChainFactSanitizesNullByteMemoForStorage(t *testing.T) {
 	memo := "TRADE\x00\x00|1780735965119|AAAAAAAAAAA="
 	tx := chainFactTestTx(constants.Solana, "nul-memo-sig", "ix:0")
 	tx.Symbol = strPtr("SOL")
@@ -204,7 +204,7 @@ func TestPrepareChainFactSanitizesRawMetadataUnicodeNullEscapes(t *testing.T) {
 }
 
 func TestChainFactRepoRecordTransactionSanitizesNullByteMemo(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.ChainFact{}); err != nil {
 		t.Fatalf("automigrate chain facts: %v", err)
 	}
@@ -227,7 +227,7 @@ func TestChainFactRepoRecordTransactionSanitizesNullByteMemo(t *testing.T) {
 	if fact.Memo != "TRADE|1780735965119|AAAAAAAAAAA=" {
 		t.Fatalf("memo = %q, want sanitized memo", fact.Memo)
 	}
-	requirePostgresCount(t, db, &models.ChainFact{}, eq("event_id", fact.EventID), 1)
+	requireRecordCount(t, db, &models.ChainFact{}, eq("event_id", fact.EventID), 1)
 }
 
 func TestPrepareChainFactFallsBackToBoundedMetadataMemoKeys(t *testing.T) {
@@ -298,8 +298,8 @@ func TestBuildChainFactFromTransactionRejectsInvalidInput(t *testing.T) {
 	}
 }
 
-func TestChainFactRepoPostgresUpsertIdempotent(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+func TestChainFactRepoUpsertIdempotent(t *testing.T) {
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.ChainFact{}); err != nil {
 		t.Fatalf("automigrate chain facts: %v", err)
 	}
@@ -324,11 +324,11 @@ func TestChainFactRepoPostgresUpsertIdempotent(t *testing.T) {
 	if second.EventID != first.EventID || second.ID != first.ID {
 		t.Fatalf("duplicate returned %#v, want existing %#v", second, first)
 	}
-	requirePostgresCount(t, db, &models.ChainFact{}, eq("event_id", first.EventID), 1)
+	requireRecordCount(t, db, &models.ChainFact{}, eq("event_id", first.EventID), 1)
 }
 
-func TestChainFactRepoPostgresConcurrentRecordIsIdempotent(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+func TestChainFactRepoConcurrentRecordIsIdempotent(t *testing.T) {
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.ChainFact{}); err != nil {
 		t.Fatalf("automigrate chain facts: %v", err)
 	}
@@ -386,11 +386,11 @@ func TestChainFactRepoPostgresConcurrentRecordIsIdempotent(t *testing.T) {
 		t.Fatalf("created count = %d, want exactly one", created)
 	}
 	eventID := ChainFactEventID(constants.Ethereum, "0xconcurrent", "log:9")
-	requirePostgresCount(t, db, &models.ChainFact{}, eq("event_id", eventID), 1)
+	requireRecordCount(t, db, &models.ChainFact{}, eq("event_id", eventID), 1)
 }
 
 func TestChainFactRepoRecordOrUpdateAdvancesFinality(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.ChainFact{}); err != nil {
 		t.Fatalf("automigrate chain facts: %v", err)
 	}
@@ -430,11 +430,11 @@ func TestChainFactRepoRecordOrUpdateAdvancesFinality(t *testing.T) {
 	if second.ID != first.ID || second.Confirmations != 3 || second.ConfirmationsRequired != 2 || !second.Finalized {
 		t.Fatalf("updated fact = %#v, want same id with finalized 3/2", second)
 	}
-	requirePostgresCount(t, db, &models.ChainFact{}, eq("event_id", first.EventID), 1)
+	requireRecordCount(t, db, &models.ChainFact{}, eq("event_id", first.EventID), 1)
 }
 
 func TestChainFactRepoRecordOrUpdateUpgradesZeroAmountPayload(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.ChainFact{}); err != nil {
 		t.Fatalf("automigrate chain facts: %v", err)
 	}
@@ -476,11 +476,11 @@ func TestChainFactRepoRecordOrUpdateUpgradesZeroAmountPayload(t *testing.T) {
 		!second.Finalized {
 		t.Fatalf("upgraded fact = %#v, want same id with native transfer amount and finality", second)
 	}
-	requirePostgresCount(t, db, &models.ChainFact{}, eq("event_id", first.EventID), 1)
+	requireRecordCount(t, db, &models.ChainFact{}, eq("event_id", first.EventID), 1)
 }
 
 func TestChainFactRepoListForDepositProcessingSkipsIgnoredFactsAndKeepsLegacyRematch(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.ChainFact{}, &models.Deposit{}, &models.Wallet{}, &models.WalletAddressLookup{}, &models.MoneyEventOutbox{}, &models.MoneyEventInbox{}); err != nil {
 		t.Fatalf("automigrate deposit processing models: %v", err)
 	}
@@ -608,7 +608,7 @@ func TestChainFactRepoListForDepositProcessingSkipsIgnoredFactsAndKeepsLegacyRem
 }
 
 func TestChainFactRepoListForDepositProcessingPrioritizesOwnedWalletFacts(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.ChainFact{}, &models.Deposit{}, &models.Wallet{}, &models.WalletAddressLookup{}, &models.MoneyEventOutbox{}, &models.MoneyEventInbox{}); err != nil {
 		t.Fatalf("automigrate deposit processing models: %v", err)
 	}

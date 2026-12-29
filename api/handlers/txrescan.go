@@ -228,7 +228,7 @@ func txRescanErrorMessage(err error) string {
 	case errors.Is(err, context.Canceled):
 		return "Rescan tamamlanmadan iptal edildi. İşlemin tamamlandığı doğrulanamadı."
 	default:
-		return err.Error()
+		return "İşlem yeniden taranamadı. Lütfen daha sonra tekrar deneyin."
 	}
 }
 

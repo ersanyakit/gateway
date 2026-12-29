@@ -29,7 +29,6 @@ type Artifact struct {
 // repair and schema changes.
 type GORMStep struct {
 	Name           string
-	Dialect        string
 	RequiredTables []string
 	Apply          func(*gorm.DB) error `json:"-"`
 }
@@ -73,7 +72,7 @@ func Artifacts() []Artifact {
 			},
 			Summary:           "Registers ledger-owned balance projection schema for immutable ledger journal rebuilds.",
 			ForwardPlan:       "Forward-only additive GORM migration for ledger balance projections and ledger guard reconciliation.",
-			LockImpact:        "GORM creates the additive ledger balance projection table and indexes; ledger entry immutability trigger reconciliation runs through database.ApplyGORMMigrations.",
+			LockImpact:        "GORM creates the additive ledger balance projection table and indexes; ledger entry guard registration runs through database.ApplyGORMMigrations.",
 			Backfill:          "Run LedgerRepo.RebuildBalanceProjections after deployment to project active ledger balances from ledger_entries.",
 			Rollback:          "Rollback deploys prior readers and leaves the additive projection table in place, or drops it through an operator-approved GORM migration after readers no longer use it.",
 			VerificationQuery: "database.VerifySchema must report ledger balance projection indexes and ledger entry guards present.",
@@ -200,7 +199,7 @@ func Artifacts() []Artifact {
 			},
 			Summary:           "Allows multiple wallets without an optional Chiliz Spicy address while preserving uniqueness for populated addresses.",
 			ForwardPlan:       "Reconcile idx_wallets_chiliz_spicy_address as a transactional partial unique index restricted to non-empty addresses.",
-			LockImpact:        "The controlled migration rebuilds one small wallet index transactionally and briefly takes the PostgreSQL index/table locks required by DROP INDEX and CREATE UNIQUE INDEX.",
+			LockImpact:        "The controlled migration rebuilds one small wallet index transactionally and briefly locks the table during the index change.",
 			Backfill:          "No row backfill is required; existing empty values are excluded and existing non-empty values remain protected by uniqueness.",
 			Rollback:          "Rollback application code while leaving the partial unique index in place; restoring the stale full index is unsafe after multiple empty values exist.",
 			VerificationQuery: "database.VerifySchema must report idx_wallets_chiliz_spicy_address as unique with predicate chiliz_spicy_address <> ''.",
@@ -229,8 +228,8 @@ func Artifacts() []Artifact {
 			},
 			PreAutoMigrate:    canonicalBlockMoneyEventSequencePreflight(),
 			Summary:           "Adds durable aggregate ordering and immutable target snapshots to outbound delivery state, enforces exactly one canonical block per chain height, and gates affected networks until authoritative repair is acknowledged.",
-			ForwardPlan:       "In one PostgreSQL transaction, pause competing writers, safely create the network operational gate table when upgrading a partial legacy schema, set every chain with duplicate canonical heights to maintenance, rewind its checkpoint, deterministically mark duplicate canonical block rows and their unprocessed chain facts reorged, quarantine their deposit inbox work, add and backfill money_event_outboxes.sequence plus relay lease fencing, add webhook delivery target snapshot and lease-fencing columns, then create the aggregate sequence and partial canonical-height indexes before GORM reconciliation.",
-			LockImpact:        "The preflight takes SHARE ROW EXCLUSIVE locks on blocks, network_operational_states, money_event_outboxes, and webhook_deliveries and builds safety indexes; scanners and delivery workers must be paused and the migration must run in a low-write maintenance window.",
+			ForwardPlan:       "Pause competing writers. In one GORM transaction, safely create the network operational gate table when upgrading a partial legacy schema, set every chain with duplicate canonical heights to maintenance, rewind its checkpoint, deterministically mark duplicate canonical block rows and their unprocessed chain facts reorged, quarantine their deposit inbox work, add and backfill money_event_outboxes.sequence plus relay lease fencing, add webhook delivery target snapshot and lease-fencing columns, then create the aggregate sequence and partial canonical-height indexes before GORM reconciliation.",
+			LockImpact:        "Pause all writers for the duration of the migration, including scanners and delivery workers. The preflight reconciles legacy rows and rebuilds safety indexes.",
 			Backfill:          "Existing outbox rows receive deterministic positive sequences partitioned by merchant, domain, aggregate type and aggregate id in created_at/id order. Legacy webhook delivery transport mode is inferred from its persisted target URL and NATS subject is recovered from the domain when available. Chains with duplicate canonical heights are rewound 64 blocks before the earliest ambiguity; each is durably forced to maintenance with migration evidence before facts on discarded branches and their deposit inbox work are quarantined for authoritative scanner replay and money-state reconciliation.",
 			Rollback:          "Deploy prior code while leaving the additive sequence column, safety indexes, and migration-created maintenance gates in place. Never automatically reactivate an affected network; only a privileged operator may do so after replay, reconciliation, and evidence acknowledgement.",
 			VerificationQuery: "Verify every chain marked rollback_required has network_operational_states.mode = maintenance, updated_by = migration, and the migration replay/reconciliation/operator-acknowledgement reason; verify money_event_outboxes.sequence and lease_token, webhook delivery target snapshots and lease_token, no duplicate canonical height, no observed fact on a discarded branch, and all required safety indexes.",
@@ -246,6 +245,27 @@ func Artifacts() []Artifact {
 			Rollback:          "Keep the additional column and leave withdrawals disabled on affected chains until case-sensitive matching is restored.",
 			VerificationQuery: "database.VerifySchema checks the CasePreserved field. Historical rows must remain false until re-entered.",
 			Verify:            "Run go test -count=1 ./services/dbmigrations ./services/database ./repositories with TEST_DATABASE_URL set.",
+		},
+		{
+			ID:                "202612300016_transaction_locks",
+			Models:            []any{&models.TransactionLock{}},
+			Summary:           "Serialize writes for logical keys before the business row exists.",
+			ForwardPlan:       "Create transaction_locks with a keyed primary index using GORM.",
+			LockImpact:        "Pause all writers through the cutover. Older workers use a different locking mechanism.",
+			Backfill:          "No backfill. Rows are initialized on first use.",
+			Rollback:          "Stop writers before deploying the previous release. Leave the additive table in place.",
+			VerificationQuery: "Verify the lock key exists and is the primary key.",
+			Verify:            "Run the repository concurrency tests and database.VerifySchema.",
+		},
+		{
+			ID: "202612300017_support_inbox", Models: []any{&models.SupportRequest{}},
+			Summary:           "Store support and partner requests in a local inbox.",
+			ForwardPlan:       "Create the inbox with the GORM migrator.",
+			LockImpact:        "New table only.",
+			Backfill:          "Existing accounts require no changes.",
+			Rollback:          "Disable request submission and restrict access to the retained inbox.",
+			VerificationQuery: "Verify support_requests and its status and time index.",
+			Verify:            "Run support request submission and administrator authorization tests.",
 		},
 	}
 }
@@ -292,9 +312,6 @@ func ValidateArtifacts(artifacts []Artifact) error {
 		for stepIndex, step := range artifact.PreAutoMigrate {
 			if strings.TrimSpace(step.Name) == "" {
 				return fmt.Errorf("migration artifact %s pre-auto-migrate step %d has no name", artifact.ID, stepIndex)
-			}
-			if strings.TrimSpace(step.Dialect) == "" {
-				return fmt.Errorf("migration artifact %s pre-auto-migrate step %s has no dialect", artifact.ID, step.Name)
 			}
 			if len(step.RequiredTables) == 0 {
 				return fmt.Errorf("migration artifact %s pre-auto-migrate step %s has no required tables", artifact.ID, step.Name)
@@ -361,9 +378,6 @@ func prepareArtifacts(ctx context.Context, db *gorm.DB, artifacts []Artifact) er
 		}
 		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			for _, step := range artifact.PreAutoMigrate {
-				if tx.Dialector == nil || tx.Dialector.Name() != step.Dialect {
-					continue
-				}
 				ready := true
 				for _, table := range step.RequiredTables {
 					if !tx.Migrator().HasTable(table) {

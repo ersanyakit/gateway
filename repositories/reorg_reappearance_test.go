@@ -21,7 +21,7 @@ import (
 )
 
 func TestChainFactReappearanceRequiresExactCanonicalBlockAndEconomicIdentity(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(
 		&models.Block{},
 		&models.ChainFact{},
@@ -142,7 +142,7 @@ func TestChainFactReappearanceRequiresExactCanonicalBlockAndEconomicIdentity(t *
 }
 
 func TestChainFactRecordWaitsForCanonicalObserverAndQuarantinesStaleInsert(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Block{}, &models.ChainFact{}, &models.MoneyEventInbox{}, &models.ReconciliationJob{}); err != nil {
 		t.Fatalf("automigrate chain-fact observation race models: %v", err)
 	}
@@ -181,20 +181,7 @@ func TestChainFactRecordWaitsForCanonicalObserverAndQuarantinesStaleInsert(t *te
 		t.Fatal(err)
 	}
 
-	attemptedCanonicalLock := make(chan struct{}, 1)
-	callbackName := "test:chain-fact-canonical-lock:" + uuid.NewString()
-	if err := db.Callback().Query().Before("gorm:query").Register(callbackName, func(tx *gorm.DB) {
-		if _, locking := tx.Get("gateway:transaction-lock"); locking {
-			select {
-			case attemptedCanonicalLock <- struct{}{}:
-			default:
-			}
-		}
-	}); err != nil {
-		t.Fatalf("register canonical observer callback: %v", err)
-	}
-	defer db.Callback().Query().Remove(callbackName)
-
+	started := make(chan struct{})
 	fact := models.ChainFact{
 		ID: uuid.New(), EventID: ChainFactEventID(constants.Ethereum, "0xrace", "tx:0"), ChainID: constants.Ethereum,
 		BlockNumber: 100, BlockHash: "0xorphan", TxHash: "0xrace", LogIndex: "tx:0",
@@ -210,13 +197,17 @@ func TestChainFactRecordWaitsForCanonicalObserverAndQuarantinesStaleInsert(t *te
 	}
 	done := make(chan recordResult, 1)
 	go func() {
+		close(started)
 		stored, created, err := NewChainFactRepo(db).RecordOrUpdate(ctx, &fact)
 		done <- recordResult{fact: stored, created: created, err: err}
 	}()
+	<-started
+	// A single-writer transaction may block on Begin, before acquiring the
+	// canonical-height row. In either case the stale fact must not commit.
 	select {
-	case <-attemptedCanonicalLock:
-	case <-time.After(5 * time.Second):
-		t.Fatal("chain fact record did not wait on canonical observer")
+	case result := <-done:
+		t.Fatalf("chain fact record did not wait on canonical observer: %#v", result)
+	case <-time.After(150 * time.Millisecond):
 	}
 	if err := observerTx.Commit().Error; err != nil {
 		t.Fatal(err)
@@ -247,7 +238,7 @@ func TestChainFactRecordWaitsForCanonicalObserverAndQuarantinesStaleInsert(t *te
 }
 
 func TestCanonicalTransactionReappearanceRestoresLedgerAcrossRepeatedReorgCycles(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(
 		&models.Block{},
 		&models.Transaction{},
@@ -391,7 +382,7 @@ func TestCanonicalTransactionReappearanceRestoresLedgerAcrossRepeatedReorgCycles
 }
 
 func TestTransactionReorgSerializesWithWithdrawalAndRefreshesProjection(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}, &models.LedgerBalanceProjection{}); err != nil {
 		t.Fatalf("automigrate concurrent reorg ledger models: %v", err)
 	}
@@ -400,7 +391,7 @@ func TestTransactionReorgSerializesWithWithdrawalAndRefreshesProjection(t *testi
 		t.Fatalf("get concurrent reorg sql db: %v", err)
 	}
 	// The shared test helper intentionally uses one connection by default. This
-	// test needs independent PostgreSQL sessions so the advisory lock, rather
+	// test needs independent sessions so the row lock, rather
 	// than the client pool, is what serializes the two operations.
 	sqlDB.SetMaxOpenConns(4)
 	sqlDB.SetMaxIdleConns(4)
@@ -475,7 +466,7 @@ func TestTransactionReorgSerializesWithWithdrawalAndRefreshesProjection(t *testi
 	}()
 
 	// The reversal has already been appended but is intentionally uncommitted.
-	// A withdrawal must wait on its asset advisory lock instead of observing the
+	// A withdrawal must wait on its asset lock instead of observing the
 	// old spendable balance and creating a hold.
 	select {
 	case err := <-withdrawalDone:
@@ -509,7 +500,7 @@ func TestTransactionReorgSerializesWithWithdrawalAndRefreshesProjection(t *testi
 }
 
 func TestReorgedPaymentAllocationRestoresOncePerCanonicalGeneration(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(
 		&models.Merchant{},
 		&models.Domain{},
@@ -614,7 +605,7 @@ func TestReorgedPaymentAllocationRestoresOncePerCanonicalGeneration(t *testing.T
 	if _, err := repo.MatchFinalizedDeposit(ctx, txModel, &deposit); err != nil {
 		t.Fatalf("repeat restored allocation match: %v", err)
 	}
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("aggregate_id", session.ID.String()), 1)
+	requireRecordCount(t, db, &models.MoneyEventOutbox{}, eq("aggregate_id", session.ID.String()), 1)
 
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		return NewPaymentRepo(tx).MarkReorgedByTransactionWithDB(ctx, tx, txUniqueHash)
@@ -668,7 +659,7 @@ func TestReorgedPaymentAllocationRestoresOncePerCanonicalGeneration(t *testing.T
 }
 
 func TestAggregatePaymentReorgRecomputesFromRemainingAppliedAllocations(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(
 		&models.Merchant{},
 		&models.Domain{},

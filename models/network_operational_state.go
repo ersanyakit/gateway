@@ -29,7 +29,7 @@ var (
 )
 
 type NetworkOperationalState struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	ChainID constants.ChainID      `gorm:"type:bigint;not null;uniqueIndex:ux_network_operational_states_chain_id" json:"chain_id"`
 	Mode    NetworkOperationalMode `gorm:"size:32;not null;default:'active';index;check:network_operational_states_mode_check,mode IN ('active','deposits_off','withdrawals_off','maintenance')" json:"mode"`
@@ -105,7 +105,10 @@ func (s *NetworkOperationalState) BeforeCreate(_ *gorm.DB) error {
 		s.Mode = NetworkOperationalModeActive
 		s.Reason = ""
 	}
-	return s.Validate()
+	if err := s.Validate(); err != nil {
+		return err
+	}
+	return ensureUUID(&s.ID)
 }
 
 func (s *NetworkOperationalState) BeforeUpdate(_ *gorm.DB) error {

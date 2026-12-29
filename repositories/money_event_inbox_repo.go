@@ -36,11 +36,11 @@ type MoneyEventInboxConsumeParams struct {
 	ResourceID       string
 	MaxAttempts      uint
 	LockFor          time.Duration
-	// AdvisoryLockKeys are acquired before the inbox row is claimed. Money
+	// TransactionLockKeys are acquired before the inbox row is claimed. Money
 	// consumers use the canonical block-height key here so the global order is
 	// canonical -> inbox -> fact/transaction/deposit.
-	AdvisoryLockKeys []string
-	Evidence         any
+	TransactionLockKeys []string
+	Evidence            any
 }
 
 func NewMoneyEventInboxRepo(db *gorm.DB) *MoneyEventInboxRepo {
@@ -91,7 +91,7 @@ func (r *MoneyEventInboxRepo) ProcessWithDB(ctx context.Context, params MoneyEve
 	processed := false
 	var processErr error
 	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := acquireMoneyEventAdvisoryLocksWithDB(ctx, tx, params.AdvisoryLockKeys); err != nil {
+		if err := acquireMoneyEventLocksWithDB(ctx, tx, params.TransactionLockKeys); err != nil {
 			return err
 		}
 		row, shouldProcess, err := claimMoneyEventInboxWithDB(ctx, tx, prepared)
@@ -132,8 +132,8 @@ func (r *MoneyEventInboxRepo) ProcessWithDB(ctx context.Context, params MoneyEve
 	return out, processed, nil
 }
 
-func acquireMoneyEventAdvisoryLocksWithDB(ctx context.Context, tx *gorm.DB, keys []string) error {
-	if tx == nil || tx.Dialector == nil || tx.Dialector.Name() != "postgres" || len(keys) == 0 {
+func acquireMoneyEventLocksWithDB(ctx context.Context, tx *gorm.DB, keys []string) error {
+	if len(keys) == 0 {
 		return nil
 	}
 	unique := make(map[string]struct{}, len(keys))
@@ -180,21 +180,15 @@ func (r *MoneyEventInboxRepo) OldestAgeSecondsByStatus(ctx context.Context, stat
 	if len(statuses) == 0 {
 		return ages, nil
 	}
-	type row struct {
-		Status    string
-		CreatedAt time.Time
-	}
-	var rows []row
-	if err := r.db.WithContext(ctx).
-		Model(&models.MoneyEventInbox{}).
-		Clauses(project(field("status"), minColumn("created_at", "created_at"))).
-		Where(in("status", statuses)).
-		Group("status").
-		Find(&rows).Error; err != nil {
-		return ages, err
-	}
+	// Read the timestamp itself. Aggregates can lose the native time type
+	// on some drivers, and the number of inbox statuses is bounded.
 	now := time.Now()
-	for _, row := range rows {
+	for status := range ages {
+		var row models.MoneyEventInbox
+		if err := r.db.WithContext(ctx).Select("created_at").Where(eq("status", status)).
+			Order(asc("created_at")).Limit(1).Find(&row).Error; err != nil {
+			return ages, err
+		}
 		if row.CreatedAt.IsZero() {
 			continue
 		}
@@ -202,7 +196,7 @@ func (r *MoneyEventInboxRepo) OldestAgeSecondsByStatus(ctx context.Context, stat
 		if age < 0 {
 			age = 0
 		}
-		ages[row.Status] = age
+		ages[status] = age
 	}
 	return ages, nil
 }
@@ -225,7 +219,7 @@ func (r *MoneyEventInboxRepo) AttemptCountByStatus(ctx context.Context, statuses
 	var rows []row
 	if err := r.db.WithContext(ctx).
 		Model(&models.MoneyEventInbox{}).
-		Clauses(project(field("status"), sumNumeric("attempts", "attempts"))).
+		Clauses(project(field("status"), aggregate{sumCounters, column("attempts"), "attempts"})).
 		Where(in("status", statuses)).
 		Group("status").
 		Find(&rows).Error; err != nil {
@@ -253,10 +247,8 @@ func (r *MoneyEventInboxRepo) MarkFailed(ctx context.Context, id uuid.UUID, maxA
 
 func claimMoneyEventInboxWithDB(ctx context.Context, tx *gorm.DB, prepared models.MoneyEventInbox) (*models.MoneyEventInbox, bool, error) {
 	lockKey := "money-event-inbox:" + prepared.ConsumerName + ":" + prepared.EventID
-	if tx.Dialector != nil && tx.Dialector.Name() == "postgres" {
-		if err := lockTransactionKey(ctx, tx, lockKey); err != nil {
-			return nil, false, err
-		}
+	if err := lockTransactionKey(ctx, tx, lockKey); err != nil {
+		return nil, false, err
 	}
 	now := time.Now()
 	var existing models.MoneyEventInbox

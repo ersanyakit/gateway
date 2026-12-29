@@ -25,7 +25,7 @@ func TestChainStateUpdateRejectsUnsupportedChain(t *testing.T) {
 }
 
 func TestChainStateUpdatePersistsCheckpointEvidence(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.ChainState{}); err != nil {
 		t.Fatalf("automigrate chain state: %v", err)
 	}
@@ -73,7 +73,7 @@ func TestChainStateUpdatePersistsCheckpointEvidence(t *testing.T) {
 }
 
 func TestChainStateUpdateAllowsContinuityRollbackRewind(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.ChainState{}); err != nil {
 		t.Fatalf("automigrate chain state: %v", err)
 	}
@@ -121,7 +121,7 @@ func TestChainStateUpdateAllowsContinuityRollbackRewind(t *testing.T) {
 }
 
 func TestChainStateRepoBitcoinZeroIDIsDistinctFromEthereum(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.ChainState{}); err != nil {
 		t.Fatal(err)
 	}

@@ -9,7 +9,7 @@ import (
 )
 
 func TestWorkerLeaseAcquireBlocksUntilExpiredThenReleases(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.WorkerLease{}); err != nil {
 		t.Fatalf("automigrate worker leases: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestWorkerLeaseAcquireBlocksUntilExpiredThenReleases(t *testing.T) {
 }
 
 func TestWorkerLeaseEnsureRowsSeedsReleasedLeaseForAcquire(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.WorkerLease{}); err != nil {
 		t.Fatalf("automigrate worker leases: %v", err)
 	}

@@ -28,7 +28,7 @@ const (
 )
 
 type OutboundTransaction struct {
-	ID             uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID             uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 	IdempotencyKey string    `gorm:"size:220;not null;uniqueIndex:ux_outbound_transactions_idempotency_key" json:"idempotency_key"`
 
 	ResourceType string     `gorm:"size:40;not null;index:idx_outbound_transactions_resource,priority:1" json:"resource_type"`

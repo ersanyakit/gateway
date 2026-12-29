@@ -34,7 +34,7 @@ func HandleDomainCreate(s *services.DomainService) fiber.Handler {
 		if err := c.Bind().Body(&params); err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 				"success": false,
-				"error":   "Invalid JSON body: " + err.Error(),
+				"error":   "Invalid JSON body",
 			})
 		}
 
@@ -50,14 +50,14 @@ func HandleDomainCreate(s *services.DomainService) fiber.Handler {
 			if err := helpers.ValidateWebhookURL(*params.WebhookURL); err != nil {
 				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 					"success": false,
-					"error":   "Invalid webhook URL: " + err.Error(),
+					"error":   "Invalid webhook URL",
 				})
 			}
 		} else if params.NATSURL != nil {
 			if err := helpers.ValidateNATSURL(*params.NATSURL); err != nil {
 				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 					"success": false,
-					"error":   "Invalid NATS URL: " + err.Error(),
+					"error":   "Invalid NATS URL",
 				})
 			}
 		}
@@ -65,7 +65,7 @@ func HandleDomainCreate(s *services.DomainService) fiber.Handler {
 		domain, err := s.Create(params)
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-				"error": "Failed to create domain: " + err.Error(),
+				"error": "Failed to create domain",
 			})
 		}
 

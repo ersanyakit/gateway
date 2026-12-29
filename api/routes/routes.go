@@ -10,6 +10,7 @@ import (
 	"core/asset"
 	"core/blockchain"
 	"core/constants"
+	"core/integrations/woocommerce"
 	"core/models"
 	"core/repositories"
 	"core/services/networkops"
@@ -81,35 +82,42 @@ type Router struct {
 	TxRescanService             *txrescan.Service
 }
 
-func NewRouter(db *gorm.DB) *Router {
-
-	var sonicAPI = sonic.Config{
-		EscapeHTML: false,
-	}.Froze()
-	devMode := isDevelopmentEnv()
+func newHTTPApp(devMode bool) *fiber.App {
+	sonicAPI := sonic.Config{EscapeHTML: false}.Froze()
 	engine := html.New("./views", ".html")
 	engine.Reload(devMode)
 	engine.Debug(devMode)
 
+	// Fiber reads the request line and headers into one per-connection buffer.
+	// Localhost apps on different ports share cookies, including on OIDC redirects.
+	readBufferSize := 8 << 10
+	if devMode {
+		readBufferSize = 64 << 10
+	}
+	return fiber.New(fiber.Config{
+		JSONEncoder:     sonicAPI.Marshal,   // use sonic for JSON encoding
+		JSONDecoder:     sonicAPI.Unmarshal, // use sonic for JSON decoding
+		ServerHeader:    constants.PRODUCT_NAME,
+		AppName:         constants.PRODUCT_NAME + " " + constants.PRODUCT_VERSION,
+		Views:           engine,
+		ReadBufferSize:  readBufferSize,
+		WriteBufferSize: 8192,
+		CaseSensitive:   true,
+		StrictRouting:   true,
+		Immutable:       true,
+		BodyLimit:       4 * 1024 * 1024, // 4MB
+		ReadTimeout:     middleware.HTTPReadTimeout(),
+		WriteTimeout:    middleware.HTTPWriteTimeout(),
+		IdleTimeout:     middleware.HTTPIdleTimeout(),
+	})
+}
+
+func NewRouter(db *gorm.DB) *Router {
+	devMode := isDevelopmentEnv()
 	r := &Router{
-		action: router.NewActionRouter(db),
-		db:     db,
-		fiber: fiber.New(fiber.Config{
-			JSONEncoder:     sonicAPI.Marshal,   // use sonic for JSON encoding
-			JSONDecoder:     sonicAPI.Unmarshal, // use sonic for JSON decoding
-			ServerHeader:    constants.PRODUCT_NAME,
-			AppName:         constants.PRODUCT_NAME + " " + constants.PRODUCT_VERSION,
-			Views:           engine,
-			ReadBufferSize:  8192,
-			WriteBufferSize: 8192,
-			CaseSensitive:   true,
-			StrictRouting:   true,
-			Immutable:       true,
-			BodyLimit:       4 * 1024 * 1024, // 4MB
-			ReadTimeout:     middleware.HTTPReadTimeout(),
-			WriteTimeout:    middleware.HTTPWriteTimeout(),
-			IdleTimeout:     middleware.HTTPIdleTimeout(),
-		}),
+		action:        router.NewActionRouter(db),
+		db:            db,
+		fiber:         newHTTPApp(devMode),
 		assetRegistry: configurations.NewAssetRegistry(),
 		blockchains:   configurations.NewChainFactory(),
 	}
@@ -119,6 +127,7 @@ func NewRouter(db *gorm.DB) *Router {
 	r.fiber.Use(middleware.TraceContext("gateway"))
 	r.fiber.Use(middleware.RequestLogger(opsLogger))
 	r.fiber.Use(middleware.RecoverPanic(opsLogger))
+	r.fiber.Use(middleware.SecurityHeaders())
 
 	r.fiber.Use(paginate.New(
 		paginate.Config{
@@ -129,8 +138,6 @@ func NewRouter(db *gorm.DB) *Router {
 			MaxLimit:     constants.MAXIMUM_LIMIT,
 		},
 	))
-
-	r.fiber.Use(middleware.SecurityHeaders())
 
 	allowedOrigins := middleware.AllowedCORSOrigins()
 	r.fiber.Use(cors.New(cors.Config{
@@ -239,8 +246,15 @@ func NewRouter(db *gorm.DB) *Router {
 	r.fiber.Post(constants.CMD_WITHDRAW.String(), legacyCommandAccess, handlers.HandleWithdraw(r.WalletRepo, r.blockchains))
 	r.fiber.Post(constants.CMD_SWEEP.String(), legacyCommandAccess, handlers.HandleSweep(r.WalletRepo, r.blockchains))
 
-	r.fiber.Get("/", handlers.HandleDealerHome())
 	portalJWT := middleware.PortalMutationJWT()
+	// First-time visitors can submit either merchant form from the home dialog.
+	r.fiber.Get("/", portalJWT, handlers.HandleDealerHome())
+	for path, handler := range handlers.CatalogHandlers(r.assetRegistry) {
+		r.fiber.Get(path, portalJWT, handler)
+	}
+	r.fiber.Post("/help/contact", middleware.RequireSameOrigin(), middleware.RateLimitSupport(), portalJWT, handlers.HandleSupportCreate(r.db))
+	r.fiber.Get("/downloads/gateway-crypto.zip", woocommerce.Download)
+	r.fiber.Get("/tools/link-qr/:token.png", middleware.RateLimitCheckout(), handlers.HandleLinkQR())
 	r.fiber.Use("/dealer", portalJWT)
 	r.fiber.Use("/merchant", portalJWT)
 	r.fiber.Use("/admin", portalJWT)
@@ -315,6 +329,8 @@ func NewRouter(db *gorm.DB) *Router {
 	r.fiber.Get("/admin/2fa/verify", handlers.HandleAdminTOTPVerify(r.AdminRepo))
 	r.fiber.Post("/admin/2fa/verify", middleware.RateLimitAdminAuth(), handlers.HandleAdminTOTPVerifySubmit(r.AdminRepo))
 	r.fiber.Use("/admin", handlers.RequireAdmin(r.AdminRepo))
+	r.fiber.Get("/admin/support", handlers.HandleAdminSupport(r.db, r.AdminRepo))
+	r.fiber.Post("/admin/support/:id/close", middleware.RequireSameOrigin(), handlers.HandleAdminSupportClose(r.db, r.AdminRepo))
 	r.fiber.Get("/admin/admins", handlers.HandleAdminManageAdmins(dealerDeps))
 	r.fiber.Post("/admin/admins", handlers.HandleAdminCreateAdmin(dealerDeps))
 	r.fiber.Post("/admin/admins/:id/role", handlers.HandleAdminUpdateAdminRole(dealerDeps))
@@ -476,10 +492,16 @@ func NewRouter(db *gorm.DB) *Router {
 	r.fiber.Get("/api/v1/refund/info", handlers.HandleV1RefundInfo(v1Deps))
 	r.fiber.Get("/api/v1/refund/history", handlers.HandleV1RefundHistory(v1Deps))
 
+	r.registerDocumentationRoutes()
+	GenerateFakeActionRoutesSwagger(r.fiber, r.action) // Fake routes
+	return r
+}
+
+func (r *Router) registerDocumentationRoutes() {
 	swaggerCfg := swaggo.Config{
 		Title:                "Gateway API",
 		DeepLinking:          true,
-		PersistAuthorization: true,
+		PersistAuthorization: false,
 		DocExpansion:         "list",
 		WithCredentials:      false,
 	}
@@ -487,8 +509,6 @@ func NewRouter(db *gorm.DB) *Router {
 	r.fiber.Get("/docs/integration-guide.md", handlers.HandleIntegrationGuide())
 	r.fiber.Get("/docs/money-event-catalog.md", handlers.HandleMoneyEventCatalog())
 	r.fiber.Get("/docs/*", swaggo.New(swaggerCfg))
-	GenerateFakeActionRoutesSwagger(r.fiber, r.action) // Fake routes
-	return r
 }
 
 func isDevelopmentEnv() bool {

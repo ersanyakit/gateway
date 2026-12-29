@@ -14,12 +14,12 @@ Bu rehber Gateway projesini güvenli şekilde geliştirmek için hazırlanmışt
 
 ## Lokal Kurulum
 
-Gateway; PostgreSQL, GORM, Fiber v3, server-rendered HTML, Tailwind CSS ve Trust Wallet Core kullanan Go tabanlı bir modular monolith'tir.
+Gateway, GORM, Fiber v3, sunucuda oluşturulan HTML, Tailwind CSS ve Trust Wallet Core kullanan modüler bir Go uygulamasıdır. Standart derleme SQLite ve PostgreSQL sürücülerini içerir.
 
 Gerekli araçlar:
 
-- Go `1.25.4`
-- PostgreSQL
+- Go `1.25.4+`
+- Yerel SQLite dosyası için yazılabilir bir dizin veya geliştirmeye ayrılmış bir PostgreSQL sunucusu
 - Node.js ve npm
 - Git submodule desteği
 - Trust Wallet Core için `scripts/build_wallet_core.sh` tarafından kullanılan native build araçları
@@ -38,6 +38,19 @@ cp .env.sample .env
 Trust Wallet Core submodule'ü zorunludur. `go.mod` içinde `tw` paketi `./third_party/trustwallet/wallet-core/samples/go` yoluna replace edilir. `go test`, `go run` veya `go mod download` eksik `tw` replacement directory hatası verirse replace satırını kaldırmayın; submodule'ü başlatın.
 
 `.env` içinde sadece development secret'ları ve development mnemonic kullanın. Gerçek key, production mnemonic, webhook secret, API secret veya RPC credential commit etmeyin.
+
+### Geliştirme veritabanını seçme
+
+SQLite kullanacaksanız `.env.sample` dosyasını kopyaladıktan sonra veritabanı ayarlarını değiştirin. Yalnızca yetkili kullanıcıların erişebildiği mevcut bir dizinin tam yolunu yazın.
+
+```env
+DATABASE_DRIVER=sqlite
+DATABASE_URL=sqlite:///tam/dizin/yolu/gateway-dev.db
+```
+
+SQLite dosyasına tek yerel süreç yazsın. Sürücü havuz başına bir bağlantı açar. Yabancı anahtarlar ve WAL etkindir. Yazma kilidi işlem başında alınır ve kilit için bekleme süresi 10 saniyedir. Bir işlem içinde ikinci bir bağlantı açmak yerine tüm veri erişim çağrılarına aynı `*gorm.DB` işlem nesnesini geçin.
+
+Mevcut PostgreSQL kurulumunda URL veya `anahtar=değer` biçimindeki bağlantı dizesini koruyun. `DATABASE_DRIVER=postgres` seçin veya sürücü ayarını kaldırın. `services/dbdriver.Open`, `postgres://`, `postgresql://` ve `sqlite://` biçimlerini tanır. Öneki olmayan dosya yollarında `sqlite` sürücüsünü açıkça belirtin. Adres değişikliği kayıtları diğer veritabanına taşımaz.
 
 ## Geliştirme Döngüsü
 
@@ -86,7 +99,7 @@ npm run build:css
 Uygulama başlangıcı `main.go` üzerinden ilerler:
 
 - `.env` yüklenir.
-- `DATABASE_URL` ile veritabanı başlatılır.
+- `services/dbdriver.Open`, `DATABASE_DRIVER` ve `DATABASE_URL` ile sürücüyü seçer ve defteri koruyan GORM geri çağrılarını kaydeder.
 - `routes.NewRouter`; Fiber app, repository'ler, servisler, chain factory, asset registry, payment hub, portallar, `/api/v1`, metrics, Swagger ve docs route'larını kurar.
 - `services/database.Migrate`, production dışındaki ortamlarda startup migration çalıştırır; production'da schema doğrular.
 - Worker supervisor periodic worker'ları başlatır.
@@ -142,7 +155,11 @@ swag init -g main.go -o docs
 6. Artifact listesi değişirse `docs/production-migration-discipline.md` dosyasını güncelleyin.
 7. Idempotency, locking, conflict ve lifecycle transition davranışları için repository testleri ekleyin.
 
-Production schema değişiklikleri sadece startup `AutoMigrate` değişikliği değildir. Production rollout, backfill, verification ve rollback kanıtı açık tutulmalıdır.
+Veri erişiminde GORM modellerini, yapılandırılmış sorgu bileşenlerini ve Migrator API’sini kullanın. Sürücüye özel tür eşlemelerini `services/dbdriver` içinde tutun. UUID üretimi için modelin oluşturma kancasını, JSON alanları için genel JSON türünü kullanın. Kayıt oluştururken kancaları devre dışı bırakmayın. Sorgu kurallarını `go test gorm_policy_test.go` ile kontrol edin.
+
+Bu test projeye ait kodda doğrudan SQL çalıştıran çağrıları, sorgu metinlerini ve bağımsız SQL dosyalarını denetler. Veritabanına gönderilecek SQL’i GORM üretir. Denetim kısıtlarını ve kısmi indeks koşullarını model etiketlerinde tanımlayın ve iki veritabanında da davranışlarını sınayın.
+
+[Üretim geçişini](production-migration-discipline.md) yedekten geri yüklenmiş bir kopyada prova edin. Geçişte veritabanına yazan tüm süreçleri durdurun. Geliştirme ortamında başlangıç işlemi desteklenmeyen zincirlerin kontrol noktalarını silebilir. Bakım komutu böyle bir kayıt gördüğünde inceleme için durur.
 
 ### Worker Ekleme
 
@@ -213,10 +230,16 @@ Wallet generation, signing, address validation, chain implementasyonu veya produ
 ./scripts/regression.sh
 ```
 
-Bazı repository ve integration testleri PostgreSQL ister ve DSN verilmezse skip olur. Disposable database ile çalıştırın:
+`services/dbmigrations/testdb.Open(t)` kullanan testler varsayılan olarak her test için ayrı bir geçici SQLite dosyası açar. Bu modda `TEST_DATABASE_URL` tanımlamayın. Sunucu sürücüsünü derleme dışında bırakmak için isteğe bağlı SQLite testini çalıştırın.
 
 ```bash
-TEST_DATABASE_URL="host=127.0.0.1 port=5432 user=postgres password=postgres dbname=gateway_test sslmode=disable" go test ./repositories ./services/database ./workers/indexer ./services/txrescan
+go test -tags sqliteonly ./...
+```
+
+Sunucu kilitlerini ve geçiş uyumluluğunu ayrıca standart derlemeyle sınayın. `TEST_DATABASE_URL` için yalnızca test amacıyla kurulmuş PostgreSQL sunucusundaki bakım veritabanını gösterin. `createdb` ve `dropdb` araçları `PATH` üzerinde bulunmalı. `CREATEDB` yetkisi olan ve kendi veritabanlarını silebilen ayrı bir kullanıcı seçin. Etkileşimsiz kimlik doğrulama için örneğin parola dosyası kullanın. Yardımcı her test için rastgele adlı ayrı bir veritabanı oluşturur ve test sonunda siler. Üretim sunucusu veya parola içeren anahtar-değer biçimli bağlantı dizesi kullanmayın.
+
+```bash
+TEST_DATABASE_URL=postgres://gateway_test@127.0.0.1:5432/postgres go test -count=1 ./repositories ./services/database ./services/dbmigrations ./workers/indexer ./services/txrescan
 ```
 
 Go vet'i regression script üzerinden veya doğrudan çalıştırın:

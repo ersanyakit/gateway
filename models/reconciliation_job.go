@@ -17,7 +17,7 @@ const (
 )
 
 type ReconciliationJob struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	ChainID   constants.ChainID `gorm:"type:bigint;not null;index" json:"chain_id"`
 	FromBlock int64             `gorm:"not null;index" json:"from_block"`
@@ -32,8 +32,8 @@ type ReconciliationJob struct {
 	ScopeKey                string     `gorm:"size:256;index" json:"scope_key,omitempty"`
 	ResourceType            string     `gorm:"size:64;index" json:"resource_type,omitempty"`
 	ResourceID              string     `gorm:"size:256;index" json:"resource_id,omitempty"`
-	AffectedResourceIDsJSON string     `gorm:"type:jsonb;default:'[]'" json:"affected_resource_ids_json,omitempty"`
-	EvidenceJSON            string     `gorm:"type:jsonb;default:'{}'" json:"evidence_json,omitempty"`
+	AffectedResourceIDsJSON string     `gorm:"type:json;default:'[]'" json:"affected_resource_ids_json,omitempty"`
+	EvidenceJSON            string     `gorm:"type:json;default:'{}'" json:"evidence_json,omitempty"`
 	Outcome                 string     `gorm:"size:64;index" json:"outcome,omitempty"`
 
 	NextRunAt  *time.Time `gorm:"index" json:"next_run_at,omitempty"`

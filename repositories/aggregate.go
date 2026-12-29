@@ -20,14 +20,14 @@ func (f projectionField) Build(b clause.Builder) {
 
 func field(name string) clause.Expression { return projectionField(column(name)) }
 
+// Only native integer counters use SUM. Monetary values are stored as
+// strings and are accumulated as arbitrary-precision integers in Go.
 type aggregateKind uint8
 
 const (
-	numericSum aggregateKind = iota
-	countRows
-	distinctCount
-	minimum
+	countRows aggregateKind = iota + 1
 	maximum
+	sumCounters
 )
 
 type aggregate struct {
@@ -36,20 +36,8 @@ type aggregate struct {
 	alias  string
 }
 
-func sumNumeric(name, alias string) clause.Expression {
-	return aggregate{numericSum, column(name), alias}
-}
-
 func rowCount(alias string) clause.Expression {
 	return aggregate{kind: countRows, alias: alias}
-}
-
-func countDistinct(name, alias string) clause.Expression {
-	return aggregate{distinctCount, column(name), alias}
-}
-
-func minColumn(name, alias string) clause.Expression {
-	return aggregate{minimum, column(name), alias}
 }
 
 func maxColumn(name, alias string) clause.Expression {
@@ -58,46 +46,24 @@ func maxColumn(name, alias string) clause.Expression {
 
 func (a aggregate) Build(b clause.Builder) {
 	switch a.kind {
-	case numericSum:
-		// Amounts are stored as decimal strings. Keep the sum exact even when
-		// the result exceeds the width of a native integer.
+	case countRows:
+		b.WriteString("COUNT(")
+		b.WriteByte('*')
+	case maximum:
+		b.WriteString("MAX(")
+		b.WriteQuoted(a.source)
+	case sumCounters:
 		b.WriteString("SUM(")
 		b.WriteQuoted(a.source)
-		b.WriteString("::numeric)::text")
-	case countRows:
-		b.WriteString("COUNT(*)")
-	case distinctCount:
-		b.WriteString("COUNT(DISTINCT ")
-		b.WriteQuoted(a.source)
-		b.WriteByte(')')
-	case minimum, maximum:
-		if a.kind == minimum {
-			b.WriteString("MIN(")
-		} else {
-			b.WriteString("MAX(")
-		}
-		b.WriteQuoted(a.source)
-		b.WriteByte(')')
+	default:
+		b.AddError(gorm.ErrInvalidData)
+		return
 	}
+	b.WriteByte(')')
 	if a.alias != "" {
-		b.WriteString(" AS ")
+		b.WriteByte(' ')
 		b.WriteQuoted(clause.Column{Name: a.alias})
 	}
-}
-
-type postgresPattern struct {
-	source  clause.Column
-	pattern string
-}
-
-func matchesPattern(name, pattern string) clause.Expression {
-	return postgresPattern{column(name), pattern}
-}
-
-func (p postgresPattern) Build(b clause.Builder) {
-	b.WriteQuoted(p.source)
-	b.WriteString(" ~ ")
-	b.AddVar(b, p.pattern)
 }
 
 // GORM binds the nested statement's arguments after the outer statement's

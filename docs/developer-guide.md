@@ -14,12 +14,12 @@ This guide explains how to develop Gateway safely. Use it with the main README, 
 
 ## Local Setup
 
-Gateway is a Go modular monolith with PostgreSQL, GORM, Fiber v3, server-rendered HTML, Tailwind CSS, and Trust Wallet Core.
+Gateway is a Go modular monolith with GORM, Fiber v3, server-rendered HTML, Tailwind CSS and Trust Wallet Core. The standard build includes SQLite and PostgreSQL.
 
 Required local tools:
 
-- Go `1.25.4`
-- PostgreSQL
+- Go `1.25.4+`
+- A writable directory for a local SQLite file, or access to a dedicated development PostgreSQL server
 - Node.js and npm
 - Git submodule support
 - Native build tooling required by Trust Wallet Core, through `scripts/build_wallet_core.sh`
@@ -38,6 +38,19 @@ cp .env.sample .env
 The Trust Wallet Core submodule is required because `go.mod` replaces `tw` with `./third_party/trustwallet/wallet-core/samples/go`. If `go test`, `go run`, or `go mod download` fails with a missing `tw` replacement directory, initialize the submodule instead of removing the replace directive.
 
 Use development-only secrets and a development-only mnemonic in `.env`. Never commit real keys, production mnemonics, webhook secrets, API secrets, or RPC credentials.
+
+### Choose a development database
+
+After copying `.env.sample`, replace its database settings to use SQLite. Choose an existing private directory and substitute its absolute path.
+
+```env
+DATABASE_DRIVER=sqlite
+DATABASE_URL=sqlite:///absolute/path/to/gateway-dev.db
+```
+
+Use SQLite for a single local writer. The driver opens one connection per pool with foreign keys enabled, WAL, immediate transactions and a 10 second busy timeout. Avoid opening a separate pooled connection inside a transaction. Pass the transaction’s `*gorm.DB` to every repository call.
+
+Existing PostgreSQL connections keep their URL or `key=value` DSN. Set `DATABASE_DRIVER=postgres` or omit the driver. `services/dbdriver.Open` recognizes `postgres://`, `postgresql://` and `sqlite://` URLs. An unprefixed file path requires an explicit `sqlite` driver. Changing the URL connects to another store without copying records.
 
 ## Development Loop
 
@@ -86,7 +99,7 @@ npm run build:css
 Application startup flows through `main.go`:
 
 - `.env` is loaded.
-- The database is initialized from `DATABASE_URL`.
+- `services/dbdriver.Open` selects the driver from `DATABASE_DRIVER` and `DATABASE_URL` and registers the GORM ledger guards.
 - `routes.NewRouter` builds the Fiber app, repositories, services, chain factory, asset registry, payment hub, portals, `/api/v1`, metrics, Swagger, and docs routes.
 - `services/database.Migrate` runs startup migrations outside production, or verifies schema in production.
 - The worker supervisor starts periodic workers.
@@ -142,7 +155,11 @@ swag init -g main.go -o docs
 6. Update `docs/production-migration-discipline.md` when the artifact list changes.
 7. Add repository tests for idempotency, locking, conflicts, and lifecycle transitions.
 
-Production schema changes are not startup-only `AutoMigrate` changes. Keep production rollout, backfill, verification, and rollback evidence explicit.
+Use GORM models, structured clauses and the Migrator API. Keep driver-specific storage mappings in `services/dbdriver`. Generate UUIDs through model hooks and use the generic JSON type. Keep GORM hooks enabled for creates. Run `go test gorm_policy_test.go` to check the repository’s query policy.
+
+The policy test checks first-party code for direct SQL execution, query strings and standalone SQL scripts. GORM still generates SQL. Keep check constraints and partial-index predicates in model tags and test their behavior on both backends.
+
+Rehearse [production migrations](production-migration-discipline.md) on a restored copy. Stop all writers for the cutover. Development startup can delete unsupported chain checkpoints. The controlled migration command stops for review when it finds one.
 
 ### Add a Worker
 
@@ -213,10 +230,16 @@ Run native regression before changes that touch wallet generation, signing, addr
 ./scripts/regression.sh
 ```
 
-Some repository and integration tests need PostgreSQL and skip unless a DSN is provided. Use a disposable database:
+Tests using `services/dbmigrations/testdb.Open(t)` create a temporary SQLite file per test by default. Leave `TEST_DATABASE_URL` unset for this mode. Run the optional SQLite-only build to exclude the server driver.
 
 ```bash
-TEST_DATABASE_URL="host=127.0.0.1 port=5432 user=postgres password=postgres dbname=gateway_test sslmode=disable" go test ./repositories ./services/database ./workers/indexer ./services/txrescan
+go test -tags sqliteonly ./...
+```
+
+Exercise server locking and migration compatibility in a separate run with the standard build. Point `TEST_DATABASE_URL` at a maintenance database on a disposable PostgreSQL instance. Put `createdb` and `dropdb` on `PATH` and use a dedicated login with `CREATEDB` and permission to drop its own databases. Configure noninteractive authentication, for example a password file. The helper creates a randomly named database for each test and drops it during cleanup. Avoid production servers and keyword DSNs containing passwords.
+
+```bash
+TEST_DATABASE_URL=postgres://gateway_test@127.0.0.1:5432/postgres go test -count=1 ./repositories ./services/database ./services/dbmigrations ./workers/indexer ./services/txrescan
 ```
 
 Run Go vet through the regression script or directly:

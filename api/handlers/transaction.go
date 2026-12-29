@@ -13,7 +13,7 @@ func HandleDomainDepositSummary(repo *repositories.TransactionRepo) fiber.Handle
 		if err := c.Bind().Body(&params); err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 				"success": false,
-				"error":   "Invalid JSON body: " + err.Error(),
+				"error":   "Invalid JSON body",
 			})
 		}
 
@@ -29,7 +29,7 @@ func HandleDomainDepositSummary(repo *repositories.TransactionRepo) fiber.Handle
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 				"success": false,
-				"error":   "Failed to build deposit summary: " + err.Error(),
+				"error":   "Failed to build deposit summary",
 			})
 		}
 

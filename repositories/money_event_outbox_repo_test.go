@@ -3,7 +3,6 @@ package repositories
 import (
 	"context"
 	"errors"
-	"os"
 	"sync"
 	"testing"
 	"time"
@@ -69,7 +68,7 @@ func TestBuildMoneyEventOutboxRejectsUnknownCatalogEvent(t *testing.T) {
 }
 
 func TestMoneyEventOutboxRecordLifecycleWithDBIsIdempotentAndTransactional(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	ctx := context.Background()
 	merchantID := uuid.New()
 	domainID := uuid.New()
@@ -116,7 +115,7 @@ func TestMoneyEventOutboxRecordLifecycleWithDBIsIdempotentAndTransactional(t *te
 	if first.IdempotencyKey != payload.EventID || first.Sequence != 1 {
 		t.Fatalf("lifecycle boundary = idempotency:%q sequence:%d", first.IdempotencyKey, first.Sequence)
 	}
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", payload.EventID), 1)
+	requireRecordCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", payload.EventID), 1)
 
 	rollbackPayload := payload
 	rollbackPayload.EventType = constants.WebhookEventPayoutBroadcastV1
@@ -131,7 +130,7 @@ func TestMoneyEventOutboxRecordLifecycleWithDBIsIdempotentAndTransactional(t *te
 	if !errors.Is(err, rollbackErr) {
 		t.Fatalf("rollback error = %v", err)
 	}
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", rollbackPayload.EventID), 0)
+	requireRecordCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", rollbackPayload.EventID), 0)
 }
 
 func TestValidateMoneyEventOutboxValidationAndDefaults(t *testing.T) {
@@ -208,9 +207,9 @@ func TestMoneyEventOutboxCompatibility(t *testing.T) {
 	}
 }
 
-func TestMoneyEventOutboxRepoPostgresTransactionSemantics(t *testing.T) {
+func TestMoneyEventOutboxRepoTransactionSemantics(t *testing.T) {
 	ctx := context.Background()
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	prefix := "money-outbox-test-" + uuid.NewString()
 
 	repo := NewMoneyEventOutboxRepo(db)
@@ -235,8 +234,8 @@ func TestMoneyEventOutboxRepoPostgresTransactionSemantics(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("commit transaction: %v", err)
 	}
-	requirePostgresCount(t, db, &moneyOutboxTestState{}, eq("id", commitStateID), 1)
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", commitEvent.EventID), 1)
+	requireRecordCount(t, db, &moneyOutboxTestState{}, eq("id", commitStateID), 1)
+	requireRecordCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", commitEvent.EventID), 1)
 
 	rollbackStateID := uuid.New()
 	rollbackEvent := testMoneyEventOutboxWithIDs(prefix+":event:rollback", prefix+":idem:rollback", merchantID, domainID)
@@ -254,8 +253,8 @@ func TestMoneyEventOutboxRepoPostgresTransactionSemantics(t *testing.T) {
 	if !errors.Is(rollbackErr, errRollback) {
 		t.Fatalf("rollback err = %v", rollbackErr)
 	}
-	requirePostgresCount(t, db, &moneyOutboxTestState{}, eq("id", rollbackStateID), 0)
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", rollbackEvent.EventID), 0)
+	requireRecordCount(t, db, &moneyOutboxTestState{}, eq("id", rollbackStateID), 0)
+	requireRecordCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", rollbackEvent.EventID), 0)
 
 	row, created, err := repo.Record(ctx, &commitEvent)
 	if err != nil {
@@ -264,7 +263,7 @@ func TestMoneyEventOutboxRepoPostgresTransactionSemantics(t *testing.T) {
 	if created || row.EventID != commitEvent.EventID {
 		t.Fatalf("duplicate should no-op and return existing row: created=%v row=%#v", created, row)
 	}
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("idempotency_key", commitEvent.IdempotencyKey), 1)
+	requireRecordCount(t, db, &models.MoneyEventOutbox{}, eq("idempotency_key", commitEvent.IdempotencyKey), 1)
 
 	conflict := commitEvent
 	conflict.EventID = prefix + ":event:conflict"
@@ -276,7 +275,7 @@ func TestMoneyEventOutboxRepoPostgresTransactionSemantics(t *testing.T) {
 
 func TestMoneyEventOutboxRepoClaimsBrokenTargetsAndRecoversExpiredLeases(t *testing.T) {
 	ctx := context.Background()
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}); err != nil {
 		t.Fatalf("automigrate notification target: %v", err)
 	}
@@ -399,7 +398,7 @@ type moneyOutboxTestState struct {
 }
 
 func TestMoneyEventOutboxHasAggregateEventMatchesCanonicalAlias(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	event := testMoneyEventOutbox()
 	if err := db.Create(&event).Error; err != nil {
 		t.Fatal(err)
@@ -423,7 +422,7 @@ func TestMoneyEventOutboxHasAggregateEventMatchesCanonicalAlias(t *testing.T) {
 }
 
 func TestMoneyEventOutboxHasAggregateIgnoresHistoricalEventLabel(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	event := testMoneyEventOutbox()
 	if err := db.Create(&event).Error; err != nil {
 		t.Fatal(err)
@@ -446,7 +445,7 @@ func TestMoneyEventOutboxHasAggregateIgnoresHistoricalEventLabel(t *testing.T) {
 }
 
 func TestMoneyEventOutboxAggregateSequenceBlocksSuccessorUntilPredecessorRelayed(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	repo := NewMoneyEventOutboxRepo(db)
 	ctx := context.Background()
 	merchantID := uuid.New()
@@ -487,7 +486,7 @@ func TestMoneyEventOutboxAggregateSequenceBlocksSuccessorUntilPredecessorRelayed
 }
 
 func TestMoneyEventOutboxExpiredLeaseStaleWorkerCannotOverwriteNewClaim(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	repo := NewMoneyEventOutboxRepo(db)
 	ctx := context.Background()
 	row := testMoneyEventOutboxWithIDs("evt-overlapping-relays", "idem-overlapping-relays", uuid.New(), uuid.New())
@@ -565,13 +564,13 @@ func TestMoneyEventOutboxExpiredLeaseStaleWorkerCannotOverwriteNewClaim(t *testi
 }
 
 func TestMoneyEventOutboxRejectsCallerAssignedSequenceForNewEvent(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	event := testMoneyEventOutbox()
 	event.Sequence = 77
 	if _, _, err := NewMoneyEventOutboxRepo(db).Record(context.Background(), &event); err == nil || !errors.Is(err, ErrMoneyEventOutboxInvalid) {
 		t.Fatalf("caller-assigned sequence error = %v, want ErrMoneyEventOutboxInvalid", err)
 	}
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", event.EventID), 0)
+	requireRecordCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", event.EventID), 0)
 }
 
 func testMoneyEventOutbox() models.MoneyEventOutbox {
@@ -596,7 +595,7 @@ func testMoneyEventOutboxWithIDs(eventID, idempotencyKey string, merchantID, dom
 	}
 }
 
-func requirePostgresCount(t *testing.T, db *gorm.DB, model any, query clause.Expression, want int64) {
+func requireRecordCount(t *testing.T, db *gorm.DB, model any, query clause.Expression, want int64) {
 	t.Helper()
 	var count int64
 	if err := db.Model(model).Where(query).Count(&count).Error; err != nil {
@@ -607,20 +606,9 @@ func requirePostgresCount(t *testing.T, db *gorm.DB, model any, query clause.Exp
 	}
 }
 
-func openMoneyEventOutboxPostgresTestDB(t *testing.T) *gorm.DB {
+func openRepositoryTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	dsn := os.Getenv("OUTBOX_TEST_DATABASE_URL")
-	if dsn == "" {
-		dsn = os.Getenv("MONEY_OUTBOX_TEST_DATABASE_URL")
-	}
-	if dsn == "" {
-		dsn = os.Getenv("TEST_DATABASE_URL")
-	}
-	if dsn == "" {
-		t.Skip("set OUTBOX_TEST_DATABASE_URL to run Postgres outbox transaction tests")
-	}
-
-	db := testdb.Open(t, dsn)
+	db := testdb.Open(t)
 	if err := db.AutoMigrate(&models.MoneyEventOutbox{}, &moneyOutboxTestState{}); err != nil {
 		t.Fatalf("automigrate test schema: %v", err)
 	}

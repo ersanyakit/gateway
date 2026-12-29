@@ -15,7 +15,7 @@ import (
 )
 
 func TestMoneyEventInboxProcessWithDBSuppressesDuplicateSuccess(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.MoneyEventInbox{}); err != nil {
 		t.Fatalf("automigrate money event inbox: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestMoneyEventInboxProcessWithDBSuppressesDuplicateSuccess(t *testing.T) {
 }
 
 func TestMoneyEventInboxFailureCommitsDeadLetterAndRedacts(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.MoneyEventInbox{}); err != nil {
 		t.Fatalf("automigrate money event inbox: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestCallMoneyEventInboxHandlerContainsPanicWithoutPayloadLeak(t *testing.T)
 }
 
 func TestMoneyEventInboxFailureRollsBackPartialBusinessWrites(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.MoneyEventInbox{}); err != nil {
 		t.Fatalf("automigrate money event inbox: %v", err)
 	}
@@ -156,12 +156,12 @@ func TestMoneyEventInboxFailureRollsBackPartialBusinessWrites(t *testing.T) {
 	if row == nil || row.Status != models.MoneyEventInboxStatusDeadLetter {
 		t.Fatalf("inbox row = %#v, want committed dead letter", row)
 	}
-	requirePostgresCount(t, db, &moneyOutboxTestState{}, eq("id", stateID), 0)
-	requirePostgresCount(t, db, &models.MoneyEventInbox{}, clause.And(eq("event_id", "chain-fact-rollback"), eq("status", "dead_letter")), 1)
+	requireRecordCount(t, db, &moneyOutboxTestState{}, eq("id", stateID), 0)
+	requireRecordCount(t, db, &models.MoneyEventInbox{}, clause.And(eq("event_id", "chain-fact-rollback"), eq("status", "dead_letter")), 1)
 }
 
 func TestMoneyEventInboxContainsHandlerPanicAndRollsBack(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.MoneyEventInbox{}); err != nil {
 		t.Fatalf("automigrate money event inbox: %v", err)
 	}
@@ -191,5 +191,5 @@ func TestMoneyEventInboxContainsHandlerPanicAndRollsBack(t *testing.T) {
 	if row == nil || row.Status != models.MoneyEventInboxStatusDeadLetter {
 		t.Fatalf("inbox row = %#v, want committed dead letter", row)
 	}
-	requirePostgresCount(t, db, &moneyOutboxTestState{}, eq("id", stateID), 0)
+	requireRecordCount(t, db, &moneyOutboxTestState{}, eq("id", stateID), 0)
 }

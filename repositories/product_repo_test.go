@@ -12,7 +12,7 @@ import (
 )
 
 func TestProductRepoUpdatePreservesTokenAndNormalizesDonation(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Product{}); err != nil {
 		t.Fatalf("automigrate products: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestProductRepoUpdatePreservesTokenAndNormalizesDonation(t *testing.T) {
 }
 
 func TestProductRepoUpdateRequiresSameMerchant(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Product{}); err != nil {
 		t.Fatalf("automigrate products: %v", err)
 	}

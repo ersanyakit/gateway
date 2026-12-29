@@ -103,7 +103,7 @@ func TestIdempotencyRequestHashIsStableForSameNormalizedPayload(t *testing.T) {
 }
 
 func TestIdempotencyRepoCompleteResourceStoresGenericReference(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.IdempotencyKey{}); err != nil {
 		t.Fatalf("automigrate idempotency keys: %v", err)
 	}
@@ -135,7 +135,7 @@ func TestIdempotencyRepoCompleteResourceStoresGenericReference(t *testing.T) {
 }
 
 func TestFailedKeyHasExactlyOneRetryOwner(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.IdempotencyKey{}); err != nil {
 		t.Fatal(err)
 	}

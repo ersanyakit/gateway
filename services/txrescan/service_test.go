@@ -912,7 +912,7 @@ func TestRescanAppliesCandidateFinalityToExistingTransactions(t *testing.T) {
 }
 
 func TestFilterMerchantEventsDropsOtherMerchantEventsInMixedTransaction(t *testing.T) {
-	db := openTxRescanPostgresTestDB(t)
+	db := testdb.Open(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}); err != nil {
 		t.Fatalf("automigrate wallet ownership tables: %v", err)
 	}
@@ -1263,7 +1263,7 @@ func TestReplayHistoricalRangeAdvancesForAttestedEmptyBlock(t *testing.T) {
 }
 
 func TestReplayHistoricalRangeRecordsFactsIdempotently(t *testing.T) {
-	db := openTxRescanPostgresTestDB(t)
+	db := testdb.Open(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.Block{}, &models.Transaction{}, &models.ChainFact{}); err != nil {
 		t.Fatalf("automigrate chain facts: %v", err)
 	}
@@ -1364,7 +1364,7 @@ func TestReplayHistoricalRangeRecordsFactsIdempotently(t *testing.T) {
 }
 
 func TestDepositSettlementReloadsLockedChainFactAfterConcurrentReorg(t *testing.T) {
-	db := openTxRescanPostgresTestDB(t)
+	db := testdb.Open(t)
 	if err := db.AutoMigrate(&models.ChainFact{}, &models.MoneyEventInbox{}, &models.Deposit{}); err != nil {
 		t.Fatalf("automigrate stale fact race models: %v", err)
 	}
@@ -1401,20 +1401,7 @@ func TestDepositSettlementReloadsLockedChainFactAfterConcurrentReorg(t *testing.
 		t.Fatalf("lock fact for correction: %v", err)
 	}
 
-	attemptedCanonicalLock := make(chan struct{}, 1)
-	callbackName := "test:stale-canonical-lock:" + uuid.NewString()
-	if err := db.Callback().Query().Before("gorm:query").Register(callbackName, func(tx *gorm.DB) {
-		if _, locking := tx.Get("gateway:transaction-lock"); locking {
-			select {
-			case attemptedCanonicalLock <- struct{}{}:
-			default:
-			}
-		}
-	}); err != nil {
-		t.Fatalf("register canonical-lock callback: %v", err)
-	}
-	defer db.Callback().Query().Remove(callbackName)
-
+	waitForLock := observeCorrectionWait(t, db)
 	processor := depositsvc.New(depositsvc.Dependencies{
 		ChainFactRepo:       repositories.NewChainFactRepo(db),
 		MoneyEventInboxRepo: repositories.NewMoneyEventInboxRepo(db),
@@ -1429,11 +1416,7 @@ func TestDepositSettlementReloadsLockedChainFactAfterConcurrentReorg(t *testing.
 		processed <- processResult{summary: summary, err: err}
 	}()
 
-	select {
-	case <-attemptedCanonicalLock:
-	case <-time.After(5 * time.Second):
-		t.Fatal("settlement did not wait on the canonical correction lock")
-	}
+	waitForLock()
 	reorgedAt := time.Now().UTC().Truncate(time.Microsecond)
 	if err := correctionTx.Model(&models.ChainFact{}).Where(clause.Eq{Column: "event_id", Value: fact.EventID}).Updates(map[string]any{
 		"status": models.ChainFactStatusReorged, "reorged_at": &reorgedAt, "correction_reason": "concurrent canonical correction",
@@ -1465,7 +1448,7 @@ func TestDepositSettlementReloadsLockedChainFactAfterConcurrentReorg(t *testing.
 }
 
 func TestDepositSettlementRejectsFinalizedNonCanonicalChainFact(t *testing.T) {
-	db := openTxRescanPostgresTestDB(t)
+	db := testdb.Open(t)
 	if err := db.AutoMigrate(&models.Block{}, &models.ChainState{}, &models.ChainFact{}, &models.MoneyEventInbox{}, &models.Deposit{}); err != nil {
 		t.Fatalf("automigrate canonical settlement models: %v", err)
 	}
@@ -1510,7 +1493,7 @@ func TestDepositSettlementRejectsFinalizedNonCanonicalChainFact(t *testing.T) {
 }
 
 func TestPendingDepositSettlementWaitsForCanonicalCorrectionBeforeFactLock(t *testing.T) {
-	db := openTxRescanPostgresTestDB(t)
+	db := testdb.Open(t)
 	if err := db.AutoMigrate(&models.Block{}, &models.ChainFact{}, &models.Deposit{}, &models.Transaction{}); err != nil {
 		t.Fatalf("automigrate pending correction models: %v", err)
 	}
@@ -1560,20 +1543,7 @@ func TestPendingDepositSettlementWaitsForCanonicalCorrectionBeforeFactLock(t *te
 		t.Fatalf("lock pending fact: %v", err)
 	}
 
-	attemptedCanonicalLock := make(chan struct{}, 1)
-	callbackName := "test:pending-canonical-lock:" + uuid.NewString()
-	if err := db.Callback().Query().Before("gorm:query").Register(callbackName, func(tx *gorm.DB) {
-		if _, locking := tx.Get("gateway:transaction-lock"); locking {
-			select {
-			case attemptedCanonicalLock <- struct{}{}:
-			default:
-			}
-		}
-	}); err != nil {
-		t.Fatalf("register pending canonical-lock callback: %v", err)
-	}
-	defer db.Callback().Query().Remove(callbackName)
-
+	waitForLock := observeCorrectionWait(t, db)
 	processor := depositsvc.New(depositsvc.Dependencies{
 		ChainFactRepo: repositories.NewChainFactRepo(db),
 		DepositRepo:   repositories.NewDepositRepo(db),
@@ -1587,11 +1557,7 @@ func TestPendingDepositSettlementWaitsForCanonicalCorrectionBeforeFactLock(t *te
 		summary, err := processor.ProcessPendingDepositSafely(ctx, deposit)
 		done <- pendingResult{summary: summary, err: err}
 	}()
-	select {
-	case <-attemptedCanonicalLock:
-	case <-time.After(5 * time.Second):
-		t.Fatal("pending settlement did not wait on canonical correction")
-	}
+	waitForLock()
 	reorgedAt := time.Now().UTC().Truncate(time.Microsecond)
 	if err := correctionTx.Model(&models.ChainFact{}).Where(clause.Eq{Column: "id", Value: fact.ID}).Updates(map[string]any{"status": models.ChainFactStatusReorged, "reorged_at": &reorgedAt}).Error; err != nil {
 		t.Fatal(err)
@@ -1945,15 +1911,46 @@ func stringPtr(value string) *string {
 	return &value
 }
 
-func openTxRescanPostgresTestDB(t *testing.T) *gorm.DB {
+// A single-writer engine serializes at Begin, before any row callback.
+// Other drivers wait while trying to create the already locked key.
+func observeCorrectionWait(t *testing.T, db *gorm.DB) func() {
 	t.Helper()
-	dsn := os.Getenv("TXRESCAN_TEST_DATABASE_URL")
-	if dsn == "" {
-		dsn = os.Getenv("TEST_DATABASE_URL")
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if dsn == "" {
-		t.Skip("set TXRESCAN_TEST_DATABASE_URL to run txrescan Postgres tests")
+	attempted := make(chan struct{}, 1)
+	if !testdb.SingleWriter(db) {
+		name := "test:correction-wait:" + uuid.NewString()
+		if err := db.Callback().Create().Before("gorm:create").Register(name, func(tx *gorm.DB) {
+			if _, ok := tx.Statement.Dest.(*models.TransactionLock); ok {
+				select {
+				case attempted <- struct{}{}:
+				default:
+				}
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Callback().Create().Remove(name) })
 	}
-
-	return testdb.Open(t, dsn)
+	return func() {
+		t.Helper()
+		deadline := time.NewTimer(5 * time.Second)
+		defer deadline.Stop()
+		poll := time.NewTicker(time.Millisecond)
+		defer poll.Stop()
+		for {
+			select {
+			case <-attempted:
+				return
+			case <-poll.C:
+				if testdb.SingleWriter(db) && pool.Stats().InUse >= 2 {
+					return
+				}
+			case <-deadline.C:
+				t.Fatal("settlement did not wait for canonical correction")
+			}
+		}
+	}
 }

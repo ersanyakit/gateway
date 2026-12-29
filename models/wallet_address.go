@@ -37,7 +37,7 @@ const (
 )
 
 type WalletAddressReservation struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	MerchantID uuid.UUID `gorm:"type:uuid;not null;index;uniqueIndex:ux_wallet_address_reservations_owner,priority:1" json:"merchant_id"`
 	DomainID   uuid.UUID `gorm:"type:uuid;not null;index;uniqueIndex:ux_wallet_address_reservations_owner,priority:2" json:"domain_id"`
@@ -64,7 +64,7 @@ type WalletAddressReservation struct {
 }
 
 type WalletAddress struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	ChainID           constants.ChainID `gorm:"type:bigint;not null;uniqueIndex:ux_wallet_addresses_chain_address,priority:1;index;uniqueIndex:ux_wallet_addresses_hd_chain,priority:3" json:"chain_id"`
 	ChainName         string            `gorm:"size:64;not null;index" json:"chain_name"`
@@ -101,7 +101,7 @@ type WalletAddress struct {
 }
 
 type WalletAddressGapScanCursor struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	ChainID     constants.ChainID `gorm:"type:bigint;not null;index;uniqueIndex:ux_wallet_address_gap_scan_scope,priority:1" json:"chain_id"`
 	ChainName   string            `gorm:"size:64;not null;index" json:"chain_name"`
@@ -121,7 +121,7 @@ type WalletAddressGapScanCursor struct {
 }
 
 type WalletAddressGapScanAnomaly struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	ChainID     constants.ChainID `gorm:"type:bigint;not null;index" json:"chain_id"`
 	ChainName   string            `gorm:"size:64;not null;index" json:"chain_name"`

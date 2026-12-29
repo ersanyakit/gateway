@@ -125,14 +125,14 @@ func (s *Service) processFactWithInbox(ctx context.Context, fact models.ChainFac
 	}
 	var summary ProcessSummary
 	_, processed, err := s.deps.MoneyEventInboxRepo.ProcessWithDB(ctx, repositories.MoneyEventInboxConsumeParams{
-		EventID:          fact.EventID,
-		ConsumerName:     "deposit_fact_processor",
-		IdempotencyScope: "deposit_fact_processor:" + fact.EventID,
-		EventType:        strings.TrimSpace(fact.SourceEventType),
-		ResourceType:     "chain_fact",
-		ResourceID:       fact.ID.String(),
-		LockFor:          2 * time.Minute,
-		AdvisoryLockKeys: []string{repositories.CanonicalBlockLockKey(fact.ChainID, fact.BlockNumber)},
+		EventID:             fact.EventID,
+		ConsumerName:        "deposit_fact_processor",
+		IdempotencyScope:    "deposit_fact_processor:" + fact.EventID,
+		EventType:           strings.TrimSpace(fact.SourceEventType),
+		ResourceType:        "chain_fact",
+		ResourceID:          fact.ID.String(),
+		LockFor:             2 * time.Minute,
+		TransactionLockKeys: []string{repositories.CanonicalBlockLockKey(fact.ChainID, fact.BlockNumber)},
 		Evidence: map[string]any{
 			"chain_id":         fact.ChainID,
 			"tx_hash":          fact.TxHash,

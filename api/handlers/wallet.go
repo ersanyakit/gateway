@@ -32,7 +32,7 @@ func HandleWalletCreate(s *services.WalletService) fiber.Handler {
 		if err := c.Bind().Body(&params); err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 				"success": false,
-				"error":   "Invalid JSON body: " + err.Error(),
+				"error":   "Invalid JSON body",
 			})
 		}
 
@@ -48,7 +48,7 @@ func HandleWalletCreate(s *services.WalletService) fiber.Handler {
 		wallet, err := s.Create(params)
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-				"error": "Failed to create wallet: " + err.Error(),
+				"error": "Failed to create wallet",
 			})
 		}
 

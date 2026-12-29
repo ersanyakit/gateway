@@ -16,7 +16,7 @@ const (
 )
 
 type Admin struct {
-	ID          uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID          uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 	Email       string    `gorm:"size:255;not null;uniqueIndex" json:"email"`
 	Password    string    `json:"-"`
 	Name        string    `gorm:"size:128" json:"name"`
@@ -30,7 +30,7 @@ type Admin struct {
 
 func (a *Admin) BeforeCreate(tx *gorm.DB) error {
 	a.Role = NormalizeAdminRole(a.Role)
-	return nil
+	return ensureUUID(&a.ID)
 }
 
 func (a *Admin) BeforeUpdate(tx *gorm.DB) error {

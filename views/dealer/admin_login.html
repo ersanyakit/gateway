@@ -9,7 +9,7 @@
     <div class="flex items-start justify-between gap-4">
       <div>
         <h2 class="m-0 text-2xl font-black text-ink" id="admin-login-title">Admin girişi</h2>
-        <p class="m-0 mt-2 text-sm leading-6 text-muted">{{.OIDCProvider}} veya şifre ile devam et.</p>
+        <p class="m-0 mt-2 text-sm leading-6 text-muted">{{if .OIDCLoginURL}}{{.OIDCProvider}} veya şifre ile devam et.{{else}}E-posta ve şifrenizle giriş yapın.{{end}}</p>
       </div>
       <span class="grid h-11 w-11 shrink-0 place-items-center rounded-2xl border border-line bg-white text-sm font-black text-accentHover shadow-sm">A</span>
     </div>
@@ -23,6 +23,7 @@
     </details>
     {{end}}
 
+    {{if .OIDCLoginURL}}
     <a class="flex min-h-[72px] items-center gap-4 rounded-3xl border border-transparent bg-accentSoft p-4 hover:border-accent" href="{{.OIDCLoginURL}}">
       <span class="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-white text-sm font-black text-accentHover shadow-sm">O</span>
       <span>
@@ -36,6 +37,7 @@
       <span>veya</span>
       <span class="h-px bg-line"></span>
     </div>
+    {{end}}
 
     <form class="grid gap-3" method="post" action="/admin/login">
       <label class="grid gap-2 text-sm font-bold text-muted" for="email">E-posta

@@ -1,0 +1,47 @@
+<section class="admin-vscode-page grid gap-4" aria-labelledby="support-title">
+  <header class="admin-workbench-header rounded-3xl border border-line bg-white p-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 id="support-title" class="m-0 text-xl font-bold text-ink">Destek talepleri</h1>
+        <p class="mt-1 text-sm text-muted">{{if .Closed}}Kapatılan{{else}}Yanıt bekleyen{{end}} talep sayısı {{.AdminPagination.Total}}</p>
+      </div>
+      <a class="inline-flex min-h-10 items-center rounded-xl border border-line px-4 text-sm font-semibold text-ink" href="/admin">Yönetime dön</a>
+    </div>
+  </header>
+  <div class="admin-shell">
+    <div class="admin-activitybar" aria-hidden="true"><span class="admin-activity-dot is-active"></span></div>
+    <aside class="panel-tree admin-tree" aria-label="Destek menüsü">
+      {{template "dealer/partials/tree_header" .}}
+      <nav id="panel-tree-links" class="tree-body" aria-label="Talep durumu">
+        <a class="tree-item" href="/admin/support" {{if not .Closed}}aria-current="page"{{end}}><img src="/assets/illustrations/support.avif" width="24" height="24" alt=""><span>Açık talepler</span></a>
+        <a class="tree-item" href="/admin/support?status=closed" {{if .Closed}}aria-current="page"{{end}}><img src="/assets/illustrations/confirmations.avif" width="24" height="24" alt=""><span>Kapatılanlar</span></a>
+        <p class="tree-empty" role="status" hidden>Sonuç bulunamadı.</p>
+      </nav>
+    </aside>
+    <div class="admin-main" data-panel="support">
+      {{if .Success}}<p role="status" class="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-700">{{.Success}}</p>{{end}}
+      {{if .Error}}<p role="alert" class="rounded-xl bg-red-50 p-4 text-sm text-red-700">{{.Error}}</p>{{end}}
+      {{range .Requests}}
+      <article class="min-w-0 rounded-3xl border border-line bg-white p-4">
+        <header class="flex flex-wrap items-center justify-between gap-3">
+          <h2 class="text-base font-bold text-ink">{{.Label}}</h2>
+          <span class="text-xs font-semibold text-muted">{{if eq .Language "tr"}}Türkçe{{else}}İngilizce{{end}} · {{.CreatedAt.UTC.Format "02.01.2006 15:04"}} UTC</span>
+        </header>
+        <p class="mt-2 break-all text-sm font-semibold text-ink">{{.Email}}</p>
+        <p class="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-ink" lang="{{.Language}}" dir="auto">{{.Message}}</p>
+        {{if .ClosedAt}}
+        <p class="mt-4 break-words text-xs text-muted">{{.ClosedBy}} tarafından {{.ClosedAt.UTC.Format "02.01.2006 15:04"}} UTC tarihinde kapatıldı.</p>
+        {{else}}
+        <form method="post" action="/admin/support/{{.ID}}/close" class="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <span class="text-xs text-muted">Talebi kapattığınızda e-posta gönderilmez.</span>
+          <button type="submit" class="inline-flex min-h-10 items-center rounded-xl bg-accent px-4 text-sm font-bold text-white hover:bg-accentHover">Talebi kapat</button>
+        </form>
+        {{end}}
+      </article>
+      {{else}}
+      <p class="rounded-3xl border border-line bg-white p-4 text-sm text-muted">{{if .Closed}}Kapatılan talep yok.{{else}}Açık talep yok.{{end}}</p>
+      {{end}}
+      {{if gt .AdminPagination.TotalPages 1}}{{template "pg" .AdminPagination}}{{end}}
+    </div>
+  </div>
+</section>

@@ -95,9 +95,6 @@ func (r *WalletRepo) getNextLegacyHDIndex(ctx context.Context, db *gorm.DB, merc
 }
 
 func (r *WalletRepo) lockLegacyHDIndex(ctx context.Context, tx *gorm.DB, merchantID, domainID uuid.UUID, hdAccountID uint32) error {
-	if tx.Dialector == nil || tx.Dialector.Name() != "postgres" {
-		return nil
-	}
 	key := fmt.Sprintf("wallet-legacy-hd-index:%s:%s:%d", merchantID, domainID, hdAccountID)
 	return lockTransactionKey(ctx, tx, key)
 }
@@ -614,7 +611,7 @@ func (r *WalletRepo) SearchByMerchantPage(ctx context.Context, merchantID uuid.U
 	base := r.DB().WithContext(ctx).Where(eq("merchant_id", merchantID))
 	if search != "" {
 		like := "%" + search + "%"
-		base = base.Where(clause.Or(ilike("user_id", like), ilike("product_id", like)))
+		base = base.Where(clause.Or(likeFold("user_id", like), likeFold("product_id", like)))
 	}
 	var total int64
 	if err := base.Model(&models.Wallet{}).Count(&total).Error; err != nil {
@@ -641,7 +638,7 @@ func (r *WalletRepo) SearchByDomainPage(ctx context.Context, merchantID, domainI
 	base := r.DB().WithContext(ctx).Where(clause.And(eq("merchant_id", merchantID), eq("domain_id", domainID)))
 	if search != "" {
 		like := "%" + search + "%"
-		base = base.Where(clause.Or(ilike("user_id", like), ilike("label", like)))
+		base = base.Where(clause.Or(likeFold("user_id", like), likeFold("label", like)))
 	}
 	var total int64
 	if err := base.Model(&models.Wallet{}).Count(&total).Error; err != nil {
@@ -671,7 +668,7 @@ func (r *WalletRepo) listByDomainProductPrefixPage(ctx context.Context, merchant
 		Where(clause.And(eq("merchant_id", merchantID), eq("domain_id", domainID), likeMatch("product_id", productPrefix+"%")))
 	if search != "" {
 		like := "%" + search + "%"
-		base = base.Where(ilike("user_id", like))
+		base = base.Where(likeFold("user_id", like))
 	}
 	var total int64
 	if err := base.Model(&models.Wallet{}).Count(&total).Error; err != nil {

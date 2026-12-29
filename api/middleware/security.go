@@ -12,13 +12,19 @@ import (
 
 func SecurityHeaders() fiber.Handler {
 	return func(c fiber.Ctx) error {
+		// Dynamic responses, redirects and errors can contain account data
+		// or checkout tokens. The static file handler sets its own max-age.
+		c.Set(fiber.HeaderCacheControl, "no-store")
 		c.Set("X-Content-Type-Options", "nosniff")
 		c.Set("X-Frame-Options", "DENY")
 		c.Set("X-XSS-Protection", "0")
-		c.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		c.Set(fiber.HeaderContentSecurityPolicy, "base-uri 'none'; object-src 'none'; frame-ancestors 'none'")
+		// Keep the same-origin form fallback while excluding tokens and
+		// merchant identifiers from referrers sent to other sites.
+		c.Set(fiber.HeaderReferrerPolicy, "same-origin")
 		c.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
-		if strings.EqualFold(c.Protocol(), "https") {
-			c.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		if strings.EqualFold(c.Scheme(), "https") {
+			c.Set(fiber.HeaderStrictTransportSecurity, "max-age=31536000; includeSubDomains")
 		}
 		return c.Next()
 	}

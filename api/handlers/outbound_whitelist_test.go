@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"errors"
-	"os"
 	"strings"
 	"testing"
 
@@ -44,7 +43,7 @@ func TestOutboundWhitelistEnvironmentMatchesByNetwork(t *testing.T) {
 
 func TestOutboundWhitelistStoredAndEnvironmentOnlyDeferNewRefund(t *testing.T) {
 	clearOutboundPolicyTestEnv(t)
-	db := testdb.Open(t, os.Getenv("TEST_DATABASE_URL"))
+	db := testdb.Open(t)
 	if err := db.AutoMigrate(&models.OutboundPolicySetting{}, &models.OutboundAddressWhitelist{}); err != nil {
 		t.Fatal(err)
 	}

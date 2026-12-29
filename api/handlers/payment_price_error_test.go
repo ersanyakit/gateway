@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"math/big"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 
 	"core/asset"
 	"core/models"
+	"core/repositories"
 
 	"github.com/gofiber/fiber/v3"
 	fiberhtml "github.com/gofiber/template/html/v3"
@@ -27,16 +29,66 @@ func (o *offlinePriceOracle) Price(context.Context, string, string) (*big.Rat, e
 	o.calls++
 	return nil, &url.Error{
 		Op:  "Get",
-		URL: "https://provider.invalid/quote?key=secret-token",
-		Err: errors.New("private upstream failure"),
+		URL: "http://127.0.0.1:1/simple/price?key=secret-token",
+		Err: errors.New(privateDiagnostic),
 	}
 }
 
 func assertPrivatePriceErrorHidden(t *testing.T, text string) {
 	t.Helper()
-	for _, detail := range []string{"provider.invalid", "secret-token", "private upstream failure"} {
+	for _, detail := range []string{"127.0.0.1", "simple/price", "secret-token", "connection refused", "private-marker"} {
 		if strings.Contains(text, detail) {
 			t.Errorf("provider detail %q leaked", detail)
+		}
+	}
+}
+
+func TestPaymentLinkPriceErrorBeforeWalletAllocation(t *testing.T) {
+	f := newHistoryFixture(t)
+	if err := f.db.AutoMigrate(&models.Product{}, &models.NetworkOperationalState{}); err != nil {
+		t.Fatal(err)
+	}
+	products := repositories.NewProductRepo(f.db)
+	chainID := int64(0)
+	product := models.Product{
+		MerchantID: f.wallet.MerchantID, DomainID: f.wallet.DomainID, IsActive: true,
+		Name: "Test", Amount: "10", Currency: "USD", DefaultChainID: &chainID, DefaultSymbol: "BTC",
+	}
+	if err := products.Create(context.Background(), &product); err != nil {
+		t.Fatal(err)
+	}
+	registry := asset.NewRegistry()
+	registry.Register(asset.NewBTC())
+	oracle := &offlinePriceOracle{}
+	app := fiber.New(fiber.Config{Views: fiberhtml.New("../../views", ".html")})
+	app.Get("/payment-links/:token", HandlePaymentLink(DealerDeps{
+		NetworkOperationalStateRepo: repositories.NewNetworkOperationalStateRepo(f.db),
+		ProductRepo:                 products, PaymentRepo: f.deps.PaymentRepo, WalletRepo: repositories.NewWalletRepo(f.deps.DomainRepo),
+		AssetRegistry: registry, PriceOracle: oracle,
+	}))
+	for _, lang := range []string{"tr", "en"} {
+		path := "/payment-links/" + product.LinkToken + "?lang=" + lang
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != fiber.StatusServiceUnavailable {
+			t.Fatalf("%s status=%d error=%v body=%s", lang, resp.StatusCode, err, body)
+		}
+		assertPrivatePriceErrorHidden(t, string(body))
+		if !strings.Contains(html.UnescapeString(string(body)), checkoutPriceUnavailableMessage(lang)) {
+			t.Errorf("%s missing price message", lang)
+		}
+	}
+	if oracle.calls != 2 {
+		t.Errorf("price calls=%d, want 2", oracle.calls)
+	}
+	for model, want := range map[any]int64{&models.PaymentSession{}: 0, &models.Wallet{}: 1, &models.PriceQuote{}: 0} {
+		var count int64
+		if err := f.db.Model(model).Count(&count).Error; err != nil || count != want {
+			t.Errorf("%T count=%d want=%d error=%v", model, count, want, err)
 		}
 	}
 }

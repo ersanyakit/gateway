@@ -1,63 +1,41 @@
-<section class="merchant-auth" aria-labelledby="access-title">
-  <div class="auth-intro">
-    <div class="auth-kicker">Üye işyeri portalı</div>
-    <h1 id="access-title">Ödemelerinizi güvenle yönetin.</h1>
-    <p>Alan adlarınızı ve ödeme sayfalarınızı tek panelden yönetin. Gelen ödemeleri ve çekim taleplerini takip edin.</p>
+{{$tr := ne .Language "en"}}
+<section class="merchant-auth merchant-login" aria-labelledby="login-title">
+  <div class="auth-heading">
+    <img class="auth-art" src="/assets/illustrations/merchant-login.avif" width="512" height="512"
+         alt="{{if $tr}}Satıcı mavi kapıyı altın anahtarla açıyor.{{else}}A merchant opens a blue door with a golden key.{{end}}" fetchpriority="high" draggable="false">
+    <h1 id="login-title">{{if $tr}}Üye işyeri girişi{{else}}Merchant login{{end}}</h1>
+    <p>{{if $tr}}Ödeme linklerinizi ve siparişlerinizi yönetin.{{else}}Manage your payment links and orders.{{end}}</p>
   </div>
-
-  <div class="auth-features">
-    <div><strong>Çoklu ağ</strong><span>Kripto ödemeleri</span></div>
-    <div><strong>API</strong><span>Ödeme oturumları</span></div>
-    <div><strong>OIDC</strong><span>Kurumsal giriş</span></div>
-  </div>
-
-  <section class="auth-card" aria-labelledby="login-title">
-    <div class="auth-heading">
-      <div>
-        <h2 id="login-title">Üye işyeri girişi</h2>
-        <p>{{.OIDCProvider}} veya e-posta ile devam edin.</p>
-      </div>
-      <span class="auth-mark" aria-hidden="true">G</span>
-    </div>
-
+  <div class="auth-card">
     {{if .Success}}<div role="status" class="auth-notice">{{.Success}}</div>{{end}}
     {{if .Error}}<div role="alert" class="auth-notice">{{.Error}}</div>{{end}}
 
+    {{if .OIDCLoginURL}}
     <a class="auth-option" href="{{.OIDCLoginURL}}">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <rect x="4" y="10" width="16" height="11" rx="3"/>
         <path d="M7 10V7a5 5 0 0 1 10 0v3M12 14v3"/>
       </svg>
-      <span>
-        <strong>OIDC ile devam et</strong>
-        <small>Kurumsal kimlik sağlayıcı</small>
-      </span>
+      <span>{{if $tr}}{{.OIDCProvider}} ile devam et{{else}}Continue with {{if eq .OIDCProvider "Kurumsal hesap"}}a work account{{else}}{{.OIDCProvider}}{{end}}{{end}}</span>
     </a>
 
-    <div class="auth-divider">veya</div>
+    <div class="auth-divider">{{if $tr}}veya e-posta ile{{else}}or use email{{end}}</div>
+    {{end}}
 
     <form method="post" action="{{.LoginURL}}">
-      <label for="email">
-        E-posta
-        <input id="email" name="email" type="email" autocomplete="email" required>
-      </label>
-
-      <label for="password">
-        Şifre
-        <input id="password" name="password" type="password" autocomplete="current-password" required>
-      </label>
-
-      <button type="submit">Giriş yap</button>
+      <div class="auth-field">
+        <label for="email">{{if $tr}}E-posta{{else}}Email{{end}}</label>
+        <input id="email" name="email" type="email" autocomplete="email" placeholder="{{if $tr}}ornek@sirket.com{{else}}you@company.com{{end}}" required>
+      </div>
+      <div class="auth-field">
+        <label for="password">{{if $tr}}Şifre{{else}}Password{{end}}</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" placeholder="{{if $tr}}Şifrenizi girin{{else}}Enter your password{{end}}" required>
+      </div>
+      <div class="auth-actions">
+        <a href="/?lang={{if $tr}}tr{{else}}en{{end}}" data-auth-close><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>{{if $tr}}Geri{{else}}Back{{end}}</a>
+        <button type="submit">{{if $tr}}Giriş yap{{else}}Log in{{end}}<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+      </div>
     </form>
-
-    <a class="auth-option auth-option-register" href="{{.RegisterURL}}">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
-        <path d="M12 5v14M5 12h14"/>
-      </svg>
-      <span>
-        <strong>Yeni üye işyeri hesabı oluştur</strong>
-        <small>E-posta ile kayıt</small>
-      </span>
-    </a>
-  </section>
+    <p class="auth-return">{{if $tr}}Hesabınız yok mu?{{else}}Don’t have an account?{{end}} <a href="{{.RegisterURL}}" data-auth="register">{{if $tr}}Kayıt olun{{else}}Sign up{{end}}</a></p>
+  </div>
 </section>

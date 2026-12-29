@@ -63,7 +63,7 @@ func TestResetPaymentWebhookDeliveryStateOnlyWhenEventChanges(t *testing.T) {
 }
 
 func TestPaymentRepoMarkFailedForTestMarksAwaitingSession(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.PaymentSession{}); err != nil {
 		t.Fatalf("automigrate payment fail test models: %v", err)
 	}
@@ -498,7 +498,7 @@ func TestPaymentMatchSourceKeepsIdempotencyGuardrails(t *testing.T) {
 }
 
 func TestPaymentRepoMarkReorgedUpdatesAllMatchedOutcomeStatuses(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.PaymentSession{}, &models.PaymentDepositAllocation{}, &models.MoneyEventOutbox{}, &models.ReconciliationJob{}); err != nil {
 		t.Fatalf("automigrate payment reorg models: %v", err)
 	}
@@ -619,7 +619,7 @@ func TestPaymentRepoMarkReorgedUpdatesAllMatchedOutcomeStatuses(t *testing.T) {
 }
 
 func TestPaymentRepoMarkReorgedBackfillsLegacyPaidOutcome(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.PaymentSession{}, &models.PaymentDepositAllocation{}, &models.ReconciliationJob{}); err != nil {
 		t.Fatalf("automigrate payment reorg models: %v", err)
 	}
@@ -702,7 +702,7 @@ func TestPaymentRepoMarkReorgedBackfillsLegacyPaidOutcome(t *testing.T) {
 }
 
 func TestPaymentRepoMarkReorgedCorrectsAggregateAllocationWithoutSessionTxHash(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.PaymentSession{}, &models.PaymentDepositAllocation{}, &models.ReconciliationJob{}); err != nil {
 		t.Fatalf("automigrate aggregate reorg models: %v", err)
 	}
@@ -769,11 +769,11 @@ func TestPaymentRepoMarkReorgedCorrectsAggregateAllocationWithoutSessionTxHash(t
 	if updatedAllocation.Status != models.PaymentDepositAllocationStatusReorged || updatedAllocation.ReorgedAt == nil {
 		t.Fatalf("aggregate reorg allocation = %#v", updatedAllocation)
 	}
-	requirePostgresCount(t, db, &models.ReconciliationJob{}, eq("resource_id", txUniqueHash), 1)
+	requireRecordCount(t, db, &models.ReconciliationJob{}, eq("resource_id", txUniqueHash), 1)
 }
 
 func TestPaymentRepoMarkReorgedDoesNotReopenAlreadyCorrectedWebhook(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.PaymentSession{}, &models.PaymentDepositAllocation{}, &models.ReconciliationJob{}); err != nil {
 		t.Fatalf("automigrate payment reorg models: %v", err)
 	}
@@ -857,7 +857,7 @@ func TestPaymentRepoMarkReorgedDoesNotReopenAlreadyCorrectedWebhook(t *testing.T
 }
 
 func TestPaymentRepoMatchFinalizedTransactionPersistsOutcomeAndIsIdempotent(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.PaymentSession{}, &models.PaymentDepositAllocation{}, &models.MoneyEventOutbox{}, &models.ReconciliationJob{}); err != nil {
 		t.Fatalf("automigrate payment match models: %v", err)
 	}
@@ -970,7 +970,7 @@ func TestPaymentRepoMatchFinalizedTransactionPersistsOutcomeAndIsIdempotent(t *t
 }
 
 func TestPaymentRepoAggregatesFinalizedDepositsByPolicy(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.PaymentSession{}, &models.PaymentDepositAllocation{}, &models.Deposit{}, &models.MoneyEventOutbox{}, &models.ReconciliationJob{}); err != nil {
 		t.Fatalf("automigrate aggregate payment models: %v", err)
 	}
@@ -1057,11 +1057,11 @@ func TestPaymentRepoAggregatesFinalizedDepositsByPolicy(t *testing.T) {
 	if second.Session.WebhookEvent != constants.WebhookEventPaymentSucceeded || second.Session.WebhookSentAt != nil || second.Session.WebhookAttempts != 0 || second.Session.WebhookLastError != "" || second.Session.WebhookLockedUntil != nil {
 		t.Fatalf("succeeded event retained partial-event delivery state: %#v", second.Session)
 	}
-	requirePostgresCount(t, db, &models.PaymentDepositAllocation{}, eq("payment_session_id", session.ID), 2)
+	requireRecordCount(t, db, &models.PaymentDepositAllocation{}, eq("payment_session_id", session.ID), 2)
 }
 
 func TestPaymentRepoQuarantinesWrongMemoWithoutPaymentSuccess(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.PaymentSession{}, &models.PaymentDepositAllocation{}, &models.Deposit{}, &models.MoneyEventOutbox{}, &models.ReconciliationJob{}); err != nil {
 		t.Fatalf("automigrate memo payment models: %v", err)
 	}
@@ -1131,8 +1131,8 @@ func TestPaymentRepoQuarantinesWrongMemoWithoutPaymentSuccess(t *testing.T) {
 	if allocations != 1 {
 		t.Fatalf("wrong memo allocations = %d, want 1", allocations)
 	}
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("aggregate_id", session.ID.String()), 1)
-	requirePostgresCount(t, db, &models.ReconciliationJob{}, eq("resource_id", session.ID.String()), 1)
+	requireRecordCount(t, db, &models.MoneyEventOutbox{}, eq("aggregate_id", session.ID.String()), 1)
+	requireRecordCount(t, db, &models.ReconciliationJob{}, eq("resource_id", session.ID.String()), 1)
 }
 
 func paymentMatchTestTx(chainID constants.ChainID, symbol string, token *string, amount string) models.Transaction {

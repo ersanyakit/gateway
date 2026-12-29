@@ -13,7 +13,7 @@ import (
 )
 
 func TestOutboundTransactionRepoCreateAndClaimDueAreIdempotent(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.OutboundTransaction{}, &models.OutboundChainResourceReservation{}); err != nil {
 		t.Fatalf("automigrate outbound tables: %v", err)
 	}
@@ -62,7 +62,7 @@ func TestOutboundTransactionRepoCreateAndClaimDueAreIdempotent(t *testing.T) {
 }
 
 func TestOutboundTransactionRepoDefersForNetworkStateWithoutConsumingAttempt(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.OutboundTransaction{}, &models.OutboundChainResourceReservation{}); err != nil {
 		t.Fatalf("automigrate outbound tables: %v", err)
 	}
@@ -91,7 +91,7 @@ func TestOutboundTransactionRepoDefersForNetworkStateWithoutConsumingAttempt(t *
 }
 
 func TestOutboundTransactionRepoSequenceReservationReleasesAndConsumes(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.OutboundTransaction{}, &models.OutboundChainResourceReservation{}); err != nil {
 		t.Fatalf("automigrate outbound tables: %v", err)
 	}
@@ -147,7 +147,7 @@ func TestOutboundTransactionRepoSequenceReservationReleasesAndConsumes(t *testin
 }
 
 func TestOutboundTransactionRepoUTXOConsumptionBlocksReuse(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.OutboundTransaction{}, &models.OutboundChainResourceReservation{}); err != nil {
 		t.Fatalf("automigrate outbound tables: %v", err)
 	}
@@ -202,7 +202,7 @@ func TestOutboundTransactionRepoUTXOConsumptionBlocksReuse(t *testing.T) {
 }
 
 func TestOutboundTransactionRepoResourceTerminalTransitions(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.OutboundTransaction{}, &models.OutboundChainResourceReservation{}); err != nil {
 		t.Fatalf("automigrate outbound tables: %v", err)
 	}

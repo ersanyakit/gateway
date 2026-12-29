@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strconv"
 	"testing"
 	"time"
@@ -38,7 +37,7 @@ type historyFixture struct {
 
 func newHistoryFixture(t *testing.T) historyFixture {
 	t.Helper()
-	db := testdb.Open(t, os.Getenv("TEST_DATABASE_URL"))
+	db := testdb.Open(t)
 	t.Setenv("MASTER_KEY", "history-test-key")
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.PaymentSession{}, &models.APISignedRequestReplay{}, &models.IdempotencyKey{}, &models.PriceQuote{}, &models.WebhookDelivery{}, &models.WebhookResourceSequence{}); err != nil {
 		t.Fatal(err)

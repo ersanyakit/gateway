@@ -241,7 +241,7 @@ func handlePaymentCreate(deps PaymentHandlerDeps, mode paymentCreateMode) fiber.
 
 		var params types.PaymentCreateParams
 		if err := c.Bind().Body(&params); err != nil {
-			return paymentCreateError(c, mode, fiber.StatusBadRequest, "Invalid JSON body: "+err.Error())
+			return paymentCreateError(c, mode, fiber.StatusBadRequest, "Invalid JSON body")
 		}
 		params.Context = c.Context()
 		if err := params.Validate(); err != nil {
@@ -275,15 +275,12 @@ func handlePaymentCreate(deps PaymentHandlerDeps, mode paymentCreateMode) fiber.
 		if deps.IdempotencyRepo != nil && idempotencyKey != "" {
 			requestHash, err := deps.IdempotencyRepo.RequestHash(params)
 			if err != nil {
-				return paymentCreateError(c, mode, fiber.StatusInternalServerError, "idempotency hash failed: "+err.Error())
+				return paymentCreateError(c, mode, fiber.StatusInternalServerError, "idempotency check failed")
 			}
 			record, shouldCreate, err := deps.IdempotencyRepo.Begin(params.Context, domain.ID, domain.MerchantID, idempotencyKey, requestHash, 24*time.Hour)
 			if err != nil {
-				status := fiber.StatusInternalServerError
-				if errors.Is(err, repositories.ErrIdempotencyConflict) {
-					status = fiber.StatusConflict
-				}
-				return paymentCreateError(c, mode, status, err.Error())
+				status, message := idempotencyCheckError(err)
+				return paymentCreateError(c, mode, status, message)
 			}
 			idempotencyRecord = record
 			if !shouldCreate {
@@ -326,7 +323,7 @@ func handlePaymentCreate(deps PaymentHandlerDeps, mode paymentCreateMode) fiber.
 		})
 		if err != nil {
 			failPaymentCreateIdempotency(params.Context, deps.IdempotencyRepo, idempotencyRecord, err)
-			return paymentCreateError(c, mode, fiber.StatusInternalServerError, "wallet create failed: "+err.Error())
+			return paymentCreateError(c, mode, fiber.StatusInternalServerError, "wallet creation failed")
 		}
 
 		session := &models.PaymentSession{
@@ -372,7 +369,7 @@ func handlePaymentCreate(deps PaymentHandlerDeps, mode paymentCreateMode) fiber.
 		err = persistCheckout(params.Context, deps.PaymentRepo, deps.IdempotencyRepo, session, *wallet, selection, complete)
 		if err != nil {
 			failPaymentCreateIdempotency(params.Context, deps.IdempotencyRepo, idempotencyRecord, err)
-			log.Printf("payment creation failed stage=%q error=%v", failure, err)
+			log.Printf("payment creation failed stage=%q error_type=%T", failure, err)
 			return paymentCreateError(c, mode, fiber.StatusInternalServerError, failure)
 		}
 		return c.Status(fiber.StatusCreated).JSON(response)
@@ -386,6 +383,13 @@ func failPaymentCreateIdempotency(ctx context.Context, repo paymentIdempotencyRe
 	if err := repo.Fail(ctx, record.ID, cause.Error()); err != nil {
 		log.Printf("payment idempotency fail record_id=%s error=%v", record.ID, err)
 	}
+}
+
+func idempotencyCheckError(err error) (int, string) {
+	if errors.Is(err, repositories.ErrIdempotencyConflict) {
+		return fiber.StatusConflict, repositories.ErrIdempotencyConflict.Error()
+	}
+	return fiber.StatusInternalServerError, "idempotency check failed"
 }
 
 func paymentCreateError(c fiber.Ctx, mode paymentCreateMode, status int, msg string) error {
@@ -403,7 +407,7 @@ func preparePaymentCreateAssetSelection(ctx context.Context, registry *asset.Reg
 		return nil, nil
 	}
 	if registry == nil {
-		return nil, errors.New("asset registry is not configured")
+		return nil, errors.New("Selected asset is not available.")
 	}
 	if params.ChainID == nil || params.Symbol == nil || strings.TrimSpace(*params.Symbol) == "" {
 		return nil, errors.New("chain_id and symbol are required when selecting an asset")
@@ -1395,13 +1399,7 @@ func resolvePaymentDomain(c fiber.Ctx, repo paymentDomainLookup, params types.Pa
 		}
 	}
 	if apiKey != "" {
-		if repo == nil {
-			return nil, errors.New("domain repository is not configured")
-		}
-		return repo.FindByAPIKey(types.DomainParams{
-			Context: params.Context,
-			APIKey:  &apiKey,
-		})
+		return lookupPaymentDomain(repo, types.DomainParams{Context: params.Context, APIKey: &apiKey})
 	}
 	return nil, errors.New("X-API-Key header or Authorization: Bearer <key> is required")
 }

@@ -55,7 +55,7 @@ func refundForPayment(session models.PaymentSession, amount string) *models.Refu
 }
 
 func TestConcurrentRefundsUsePaymentLimitAcrossDistinctRequests(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	session, ledger := refundTestPayment(t, db)
 	pool, err := db.DB()
 	if err != nil {
@@ -89,9 +89,9 @@ func TestConcurrentRefundsUsePaymentLimitAcrossDistinctRequests(t *testing.T) {
 	if success != 3 || denied != 5 {
 		t.Fatalf("success=%d denied=%d", success, denied)
 	}
-	requirePostgresCount(t, db, &models.Refund{}, eq("payment_id", session.ID), 3)
+	requireRecordCount(t, db, &models.Refund{}, eq("payment_id", session.ID), 3)
 	requireLedgerCount(t, db, 6, eq("entry_type", models.LedgerEntryTypeRefundHold))
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_type", constants.WebhookEventRefundRequestedV1), 3)
+	requireRecordCount(t, db, &models.MoneyEventOutbox{}, eq("event_type", constants.WebhookEventRefundRequestedV1), 3)
 	if err := repo.CreateWithHold(ctx, refundForPayment(session, "10"), session, ledger); err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestConcurrentRefundsUsePaymentLimitAcrossDistinctRequests(t *testing.T) {
 }
 
 func TestRefundLocksPersistedPaymentScopeAndStatus(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	session, ledger := refundTestPayment(t, db)
 	ctx := context.Background()
 	repo := NewRefundRepo(db)
@@ -154,12 +154,12 @@ func TestRefundLocksPersistedPaymentScopeAndStatus(t *testing.T) {
 	if _, err := repo.ClaimPendingWithHold(ctx, refund.ID, "operator", session, ledger); !errors.Is(err, ErrRefundPaymentInvalid) {
 		t.Fatalf("stale approval accepted: %v", err)
 	}
-	requirePostgresCount(t, db, &models.Refund{}, eq("status", models.RefundStatusPending), 1)
+	requireRecordCount(t, db, &models.Refund{}, eq("status", models.RefundStatusPending), 1)
 	requireLedgerCount(t, db, 2, eq("entry_type", models.LedgerEntryTypeRefundHold))
 }
 
 func TestRefundTotalIncludesUnresolvedBroadcastUntilFinalFailure(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	session, ledger := refundTestPayment(t, db)
 	repo := NewRefundRepo(db)
 	ctx := context.Background()
@@ -181,7 +181,7 @@ func TestRefundTotalIncludesUnresolvedBroadcastUntilFinalFailure(t *testing.T) {
 }
 
 func TestRefundRequiresMatchingConfirmedOriginalTransaction(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	session, ledger := refundTestPayment(t, db)
 	if err := db.AutoMigrate(&models.Transaction{}); err != nil {
 		t.Fatal(err)
@@ -209,11 +209,11 @@ func TestRefundRequiresMatchingConfirmedOriginalTransaction(t *testing.T) {
 	if _, err := repo.ClaimPendingWithHoldAndSource(ctx, refund.ID, "operator", session, models.Wallet{}, deposit.FromAddress, ledger); !errors.Is(err, ErrRefundDestination) {
 		t.Fatalf("reorged payment approved: %v", err)
 	}
-	requirePostgresCount(t, db, &models.Refund{}, eq("status", models.RefundStatusPending), 1)
+	requireRecordCount(t, db, &models.Refund{}, eq("status", models.RefundStatusPending), 1)
 }
 
 func TestAggregateRefundRequiresSingleVerifiedSender(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	session, ledger := refundTestPayment(t, db)
 	if err := db.AutoMigrate(&models.Transaction{}, &models.PaymentDepositAllocation{}); err != nil {
 		t.Fatal(err)
@@ -255,7 +255,7 @@ func TestAggregateRefundRequiresSingleVerifiedSender(t *testing.T) {
 }
 
 func TestRefundRepoHoldPathsRequireLedger(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Refund{}); err != nil {
 		t.Fatalf("automigrate refunds: %v", err)
 	}
@@ -296,7 +296,7 @@ func TestRefundRepoHoldPathsRequireLedger(t *testing.T) {
 }
 
 func TestRefundRepoSumActiveAmountRawByMerchantSince(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.Refund{}); err != nil {
 		t.Fatalf("automigrate refund tables: %v", err)
 	}
@@ -326,7 +326,7 @@ func TestRefundRepoSumActiveAmountRawByMerchantSince(t *testing.T) {
 }
 
 func TestRefundRepoMarkFailedReleasesPreBroadcastHold(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.Refund{}, &models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate refund hold tables: %v", err)
 	}
@@ -376,7 +376,7 @@ func TestRefundRepoMarkFailedReleasesPreBroadcastHold(t *testing.T) {
 }
 
 func TestRefundRepoClaimPendingPersistsSourceWalletAndBroadcastMetadata(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.Refund{}, &models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate refund lifecycle tables: %v", err)
 	}
@@ -438,7 +438,7 @@ func TestRefundRepoClaimPendingPersistsSourceWalletAndBroadcastMetadata(t *testi
 }
 
 func TestRefundRepoClaimPendingUsesSourceWalletForLedgerHoldAndDebit(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.Refund{}, &models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate refund source wallet tables: %v", err)
 	}
@@ -503,7 +503,7 @@ func TestRefundRepoClaimPendingUsesSourceWalletForLedgerHoldAndDebit(t *testing.
 }
 
 func TestRefundRepoFinalizationSetsTerminalTimestampAndIsIdempotent(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.Refund{}, &models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate refund finalization tables: %v", err)
 	}
@@ -562,7 +562,7 @@ func TestRefundRepoFinalizationSetsTerminalTimestampAndIsIdempotent(t *testing.T
 }
 
 func TestRefundRepoMarkFailedPreservesHoldAfterBroadcast(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Refund{}, &models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate refund hold tables: %v", err)
 	}
@@ -601,7 +601,7 @@ func TestRefundRepoMarkFailedPreservesHoldAfterBroadcast(t *testing.T) {
 }
 
 func TestRefundRepoRecordBroadcastRequiresTxHashAndStoresTimestamp(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Refund{}); err != nil {
 		t.Fatalf("automigrate refund tables: %v", err)
 	}
@@ -637,7 +637,7 @@ func TestRefundRepoRecordBroadcastRequiresTxHashAndStoresTimestamp(t *testing.T)
 }
 
 func TestRefundLifecycleTransitionsRecordAtomicOutboxEvents(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.Refund{}, &models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate refund lifecycle tables: %v", err)
 	}
@@ -712,12 +712,12 @@ func TestRefundLifecycleTransitionsRecordAtomicOutboxEvents(t *testing.T) {
 	if succeededPayload["status"] != models.RefundStatusSucceeded || succeededPayload["tx_hash"] != "0xrefund" {
 		t.Fatalf("succeeded refund payload = %#v", succeededPayload)
 	}
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", rejected.ID.String()+":"+constants.WebhookEventRefundRejectedV1), 1)
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", failed.ID.String()+":"+constants.WebhookEventRefundFailedV1), 1)
+	requireRecordCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", rejected.ID.String()+":"+constants.WebhookEventRefundRejectedV1), 1)
+	requireRecordCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", failed.ID.String()+":"+constants.WebhookEventRefundFailedV1), 1)
 }
 
 func TestRefundSuccessRollsBackWhenLifecycleOutboxInsertFails(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Refund{}); err != nil {
 		t.Fatal(err)
 	}
@@ -744,7 +744,7 @@ func TestRefundSuccessRollsBackWhenLifecycleOutboxInsertFails(t *testing.T) {
 	if after.Status != models.RefundStatusProcessing || after.FinalizedAt != nil || after.ReviewedAt != nil {
 		t.Fatalf("refund transition did not roll back: %#v", after)
 	}
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("aggregate_id", refund.ID.String()), 0)
+	requireRecordCount(t, db, &models.MoneyEventOutbox{}, eq("aggregate_id", refund.ID.String()), 0)
 }
 
 // Inject a database rejection to verify that outbox and state updates roll back together.

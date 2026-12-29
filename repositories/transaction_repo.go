@@ -6,6 +6,7 @@ import (
 	"core/models"
 	webhooksvc "core/services/webhook"
 	"core/types"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -210,7 +211,7 @@ func transactionReappearanceMarker(reorgedAt *time.Time, blockNumber, blockHash 
 	return boundedCorrectionReason(fmt.Sprintf("%s%d:%s:%s", transactionReappearanceMarkerPrefix, epoch, strings.TrimSpace(blockNumber), normalizeBlockIdentifier(blockHash)))
 }
 
-// PostgreSQL timestamps have microsecond precision. Event generations derived
+// Persisted timestamps may have microsecond precision. Event generations derived
 // from a persisted ReorgedAt must use that same precision or a restoration
 // reconstructed later can reference a nanosecond-qualified correction ID that
 // never existed.
@@ -577,16 +578,13 @@ func CanonicalBlockLockKey(chainID constants.ChainID, blockNumber int64) string 
 
 // AcquireCanonicalBlockLockWithDB establishes the global lock order used by
 // canonical observers and money-state consumers: canonical height first, then
-// ChainFact/Transaction/Deposit/inbox rows. PostgreSQL advisory locks are held
+// ChainFact/Transaction/Deposit/inbox rows. Lock rows are held
 // until the surrounding transaction completes.
 func AcquireCanonicalBlockLockWithDB(ctx context.Context, tx *gorm.DB, chainID constants.ChainID, blockNumber int64) error {
 	if tx == nil {
 		return gorm.ErrInvalidDB
 	}
 	if blockNumber <= 0 {
-		return nil
-	}
-	if tx.Dialector == nil || tx.Dialector.Name() != "postgres" {
 		return nil
 	}
 	return lockTransactionKey(ctx, tx, CanonicalBlockLockKey(chainID, blockNumber))
@@ -1366,24 +1364,53 @@ type WalletLockedRow struct {
 	Locked   string
 }
 
-// Check textual amounts before aggregating. This also excludes zero (including
-// padded zeroes) and avoids trying to cast malformed historical data to numeric.
 func confirmedDeposits(db *gorm.DB) *gorm.DB {
 	return db.Model(&models.Transaction{}).
 		Where(ne("wallet_id", nil)).
-		Where(eq("status", models.TransactionStatusConfirmed)).
-		Where(matchesPattern("amount", "^0*[1-9][0-9]*$"))
+		Where(eq("status", models.TransactionStatusConfirmed))
 }
 
+// Read ordered groups without loading a merchant's entire history. Never pass
+// raw amounts through a floating point or fixed-width database aggregate.
 func (r *TransactionRepo) AllWalletDeposits(ctx context.Context) ([]WalletBalanceRow, error) {
-	var rows []WalletBalanceRow
-	err := confirmedDeposits(r.DB().WithContext(ctx)).
-		Clauses(project(field("wallet_id"), field("chain_id"), field("symbol"), field("decimals"),
-			sumNumeric("amount", "deposited"), rowCount("tx_count"))).
-		Group("wallet_id").Group("chain_id").Group("symbol").Group("decimals").
-		Order(asc("wallet_id")).Order(asc("chain_id")).Order(asc("symbol")).Order(asc("decimals")).
-		Find(&rows).Error
-	return rows, err
+	rows, err := confirmedDeposits(r.DB().WithContext(ctx)).
+		Select("wallet_id", "chain_id", "symbol", "decimals", "amount").
+		Order(asc("wallet_id")).Order(asc("chain_id")).Order(asc("symbol")).Order(asc("decimals")).Rows()
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var balances []WalletBalanceRow
+	var current WalletBalanceRow
+	var total, amount big.Int
+	for rows.Next() {
+		var key WalletBalanceRow
+		var raw string
+		if err := rows.Scan(&key.WalletID, &key.ChainID, &key.Symbol, &key.Decimals, &raw); err != nil {
+			return nil, err
+		}
+		if !positiveRawAmount(raw) {
+			continue
+		}
+		if len(balances) == 0 || key != current {
+			if len(balances) > 0 {
+				balances[len(balances)-1].Deposited = total.String()
+			}
+			current = key
+			balances = append(balances, key)
+			total.SetInt64(0)
+		}
+		amount.SetString(raw, 10)
+		total.Add(&total, &amount)
+		balances[len(balances)-1].TxCount++
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(balances) > 0 {
+		balances[len(balances)-1].Deposited = total.String()
+	}
+	return balances, nil
 }
 
 func (r *TransactionRepo) MerchantDepositSummary(ctx context.Context, merchantID uuid.UUID) ([]models.DepositSummary, error) {
@@ -1415,24 +1442,83 @@ func (r *TransactionRepo) DomainDepositSummary(params types.DepositSummaryParams
 }
 
 func depositSummary(query *gorm.DB, byDomain, byUser bool) ([]models.DepositSummary, error) {
-	groups := []string{"chain_id", "token", "symbol", "decimals"}
 	query = query.Order(asc("chain_id")).Order(asc("symbol"))
-	if byDomain {
-		groups = append(groups, "domain_id")
-	}
 	if byUser {
-		groups = append(groups, "product_id", "user_id")
 		query = query.Order(asc("product_id")).Order(asc("user_id"))
 	}
-	projection := []clause.Expression{
-		sumNumeric("amount", "amount_raw"), rowCount("transaction_count"), countDistinct("user_id", "user_count"),
-		minColumn("created_at", "first_deposit_at"), maxColumn("created_at", "last_deposit_at"),
+	query = query.Order(asc("token")).Order(asc("decimals"))
+	if !byUser {
+		// Adjacent user IDs give the distinct count without a set per group.
+		query = query.Order(asc("user_id"))
 	}
-	for _, name := range groups {
-		projection = append(projection, field(name))
-		query = query.Group(name)
+	rows, err := query.Select("chain_id", "token", "symbol", "decimals", "domain_id", "product_id", "user_id", "created_at", "amount").Rows()
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type depositKey struct {
+		chain         constants.ChainID
+		token         sql.NullString
+		symbol        string
+		decimals      uint8
+		domain        uuid.NullUUID
+		product, user sql.NullString
 	}
 	var summaries []models.DepositSummary
-	err := query.Clauses(project(projection...)).Order(asc("token")).Order(asc("decimals")).Find(&summaries).Error
-	return summaries, err
+	var current depositKey
+	var total, amount big.Int
+	var previousUser sql.NullString
+	for rows.Next() {
+		var key depositKey
+		var at time.Time
+		var raw string
+		if err := rows.Scan(&key.chain, &key.token, &key.symbol, &key.decimals, &key.domain, &key.product, &key.user, &at, &raw); err != nil {
+			return nil, err
+		}
+		if !positiveRawAmount(raw) {
+			continue
+		}
+		user := key.user
+		if !byDomain {
+			key.domain = uuid.NullUUID{}
+		}
+		if !byUser {
+			key.product, key.user = sql.NullString{}, sql.NullString{}
+		}
+		if len(summaries) == 0 || key != current {
+			if len(summaries) > 0 {
+				summaries[len(summaries)-1].AmountRaw = total.String()
+			}
+			current = key
+			result := models.DepositSummary{ChainID: key.chain, Symbol: key.symbol, Decimals: key.decimals,
+				DomainID: key.domain.UUID, ProductID: key.product.String, UserID: key.user.String}
+			if key.token.Valid {
+				result.Token = &key.token.String
+			}
+			summaries = append(summaries, result)
+			total.SetInt64(0)
+			previousUser = sql.NullString{}
+		}
+		item := &summaries[len(summaries)-1]
+		amount.SetString(raw, 10)
+		total.Add(&total, &amount)
+		item.TransactionCount++
+		if user.Valid && user != previousUser {
+			item.UserCount++
+		}
+		previousUser = user
+		if item.FirstDepositAt == nil || at.Before(*item.FirstDepositAt) {
+			item.FirstDepositAt = &at
+		}
+		if item.LastDepositAt == nil || at.After(*item.LastDepositAt) {
+			item.LastDepositAt = &at
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(summaries) > 0 {
+		summaries[len(summaries)-1].AmountRaw = total.String()
+	}
+	return summaries, nil
 }

@@ -17,7 +17,7 @@ import (
 )
 
 func TestWalletAddressReservationSerializesConcurrentIndexes(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if sqlDB, err := db.DB(); err == nil {
 		sqlDB.SetMaxOpenConns(4)
 	}
@@ -76,7 +76,7 @@ func TestWalletAddressReservationSerializesConcurrentIndexes(t *testing.T) {
 }
 
 func TestWalletAddressReservationIsIdempotentAndUsesPoolState(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.WalletAddressReservation{}, &models.WalletAddress{}); err != nil {
 		t.Fatalf("automigrate wallet address pool: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestWalletAddressReservationIsIdempotentAndUsesPoolState(t *testing.T) {
 }
 
 func TestWalletAddressBackfillCreatesPoolRowsAndLookupParity(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(
 		&models.Merchant{},
 		&models.Domain{},
@@ -175,7 +175,7 @@ func TestWalletAddressBackfillCreatesPoolRowsAndLookupParity(t *testing.T) {
 }
 
 func TestWalletAddressGapScanPersistsUsedIndexesAndAnomalies(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.WalletAddress{}, &models.WalletAddressGapScanCursor{}, &models.WalletAddressGapScanAnomaly{}); err != nil {
 		t.Fatalf("automigrate wallet address gap scan: %v", err)
 	}
@@ -254,7 +254,7 @@ func TestWalletAddressGapScanPersistsUsedIndexesAndAnomalies(t *testing.T) {
 }
 
 func TestWalletAddressReservationInfersPurposeAndRejectsTerminalExisting(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.WalletAddressReservation{}, &models.WalletAddress{}); err != nil {
 		t.Fatalf("automigrate wallet address pool: %v", err)
 	}
@@ -293,7 +293,7 @@ func TestWalletAddressReservationInfersPurposeAndRejectsTerminalExisting(t *test
 }
 
 func TestWalletAddressGapScanMergesCursorAndFeedsAllocator(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(
 		&models.Merchant{},
 		&models.Domain{},
@@ -369,7 +369,7 @@ func TestWalletAddressGapScanMergesCursorAndFeedsAllocator(t *testing.T) {
 }
 
 func TestWalletAddressFindWalletIgnoresTerminalRows(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Wallet{}, &models.WalletAddress{}); err != nil {
 		t.Fatalf("automigrate wallet address: %v", err)
 	}

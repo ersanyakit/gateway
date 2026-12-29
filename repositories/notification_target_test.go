@@ -12,7 +12,7 @@ import (
 )
 
 func TestPendingWebhookRecoveryIncludesNATSDomains(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(
 		&models.Merchant{},
 		&models.Domain{},

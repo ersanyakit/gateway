@@ -7,7 +7,7 @@ import (
 )
 
 type Wallet struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	HDAccountID uint32 `gorm:"not null;uniqueIndex:ux_wallet_hd" json:"hd_account_id"`
 	HDAddressId uint32 `gorm:"not null;uniqueIndex:ux_wallet_hd" json:"hd_address_id"`

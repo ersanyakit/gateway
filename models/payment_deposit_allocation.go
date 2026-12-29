@@ -15,7 +15,7 @@ const (
 )
 
 type PaymentDepositAllocation struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	PaymentSessionID uuid.UUID  `gorm:"type:uuid;not null;index;uniqueIndex:ux_payment_deposit_alloc_session_tx" json:"payment_session_id"`
 	DepositID        *uuid.UUID `gorm:"type:uuid;index" json:"deposit_id,omitempty"`

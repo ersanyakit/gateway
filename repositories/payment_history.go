@@ -50,7 +50,7 @@ func (f PaymentHistoryFilter) apply(db *gorm.DB) *gorm.DB {
 		db = db.Where(eq("selected_chain_id", *f.ChainID))
 	}
 	if f.Status != "" {
-		db = db.Where(comparison{effectivePaymentStatus(f.Now), " = ", f.Status})
+		db = db.Where(comparison{effectivePaymentStatus(f.Now), opEqual, f.Status})
 	}
 	return db
 }
@@ -102,7 +102,7 @@ type statusProjection struct{ clause.Expression }
 
 func (p statusProjection) Build(b clause.Builder) {
 	p.Expression.Build(b)
-	b.WriteString(" AS ")
+	b.WriteByte(' ')
 	b.WriteQuoted(column("effective_status"))
 }
 

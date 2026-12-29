@@ -160,7 +160,7 @@ func TestLedgerAmountWriteGuardUsesUnsignedDecimalDigits(t *testing.T) {
 }
 
 func TestLedgerBalancesObserveTenantScopeAndExactAmounts(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}, &models.LedgerBalanceProjection{}); err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestLedgerBalancesObserveTenantScopeAndExactAmounts(t *testing.T) {
 }
 
 func TestLedgerBase58TokenIdentityIsCaseSensitive(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}); err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +240,7 @@ func TestLedgerBase58TokenIdentityIsCaseSensitive(t *testing.T) {
 }
 
 func TestLedgerLegacyBase58ProjectionRebuildAndIncrementalRefresh(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}, &models.LedgerBalanceProjection{}); err != nil {
 		t.Fatal(err)
 	}
@@ -305,9 +305,9 @@ func TestLedgerLegacyBase58ProjectionRebuildAndIncrementalRefresh(t *testing.T) 
 		if err != nil || written != 8 {
 			t.Fatalf("rebuilt=%d err=%v", written, err)
 		}
-		requirePostgresCount(t, db, &models.LedgerBalanceProjection{}, eq("token_fingerprint", second), 0)
+		requireRecordCount(t, db, &models.LedgerBalanceProjection{}, eq("token_fingerprint", second), 0)
 		for _, mint := range []string{first, second} {
-			requirePostgresCount(t, db, &models.LedgerBalanceProjection{}, clause.And(eq("token", mint), eq("token_fingerprint", "exact:"+mint)), 4)
+			requireRecordCount(t, db, &models.LedgerBalanceProjection{}, clause.And(eq("token", mint), eq("token_fingerprint", "exact:"+mint)), 4)
 		}
 		check("15", "20")
 	}
@@ -316,7 +316,7 @@ func TestLedgerLegacyBase58ProjectionRebuildAndIncrementalRefresh(t *testing.T) 
 }
 
 func TestLedgerConcurrentDomainsRefreshSharedProjections(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}, &models.LedgerBalanceProjection{}); err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +356,7 @@ func TestLedgerConcurrentDomainsRefreshSharedProjections(t *testing.T) {
 }
 
 func TestLedgerEntryAppendOnlyMutationsAreRejected(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate ledger entries: %v", err)
 	}
@@ -387,7 +387,7 @@ func TestLedgerEntryAppendOnlyMutationsAreRejected(t *testing.T) {
 }
 
 func TestLedgerEntryGORMConstraintsCreated(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate ledger entries: %v", err)
 	}
@@ -404,7 +404,7 @@ func TestLedgerEntryGORMConstraintsCreated(t *testing.T) {
 }
 
 func TestLedgerRepoWalletBalancesByWalletIDsAggregatesLedgerAccounts(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate ledger entries: %v", err)
 	}
@@ -461,7 +461,7 @@ func TestLedgerRepoWalletBalancesByWalletIDsAggregatesLedgerAccounts(t *testing.
 }
 
 func TestLedgerRepoWalletIDsWithPositiveAvailableBalanceFiltersAssetAndPaginates(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate ledger entries: %v", err)
 	}
@@ -483,7 +483,10 @@ func TestLedgerRepoWalletIDsWithPositiveAvailableBalanceFiltersAssetAndPaginates
 	tokenRow.Symbol = "USDC"
 	tokenRow.Decimals = 6
 	entries := []models.LedgerEntry{
-		testLedgerEntryWithType(prefix+":native-high", merchantID, &domainID, &highWalletID, models.LedgerEntryTypeDepositAvailable, models.LedgerAccountMerchantAvailable, models.LedgerDirectionCredit, models.LedgerStatusPosted, "200"),
+		// Both credits belong to one wallet. Its numeric balance sorts above 75
+		// even though its decimal text sorts below 75 and exceeds int64.
+		testLedgerEntryWithType(prefix+":native-high", merchantID, &domainID, &highWalletID, models.LedgerEntryTypeDepositAvailable, models.LedgerAccountMerchantAvailable, models.LedgerDirectionCredit, models.LedgerStatusPosted, "340282366920938463463374607431768211456"),
+		testLedgerEntryWithType(prefix+":native-high-extra", merchantID, &domainID, &highWalletID, models.LedgerEntryTypeDepositAvailable, models.LedgerAccountMerchantAvailable, models.LedgerDirectionCredit, models.LedgerStatusPosted, "5"),
 		testLedgerEntryWithType(prefix+":native-low", merchantID, &domainID, &lowWalletID, models.LedgerEntryTypeDepositAvailable, models.LedgerAccountMerchantAvailable, models.LedgerDirectionCredit, models.LedgerStatusPosted, "75"),
 		testLedgerEntryWithType(prefix+":locked-only", merchantID, &domainID, &lockedWalletID, models.LedgerEntryTypeSweepHold, models.LedgerAccountSweepTransit, models.LedgerDirectionCredit, models.LedgerStatusPending, "25"),
 		testLedgerEntryWithType(prefix+":zero-credit", merchantID, &domainID, &zeroWalletID, models.LedgerEntryTypeDepositAvailable, models.LedgerAccountMerchantAvailable, models.LedgerDirectionCredit, models.LedgerStatusPosted, "50"),
@@ -529,10 +532,15 @@ func TestLedgerRepoWalletIDsWithPositiveAvailableBalanceFiltersAssetAndPaginates
 	if total != 1 || len(ids) != 1 || ids[0] != tokenWalletID {
 		t.Fatalf("token ids=%v total=%d, want [%s] total=1", ids, total, tokenWalletID)
 	}
+
+	ids, total, err = repo.WalletIDsWithPositiveAvailableBalance(ctx, constants.Base, nil, 1, 50)
+	if err != nil || total != 0 || len(ids) != 0 {
+		t.Fatalf("empty network ids=%v total=%d err=%v", ids, total, err)
+	}
 }
 
 func TestLedgerRepoDomainAndWalletBalancesPreserveScopeAndAssetMetadata(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate ledger entries: %v", err)
 	}
@@ -572,7 +580,7 @@ func TestLedgerRepoDomainAndWalletBalancesPreserveScopeAndAssetMetadata(t *testi
 }
 
 func TestLedgerRepoPostingIdempotencyAndNegativeBalanceGuard(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate ledger entries: %v", err)
 	}
@@ -713,7 +721,7 @@ func TestLedgerRepoPostingIdempotencyAndNegativeBalanceGuard(t *testing.T) {
 }
 
 func TestLedgerRepoSweepHoldIsIdempotentAndReleasable(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate ledger entries: %v", err)
 	}
@@ -776,7 +784,7 @@ func TestLedgerRepoSweepHoldIsIdempotentAndReleasable(t *testing.T) {
 }
 
 func TestLedgerRepoSweepHoldRejectsAssetMismatch(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate ledger entries: %v", err)
 	}
@@ -825,7 +833,7 @@ func TestLedgerRepoSweepHoldRejectsAssetMismatch(t *testing.T) {
 }
 
 func TestLedgerRepoSweepReleaseRestoresAvailableAfterSuccess(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate ledger entries: %v", err)
 	}
@@ -882,7 +890,7 @@ func TestLedgerRepoSweepReleaseRestoresAvailableAfterSuccess(t *testing.T) {
 }
 
 func TestLedgerRepoSweepReleaseRejectsMismatchedTransaction(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate ledger entries: %v", err)
 	}
@@ -929,7 +937,7 @@ func TestLedgerRepoSweepReleaseRejectsMismatchedTransaction(t *testing.T) {
 }
 
 func TestLedgerRepoWithdrawalHoldRequirementRejectsMismatchedAmount(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate ledger entries: %v", err)
 	}
@@ -986,7 +994,7 @@ func TestLedgerRejectsHoldPairFromDifferentGenerations(t *testing.T) {
 }
 
 func TestLedgerRepoVoidWithdrawalHoldRejectsIncompleteHoldPair(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate ledger entries: %v", err)
 	}
@@ -1010,7 +1018,7 @@ func TestLedgerRepoVoidWithdrawalHoldRejectsIncompleteHoldPair(t *testing.T) {
 }
 
 func TestLedgerRepoConcurrentWithdrawalHoldsPreventOverdraw(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate ledger entries: %v", err)
 	}
@@ -1071,7 +1079,7 @@ func TestLedgerRepoConcurrentWithdrawalHoldsPreventOverdraw(t *testing.T) {
 }
 
 func TestLedgerRepoPostTransactionReversalSkipsReversalVoidedAndUnrelatedRows(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate ledger entries: %v", err)
 	}
@@ -1122,7 +1130,7 @@ func TestLedgerRepoPostTransactionReversalSkipsReversalVoidedAndUnrelatedRows(t 
 }
 
 func TestLedgerRepoReorgedSweepHoldCannotFundRecoveryWithdrawal(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.WithdrawalRequest{}, &models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate ledger entries: %v", err)
 	}
@@ -1215,7 +1223,7 @@ func TestLedgerRepoReorgedSweepHoldCannotFundRecoveryWithdrawal(t *testing.T) {
 }
 
 func TestLedgerRepoConcurrentReorgAndRecoveryRetriesConsumeSweepHoldOnce(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate ledger entries: %v", err)
 	}
@@ -1293,7 +1301,7 @@ func TestLedgerRepoConcurrentReorgAndRecoveryRetriesConsumeSweepHoldOnce(t *test
 }
 
 func TestReorgedPendingSweepCanonicalReappearanceCreatesFreshHoldGenerationAndReleasesOnce(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(
 		&models.Block{},
 		&models.Transaction{},
@@ -1361,7 +1369,7 @@ func TestReorgedPendingSweepCanonicalReappearanceCreatesFreshHoldGenerationAndRe
 	if fenced.Status != models.SweepJobStatusDeadLetter || fenced.LastError != sweepSourceReorgRevivalReason || fenced.NextRunAt != nil || fenced.LockedUntil != nil {
 		t.Fatalf("pending reorg fence = %#v", fenced)
 	}
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", job.ID.String()+":"+constants.WebhookEventSweepDeadLetteredV1), 1)
+	requireRecordCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", job.ID.String()+":"+constants.WebhookEventSweepDeadLetteredV1), 1)
 	if err := db.Model(&models.Block{}).Where(eq("hash", txModel.BlockHash)).Updates(map[string]any{
 		"canonical": false, "status": models.BlockStatusReorged, "reorged_at": &reorgedAt,
 	}).Error; err != nil {
@@ -1440,11 +1448,11 @@ func TestReorgedPendingSweepCanonicalReappearanceCreatesFreshHoldGenerationAndRe
 		constants.WebhookEventSweepRequestedV1,
 		constants.WebhookEventSweepSucceededV1,
 	)
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", job.ID.String()+":"+constants.WebhookEventSweepRequestedV1+":occurrence:2"), 1)
+	requireRecordCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", job.ID.String()+":"+constants.WebhookEventSweepRequestedV1+":occurrence:2"), 1)
 }
 
 func TestReorgedSucceededSweepMovesToOperatorReconciliationWithoutBlindRevival(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Transaction{}, &models.LedgerEntry{}, &models.SweepJob{}); err != nil {
 		t.Fatal(err)
 	}
@@ -1531,7 +1539,7 @@ func TestReorgedSucceededSweepMovesToOperatorReconciliationWithoutBlindRevival(t
 		constants.WebhookEventSweepSucceededV1,
 	)
 	resolutionEventID := job.ID.String() + ":" + constants.WebhookEventSweepSucceededV1 + ":occurrence:2"
-	requirePostgresCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", resolutionEventID), 1)
+	requireRecordCount(t, db, &models.MoneyEventOutbox{}, eq("event_id", resolutionEventID), 1)
 	var resolution models.MoneyEventOutbox
 	if err := db.First(&resolution, eq("event_id", resolutionEventID)).Error; err != nil {
 		t.Fatal(err)
@@ -1558,7 +1566,7 @@ func assertSweepLedgerAccounts(t *testing.T, repo *LedgerRepo, ctx context.Conte
 }
 
 func TestLedgerRepoRebuildBalanceProjectionsAggregatesActiveLedgerRows(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}, &models.LedgerBalanceProjection{}); err != nil {
 		t.Fatalf("automigrate ledger projection tables: %v", err)
 	}
@@ -1596,7 +1604,7 @@ func TestLedgerRepoRebuildBalanceProjectionsAggregatesActiveLedgerRows(t *testin
 }
 
 func TestLedgerRepoAppendUpdatesBalanceProjections(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}, &models.LedgerBalanceProjection{}); err != nil {
 		t.Fatalf("automigrate ledger projection tables: %v", err)
 	}
@@ -1644,7 +1652,7 @@ func TestLedgerRepoAppendUpdatesBalanceProjections(t *testing.T) {
 }
 
 func TestLedgerRepoRebuildBalanceProjectionsNormalizesTokenVariants(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}, &models.LedgerBalanceProjection{}); err != nil {
 		t.Fatalf("automigrate ledger projection tables: %v", err)
 	}
@@ -1693,7 +1701,7 @@ func TestLedgerRepoRebuildBalanceProjectionsNormalizesTokenVariants(t *testing.T
 }
 
 func TestLedgerRepoOpenInvariantReconciliationJobsDedupesByScope(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}, &models.ReconciliationJob{}); err != nil {
 		t.Fatalf("automigrate ledger reconciliation tables: %v", err)
 	}
@@ -1739,7 +1747,7 @@ func TestLedgerRepoOpenInvariantReconciliationJobsDedupesByScope(t *testing.T) {
 }
 
 func TestLedgerRepoFindInvariantIssuesIncludesTenantScope(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate ledger entries: %v", err)
 	}

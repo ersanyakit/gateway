@@ -2,7 +2,11 @@ package repositories
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
+
+	"core/models"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -36,72 +40,129 @@ func desc(name string) clause.OrderByColumn {
 	return clause.OrderByColumn{Column: column(name), Desc: true}
 }
 
-// PostgreSQL scalar functions used in GORM conditions and projections.
+// Only allow the database functions used in our conditions and projections.
+type scalarKind uint8
+
+const (
+	scalarLower scalarKind = iota + 1
+	scalarTrim
+	scalarCoalesce
+)
+
 type scalarFunction struct {
-	name string
+	kind scalarKind
 	args []any
 }
 
 func (fn scalarFunction) Build(b clause.Builder) {
-	b.WriteString(fn.name)
-	b.WriteByte('(')
+	switch fn.kind {
+	case scalarLower:
+		b.WriteString("LOWER(")
+	case scalarTrim:
+		b.WriteString("TRIM(")
+	case scalarCoalesce:
+		b.WriteString("COALESCE(")
+	default:
+		b.AddError(gorm.ErrInvalidData)
+		return
+	}
 	b.AddVar(b, fn.args...)
 	b.WriteByte(')')
 }
 
 func lower(name string) clause.Expression {
-	return scalarFunction{"LOWER", []any{column(name)}}
+	return scalarFunction{scalarLower, []any{column(name)}}
 }
+
+type comparisonOperator uint8
+
+const (
+	opEqual comparisonOperator = iota + 1
+	opNotEqual
+	opAdd
+	opLike
+)
 
 type comparison struct {
 	left     clause.Expression
-	operator string
+	operator comparisonOperator
 	right    any
 }
 
+// GORM comparisons call WriteQuoted on their left operand. A Statement
+// normally quotes a custom expression as an identifier instead of building it.
+type expressionBuilder struct{ clause.Builder }
+
+func (b expressionBuilder) WriteQuoted(value any) {
+	if expression, ok := value.(clause.Expression); ok {
+		expression.Build(b.Builder)
+		return
+	}
+	b.Builder.WriteQuoted(value)
+}
+
 func (c comparison) Build(b clause.Builder) {
-	c.left.Build(b)
-	b.WriteString(c.operator)
-	b.AddVar(b, c.right)
+	if c.left == nil {
+		b.AddError(gorm.ErrInvalidData)
+		return
+	}
+	predicate := clause.Eq{Column: c.left, Value: c.right}
+	switch c.operator {
+	case opEqual:
+		predicate.Build(expressionBuilder{b})
+	case opNotEqual:
+		clause.Neq(predicate).Build(expressionBuilder{b})
+	case opAdd:
+		c.left.Build(b)
+		b.WriteString(" + ")
+		b.AddVar(b, c.right)
+	case opLike:
+		clause.Like(predicate).Build(expressionBuilder{b})
+	default:
+		b.AddError(gorm.ErrInvalidData)
+	}
 }
 
 func lowerEq(name string, value any) clause.Expression {
-	return comparison{lower(name), " = ", value}
+	return comparison{lower(name), opEqual, value}
 }
 
-func lowerIn[T any](name string, values []T) clause.Expression {
-	return comparison{lower(name), " IN ", values}
+func lowerIn(name string, values []string) clause.Expression {
+	// clause.Eq binds a string slice as an IN list, including the empty case.
+	return lowerEq(name, values)
 }
 
 func trimmed(name string) clause.Expression {
-	return scalarFunction{"TRIM", []any{column(name)}}
+	return scalarFunction{scalarTrim, []any{column(name)}}
 }
 
 func nonBlank(name string) clause.Expression {
-	return comparison{trimmed(name), " <> ", ""}
+	return comparison{trimmed(name), opNotEqual, ""}
 }
 
 func increment(name string) clause.Expression {
-	return comparison{field(name), " + ", 1}
+	return comparison{field(name), opAdd, 1}
 }
 
-// Preserve PostgreSQL transaction-scoped locks even for keys for which no row
-// exists yet. A scalar projection does not need a FROM table. Use the same
-// hashtext key as previous releases so rolling upgrades serialize correctly.
+// A unique key serializes even the first transaction for a missing resource.
+// Keep the row across commits so subsequent callers lock the same identity.
+// Hash the input to bound key lengths and avoid persisting emails or addresses.
 func lockTransactionKey(ctx context.Context, tx *gorm.DB, key string) error {
-	hash := scalarFunction{"hashtext", []any{key}}
-	lock := scalarFunction{"pg_advisory_xact_lock", []any{hash}}
-	projection := project(lock)
-	query := tx.WithContext(ctx).Set("gateway:transaction-lock", key).Clauses(projection)
-	query.Statement.BuildClauses = []string{projection.Name()}
-	var result struct {
-		Locked string `gorm:"column:pg_advisory_xact_lock"`
+	if tx == nil {
+		return gorm.ErrInvalidDB
 	}
-	return query.Find(&result).Error
+	digest := sha256.Sum256([]byte(key))
+	lock := models.TransactionLock{Key: hex.EncodeToString(digest[:])}
+	db := tx.WithContext(ctx)
+	if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&lock).Error; err != nil {
+		return err
+	}
+	return db.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+		Take(&lock, eq("key", lock.Key)).Error
 }
 
 func orZero(expr clause.Expression) clause.Expression {
-	return scalarFunction{"COALESCE", []any{expr, 0}}
+	return scalarFunction{scalarCoalesce, []any{expr, 0}}
 }
 
 func joinOn(table, left, right string) clause.From {
@@ -111,8 +172,8 @@ func joinOn(table, left, right string) clause.From {
 	}}}
 }
 
-func ilike(name, pattern string) clause.Expression {
-	return comparison{field(name), " ILIKE ", pattern}
+func likeFold(name, pattern string) clause.Expression {
+	return comparison{lower(name), opLike, strings.ToLower(pattern)}
 }
 
 func likeMatch(name, pattern string) clause.Like {

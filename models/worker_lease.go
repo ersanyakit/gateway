@@ -12,7 +12,7 @@ const (
 )
 
 type WorkerLease struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	LeaseKey string `gorm:"size:220;not null;uniqueIndex:ux_worker_leases_key" json:"lease_key"`
 	OwnerID  string `gorm:"size:180;not null;index" json:"owner_id"`

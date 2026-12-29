@@ -1,0 +1,77 @@
+{{$tr := ne .Language "en"}}
+{{$path := .PagePath}}
+{{$widget := eq $path "/products/widget"}}
+{{$donate := eq $path "/products/donations"}}
+{{$embed := or $widget $donate (eq $path "/products/payment-button")}}
+{{$pos := eq $path "/products/pos"}}
+{{$status := eq $path "/help/status"}}
+{{$pricing := eq $path "/pricing"}}
+{{$reminder := eq $path "/products/subscriptions"}}
+{{if or $embed $pos $status $pricing $reminder}}
+<section id="catalog-tool" class="catalog-tool" aria-labelledby="catalog-tool-heading" lang="{{if $tr}}tr{{else}}en{{end}}" data-tool="{{if $widget}}widget{{else if $embed}}button{{else if $pos}}qr{{else if $status}}checkout{{else if $pricing}}net{{else}}reminder{{end}}">
+  <div class="tool-intro">
+    {{if $embed}}
+      <h2 id="catalog-tool-heading">{{if $widget}}{{if $tr}}Ödeme kartınızı hazırlayın{{else}}Build a checkout card{{end}}{{else if $donate}}{{if $tr}}Bağış düğmesi oluşturun{{else}}Create a donation button{{end}}{{else}}{{if $tr}}Ödeme düğmesi oluşturun{{else}}Create a payment button{{end}}{{end}}</h2>
+      {{if $donate}}<p>{{if $tr}}Panelde oluşturduğunuz bağış linkini kullanın. Düğmenin yazısını değiştirmek, sabit fiyatlı bir linki bağış linkine dönüştürmez.{{else}}Use a donation link from your dashboard. Changing the button text won’t turn a fixed-price link into a donation link.{{end}}</p>
+      {{else}}<p>{{if $tr}}Paneldeki ürün linkini yapıştırın. Oluşan HTML kodunu sitenize eklediğinizde müşteriniz ödemeyi Gateway’de tamamlar.{{else}}Paste a product link from your dashboard. Add the generated HTML to your site so customers can complete checkout on Gateway.{{end}}</p>{{end}}
+    {{else if $pos}}
+      <h2 id="catalog-tool-heading">{{if $tr}}Kasada QR kod gösterin{{else}}Display a QR code at the till{{end}}</h2>
+      <p>{{if $tr}}Tekrar kullanılabilen ürün linkini girin. Müşteri kodu telefonunun kamerasıyla okuttuğunda ödeme sayfası açılır.{{else}}Enter a reusable product link. Customers can scan the code with their phone camera to open checkout.{{end}}</p>
+    {{else if $status}}
+      <h2 id="catalog-tool-heading">{{if $tr}}Ödemenizi kontrol edin{{else}}Check your payment{{end}}</h2>
+      <p>{{if $tr}}Siparişinize ait ödeme sayfasını yeniden açın. Satıcının gönderdiği bağlantıyı veya 48 karakterlik takip kodunu kullanın.{{else}}Reopen the checkout for your order. Use the link sent by the merchant or the 48-character tracking code.{{end}}</p>
+    {{else if $pricing}}
+      <h2 id="catalog-tool-heading">{{if $tr}}Net tutarı hesaplayın{{else}}Calculate your net amount{{end}}</h2>
+      <p>{{if $tr}}Tutarı ve size bildirilen komisyon oranını girin. Bu örnek yalnızca girdiğiniz yüzdeyi düşer. Ağ ücretleri ve diğer kesintiler hariçtir.{{else}}Enter the amount and the commission rate you were quoted. This estimate deducts only that percentage. Network fees and other charges are excluded.{{end}}</p>
+    {{else}}
+      <h2 id="catalog-tool-heading">{{if $tr}}Yenileme hatırlatıcısı hazırlayın{{else}}Create a renewal reminder{{end}}</h2>
+      <p>{{if $tr}}Dosyayı takviminize ekleyin. Seçtiğiniz gün yerel saatle 09.00 için tek bir hatırlatıcı oluşturur. Otomatik tahsilat yapmaz.{{else}}Import the file into your calendar for a one-time reminder at 9 am local time on the date you choose. It won’t charge your customer.{{end}}</p>
+    {{end}}
+  </div>
+  <form class="tool-form" autocomplete="off">
+    {{if or $embed $pos $status}}
+      <label for="tool-url">{{if $status}}{{if $tr}}Ödeme bağlantısı veya takip kodu{{else}}Checkout link or tracking code{{end}}{{else if $donate}}{{if $tr}}Bağış linki{{else}}Donation link{{end}}{{else}}{{if $tr}}Ürün linki{{else}}Product link{{end}}{{end}}</label>
+      <input id="tool-url" type="text" inputmode="url" required maxlength="512" dir="ltr" autocapitalize="off" spellcheck="false" aria-describedby="tool-message" placeholder="{{if $status}}/checkout/…{{else}}/payment-links/…{{end}}">
+    {{end}}
+    {{if $embed}}
+      <label for="tool-label">{{if $tr}}Düğme yazısı{{else}}Button text{{end}}</label>
+      <input id="tool-label" required maxlength="64" value="{{if $donate}}{{if $tr}}Bağış yap{{else}}Donate{{end}}{{else}}{{if $tr}}Kripto ile öde{{else}}Pay with crypto{{end}}{{end}}">
+      <div class="tool-preview">
+        <span>{{if $tr}}Önizleme{{else}}Preview{{end}}</span>
+        <div class="{{if $widget}}tool-card{{else}}tool-pill{{end}}">{{if $widget}}<strong>Gateway</strong>{{end}}<span id="tool-caption"></span></div>
+      </div>
+      <div id="tool-source" hidden>
+        <label for="tool-html">{{if $tr}}Sitenize eklenecek HTML{{else}}HTML for your site{{end}}</label>
+        <textarea id="tool-html" rows="4" readonly dir="ltr" spellcheck="false"></textarea>
+      </div>
+      <button type="submit">{{if $tr}}HTML kodunu kopyala{{else}}Copy HTML{{end}}</button>
+    {{else if $pos}}
+      <button type="submit">{{if $tr}}QR kodu oluştur{{else}}Create QR code{{end}}</button>
+      <div id="tool-qr" hidden>
+        <img id="tool-code" width="240" height="240" alt="{{if $tr}}Ödeme linkinin QR kodu{{else}}Payment link QR code{{end}}">
+        <a download="gateway-qr.png">{{if $tr}}PNG indir{{else}}Download PNG{{end}}</a>
+      </div>
+    {{else if $status}}
+      <button type="submit">{{if $tr}}Ödemeyi görüntüle{{else}}View payment{{end}}</button>
+    {{else if $pricing}}
+      <div class="tool-fields">
+        <label>{{if $tr}}Brüt tutar{{else}}Gross amount{{end}}<input id="tool-amount" inputmode="decimal" required maxlength="59" dir="ltr"></label>
+        <label>{{if $tr}}Komisyon oranı (%){{else}}Commission rate (%){{end}}<input id="tool-rate" inputmode="decimal" required maxlength="22" dir="ltr"></label>
+      </div>
+      <button type="submit">{{if $tr}}Hesapla{{else}}Calculate{{end}}</button>
+      <dl id="tool-result" hidden>
+        <div><dt>{{if $tr}}Komisyon{{else}}Commission{{end}}</dt><dd id="tool-fee"></dd></div>
+        <div><dt>{{if $tr}}Net tutar{{else}}Net amount{{end}}</dt><dd id="tool-net"></dd></div>
+      </dl>
+    {{else}}
+      <div class="tool-fields">
+        <label>{{if $tr}}Abonelik adı{{else}}Subscription name{{end}}<input id="tool-plan" required maxlength="64"></label>
+        <label>{{if $tr}}Hatırlatma tarihi{{else}}Reminder date{{end}}<input id="tool-date" type="date" required max="9999-12-31"></label>
+      </div>
+      <button type="submit">{{if $tr}}Takvim dosyasını indir (.ics){{else}}Download calendar file (.ics){{end}}</button>
+    {{end}}
+    <p id="tool-message" role="status" aria-live="polite"></p>
+    <noscript>{{if $tr}}Bu aracı kullanmak için JavaScript’i etkinleştirin.{{else}}Enable JavaScript to use this tool.{{end}}</noscript>
+  </form>
+</section>
+{{end}}

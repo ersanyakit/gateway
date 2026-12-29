@@ -1,6 +1,6 @@
 # Production Migration Discipline
 
-Gateway production schema changes use versioned GORM migration artifacts, not startup-only `AutoMigrate` and not ad hoc raw SQL files in this repo.
+Gateway tracks schema changes with versioned GORM migration artifacts. Operators run the maintenance command during a maintenance window to reconcile the schema and data. A successful migration is one prerequisite for launch. It does not establish mainnet readiness.
 
 ## Current Artifact Registry
 
@@ -25,6 +25,8 @@ Current artifacts:
 - `202607130013_network_operational_states`: `models.NetworkOperationalState`.
 - `202607180014_canonical_block_money_event_sequence_invariants`: `models.Block`, `models.MoneyEventOutbox`, `models.WebhookDelivery`; preflight owner `services/dbmigrations.Prepare`.
 - `202612290015_outbound_whitelist_address_case` adds `OutboundAddressWhitelist.CasePreserved` with a false default.
+- `202612300016_transaction_locks` adds `models.TransactionLock`. Writers create a row on first use of a logical lock key. No backfill is needed.
+- `202612300017_support_inbox` adds `models.SupportRequest` for support, token listing and partnership inquiries. Include these records in access controls and backups.
 
 Verification owner for all artifacts is `services/database.VerifySchema`.
 
@@ -41,7 +43,11 @@ Production readiness also requires:
 
 ## Standalone maintenance command
 
-Use a controlled job with the target `DATABASE_URL`, `APP_ENV=production` and a verified backup. Drain API and worker writers first. Review unknown chain IDs before migration. Production rejects unsupported IDs and leaves their records for investigation. The command starts no network listeners, signers or background workers.
+1. Rehearse on a restored copy of the target database. Measure index rebuild time, disk space and backfill duration. Verify a restore and record the old migration version, the writer versions and journal totals. Review any custom constraints, triggers and database grants.
+2. Use a dedicated migration role. Confirm the target `DATABASE_URL` and `APP_ENV=production`. The standard build accepts existing PostgreSQL URLs and keyword DSNs with `DATABASE_DRIVER=postgres` or the driver unset. A local `sqlite:///absolute/path/to/gateway-dev.db` selects a single-writer file. Changing drivers does not transfer data between stores.
+3. Stop **all writers** before the final backup and keep them stopped through verification and reconciliation. Include every API replica, listener, worker, scheduled job, administrative tool and external integration with write access. The previous release and the new `transaction_locks` protocol do not coordinate. A rolling upgrade with overlapping writers can duplicate operations.
+4. Capture a consistent backup and confirm the restore procedure is available. Review unknown chain IDs. The controlled migration stops on unsupported checkpoints and preserves them for investigation. Development startup may remove them, so never run a development migration against the production store.
+5. Run the following commands in order, stopping at the first failure. These operations start no network listeners, signers or background workers.
 
 ```sh
 go run ./cmd/gateway-db migrate
@@ -49,15 +55,21 @@ go run ./cmd/gateway-db verify
 go run ./cmd/gateway-db rebuild-balances
 ```
 
-The first operation reconciles GORM models and schema guards and may require permission to enable `uuid-ossp`. The second verifies the installed schema without applying changes. The last requires a valid schema and rebuilds balance projections from the journal. If the database already has the current schema, run verification and the rebuild during this upgrade.
+`migrate` runs legacy-data preparation, GORM model migration, index and constraint reconciliation, then schema verification. The steps can commit independently. If interrupted, inspect the last completed step and the affected records before retrying. `verify` checks the installed schema without repairing it. `rebuild-balances` first verifies the schema and then rebuilds balance projections from the journal. Run the rebuild during this upgrade even if the schema already matches.
 
 Before enabling payouts and refunds, obtain the original verified addresses for Solana, TRON and Bitcoin. Re-enter them through the administrator whitelist form with their original capitalization. Check global entries too. Historical entries lost case information and no longer authorize non-EVM transfers. Toggling their active flag cannot recover the original address. Keep affected withdrawals disabled if the original cannot be verified.
 
-After verification and backfills, record `GATEWAY_DB_MIGRATION_VERSION=202612290015_outbound_whitelist_address_case` for this release. The command prints the verified version. It does not edit deployment configuration.
+After verification and backfills, record `GATEWAY_DB_MIGRATION_VERSION=202612300017_support_inbox` for this release. The command prints the verified version. It does not edit deployment configuration.
 
 Retire all previous writers before the rebuild. In particular, older versions folded case-sensitive token identifiers. New versions preserve exact Base58 identities, and reads fall back to the journal when legacy rows are present. Compare the resulting wallet, domain and merchant balances against the journal before reopening traffic. Rebuilding is repeatable. Avoid a mixed-version rollback that writes the old keys again.
 
-The application uses GORM models, clauses and the migrator. The PostgreSQL dialect extension in `services/dbmigrations/postgres` owns DDL for extensions, triggers, schema isolation, table locks and the supported-chain check. The fixed PL/pgSQL ledger guard preserves append-only enforcement for database writers. Keep PostgreSQL-specific grammar inside the dialect extension. Run `go test -run TestGORMQueryPolicy .` to check for reintroduced raw query APIs and SQL fragments in application code.
+## Database access and ledger protection
+
+The application uses GORM models, structured clauses and the Migrator API. Go model hooks create UUIDs. A fresh database needs no UUID extension. The server driver preserves PostgreSQL JSON storage. Leave legacy extensions in place until all dependencies, including historical column defaults, have been reviewed.
+
+`services/dbdriver.Open` registers create, update and delete callbacks for the append-only journal. `VerifySchema` checks callback registration on that GORM connection. Other clients can bypass application callbacks. This release installs no database trigger and does not remove pre-existing PostgreSQL ledger triggers. Check any existing trigger and its permissions during rehearsal, including its effect on maintenance operations.
+
+Use separate runtime and migration roles. Limit the runtime role to permissions needed for journal reads, inserts and row locks. Exercise the reversal and restoration paths with that role on a disposable copy. Restrict update, delete, truncate and schema changes. Revoke direct journal writes from external clients. On SQLite, restrict filesystem access to the database directory, including the journal and WAL files.
 
 ## GORM Apply Path
 
@@ -65,7 +77,10 @@ A controlled migration job should open a production GORM connection, validate th
 
 ```go
 ctx := context.Background()
-db := openProductionGORMConnection()
+db, err := dbdriver.Open(os.Getenv("DATABASE_DRIVER"), os.Getenv("DATABASE_URL"), nil)
+if err != nil {
+    return err
+}
 
 if err := dbmigrations.Validate(); err != nil {
     return err
@@ -82,11 +97,18 @@ Data backfills must stay in Go/GORM code where the ownership rules are tested. F
 
 ## Lock And Index Strategy
 
-Large or hot tables must be handled as an operator-controlled job, not as normal web startup:
+Keep all writers offline until the job is complete. GORM can rebuild indexes and constraints on large tables. Review the estimated lock window for `webhook_deliveries`, `blocks`, `chain_facts`, `ledger_entries`, `outbound_transactions`, `sweep_jobs` and `api_rate_limit_counters` during rehearsal.
 
-- Pause or drain the workers that write to the affected table before applying indexes to `webhook_deliveries`, `blocks`, `chain_facts`, `ledger_entries`, `outbound_transactions`, `sweep_jobs`, and `api_rate_limit_counters`.
-- Prefer low-write maintenance windows for GORM-managed index reconciliation. If a table is already large enough that blocking index creation is unacceptable, use an operator-approved online index plan outside web startup and keep the GORM tag plus `VerifySchema` guard as the source of drift detection.
-- Run `services/database.VerifySchema` immediately after applying the migration job. Missing table, column, index, constraint, or trigger details must fail readiness before traffic is restored.
+`VerifySchema` checks required columns, named indexes and constraints, explicit non-null chain IDs, the transaction lock primary key and the registered ledger callbacks. For the three financial partial indexes below, GORM's `GetIndexes` exposes uniqueness and column membership. It cannot verify the filter predicate. A same-name index with the same unique columns and an incorrect predicate can pass verification. Migration reapplies these partial indexes from their model tags. On a disposable copy, exercise both the allowed and rejected cases after migration.
+
+| Index | Must succeed | Must reject |
+| --- | --- | --- |
+| `idx_wallets_chiliz_spicy_address` | Two distinct wallets with empty Chiliz Spicy addresses | The same nonempty address on two wallets |
+| `ux_blocks_one_canonical_height` | Distinct historical blocks at the same chain and height | Two canonical blocks at that chain and height |
+| `ux_money_event_outbox_aggregate_sequence` | Two events with distinct idempotency keys and sequence zero | Duplicate positive sequence for the same merchant, domain and aggregate type and ID |
+
+## Backfills and network gates
+
 - Backfills must be bounded, resumable, and conflict-aware; ownership conflicts stop the job and require operator review.
 - `202607180014_canonical_block_money_event_sequence_invariants` creates or verifies the small `network_operational_states` safety table before reconciling duplicate canonical history. Every affected chain is set to `maintenance` in the same transaction, which blocks deposits, withdrawals, refunds, and sweeps while authoritative replay repairs money state.
 - A migration-created maintenance gate is intentionally sticky. Its reason names the migration and requires authoritative scanner replay, money-state reconciliation, and operator acknowledgement. Migration or replay code must never switch it back to `active`; a privileged administrator reviews the evidence and explicitly reactivates the network from `/admin/networks`.
@@ -94,8 +116,8 @@ Large or hot tables must be handled as an operator-controlled job, not as normal
 ## Operator Checklist
 
 - Confirm `APP_ENV=production` and `ALLOW_AUTOMIGRATE_IN_PRODUCTION` is unset or false.
-- Run the GORM migration job during a maintenance window.
-- Run `go test -tags walletcorefallback -count=1 ./services/dbmigrations ./services/database ./repositories`.
+- Run `go test gorm_policy_test.go` and `go test -count=1 ./models ./services/dbmigrations ./services/database ./repositories`. Run the same suite against a [separate test server](developer-guide.md#testing) for PostgreSQL compatibility and concurrency checks.
+- Verify the backup, stop all writers, run the maintenance command and confirm the recorded schema and journal checks.
 - Run `LedgerRepo.RebuildBalanceProjections` after applying `202606280003_immutable_ledger_journal_projection`.
 - Run wallet address lookup and lifecycle backfills after their artifacts if the deployment is upgrading an existing wallet table.
 - For every chain whose `chain_states.continuity_status` is `rollback_required`, confirm `/admin/networks` shows `maintenance`, `updated_by=migration`, and the full migration reason before starting replay. Keep the gate closed until scanner replay and downstream transaction, deposit, payment, ledger, inbox, and reconciliation evidence agree; then require a privileged operator to acknowledge the evidence and explicitly select `active`.
@@ -105,4 +127,4 @@ Large or hot tables must be handled as an operator-controlled job, not as normal
 
 ## Rollback
 
-These changes are additive. Rollback means deploying prior code and leaving additive columns/tables in place unless an operator-approved GORM migration removes them after confirming no code path reads them.
+Keep writers stopped on failure. Record the completed steps and preserve evidence before changing the target again. New tables can remain in place when the prior release has been tested against the upgraded schema. Check the prior release's locking, ledger, UUID, address-case and checkpoint assumptions before downgrading. A code rollback alone cannot undo data reconciliation, changed constraints or rebuilt projections. If compatibility is uncertain, use the rehearsed restore or forward-repair procedure. Reconcile any events and external transfers since the backup before permitting writes again.

@@ -73,6 +73,7 @@ const adminSetupTOTPTTL = 10 * time.Minute
 const adminHeaderStatsTTL = 3 * time.Second
 const oidcPortalMerchant = "merchant"
 const oidcPortalAdmin = "admin"
+const oidcUnavailableMessage = "Bu oturum açma yöntemi şu anda kullanılamıyor. Lütfen e-posta ve şifrenizle giriş yapın."
 
 var runtimeDealerSessionSecret = "runtime-session-secret-" + uuid.NewString()
 
@@ -131,6 +132,7 @@ type WebhookNotifier interface {
 }
 
 type DealerPageData struct {
+	PagePath              string
 	Title                 string
 	Active                string
 	OIDCLoginURL          string
@@ -1055,19 +1057,7 @@ func normalizeStringList(values []string) []string {
 
 func HandleDealerHome() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		data := dealerPageData("Crypto payment gateway", "home")
-		data.Language = c.Query("lang", c.Cookies("gateway_lang"))
-		if data.Language == "" {
-			data.Language = c.AcceptsLanguages("en", "tr")
-		}
-		if data.Language == "tr" {
-			data.Title = "Kripto ödeme sistemi"
-		} else {
-			data.Language = "en"
-		}
-		if _, ok := requireDealerSession(c); ok {
-			data.HasSession = true
-		}
+		data := publicPageData(c)
 		return c.Render("dealer/home", data, "dealer/layout")
 	}
 }
@@ -1185,14 +1175,17 @@ func HandleDealerRegisterSubmit(deps DealerDeps) fiber.Handler {
 
 		merchant, err := deps.MerchantService.Create(params)
 		if err != nil {
-			logDealerActivity(c, deps.ActivityLogRepo, nil, "dealer", email, "dealer.register", "failed", "merchant", "", err.Error())
+			logDealerActivity(c, deps.ActivityLogRepo, nil, "dealer", email, "dealer.register", "failed", "merchant", "", "Üye işyeri kaydı oluşturulamadı.")
 			data := dealerPageData("Üye işyeri kaydı", "register")
-			data.Error = "Üye işyeri kaydı oluşturulamadı: " + err.Error()
+			data.Error = "Üye işyeri kaydı oluşturulamadı."
+			if errors.Is(err, repositories.ErrMerchantEmailExists) {
+				data.Error = "Bu e-posta adresi zaten kayıtlı."
+			}
 			return c.Status(fiber.StatusInternalServerError).Render("dealer/register", data, "dealer/layout")
 		}
 
 		if err := provisionMerchantReserve(c.Context(), merchant.ID, deps); err != nil {
-			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "dealer.reserve_provision", "failed", "merchant", merchant.ID.String(), "Reserve cüzdanı hazırlanamadı: "+err.Error())
+			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "dealer.reserve_provision", "failed", "merchant", merchant.ID.String(), "Rezerv cüzdanı hazırlanamadı.")
 			setDealerSessionCookie(c, merchant.ID.String())
 			return redirectWithError(c, "/merchant/dashboard", "Hesap oluşturuldu ancak reserve cüzdanı hazırlanamadı. Lütfen tekrar deneyin.")
 		}
@@ -1236,7 +1229,7 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 			if err != nil {
 				data := dealerPageData("Üye işyeri paneli", "dashboard")
 				fillDealerMerchant(&data, merchant)
-				data.Error = "Domain listesi okunamadı: " + err.Error()
+				data.Error = "Alan adları yüklenemedi."
 				return c.Status(fiber.StatusInternalServerError).Render("dealer/dashboard", data, "dealer/layout")
 			}
 		}
@@ -1246,7 +1239,7 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 			if err != nil {
 				data := dealerPageData("Üye işyeri paneli", "dashboard")
 				fillDealerMerchant(&data, merchant)
-				data.Error = "Çekim talepleri okunamadı: " + err.Error()
+				data.Error = "Çekim talepleri yüklenemedi."
 				return c.Status(fiber.StatusInternalServerError).Render("dealer/dashboard", data, "dealer/layout")
 			}
 		}
@@ -1276,7 +1269,7 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 			if err != nil {
 				data := dealerPageData("Üye işyeri paneli", "dashboard")
 				fillDealerMerchant(&data, merchant)
-				data.Error = "İşlem geçmişi okunamadı: " + err.Error()
+				data.Error = "İşlem geçmişi yüklenemedi."
 				return c.Status(fiber.StatusInternalServerError).Render("dealer/dashboard", data, "dealer/layout")
 			}
 		}
@@ -1286,7 +1279,7 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 			if err != nil {
 				data := dealerPageData("Üye işyeri paneli", "dashboard")
 				fillDealerMerchant(&data, merchant)
-				data.Error = "Ürün listesi okunamadı: " + err.Error()
+				data.Error = "Ürün listesi yüklenemedi."
 				return c.Status(fiber.StatusInternalServerError).Render("dealer/dashboard", data, "dealer/layout")
 			}
 		}
@@ -1310,7 +1303,7 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 			if err != nil {
 				data := dealerPageData("Üye işyeri paneli", "dashboard")
 				fillDealerMerchant(&data, merchant)
-				data.Error = "Checkout listesi okunamadı: " + err.Error()
+				data.Error = "Ödemeler yüklenemedi."
 				return c.Status(fiber.StatusInternalServerError).Render("dealer/dashboard", data, "dealer/layout")
 			}
 			if lastPage := totalPagesFor(paymentTotal, paymentLimit); lastPage > 0 && paymentPage > lastPage {
@@ -1319,7 +1312,7 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 				if err != nil {
 					data := dealerPageData("Üye işyeri paneli", "dashboard")
 					fillDealerMerchant(&data, merchant)
-					data.Error = "Checkout listesi okunamadı: " + err.Error()
+					data.Error = "Ödemeler yüklenemedi."
 					return c.Status(fiber.StatusInternalServerError).Render("dealer/dashboard", data, "dealer/layout")
 				}
 			}
@@ -1330,7 +1323,7 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 			if err != nil {
 				data := dealerPageData("Üye işyeri paneli", "dashboard")
 				fillDealerMerchant(&data, merchant)
-				data.Error = "Ledger bakiyesi okunamadı: " + err.Error()
+				data.Error = "Bakiye yüklenemedi."
 				return c.Status(fiber.StatusInternalServerError).Render("dealer/dashboard", data, "dealer/layout")
 			}
 		}
@@ -1353,7 +1346,7 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 			if err != nil {
 				data := dealerPageData("Üye işyeri paneli", "dashboard")
 				fillDealerMerchant(&data, merchant)
-				data.Error = "Activity log okunamadı: " + err.Error()
+				data.Error = "Etkinlik geçmişi yüklenemedi."
 				return c.Status(fiber.StatusInternalServerError).Render("dealer/dashboard", data, "dealer/layout")
 			}
 		}
@@ -1377,7 +1370,7 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 			if err != nil {
 				data := dealerPageData("Üye işyeri paneli", "dashboard")
 				fillDealerMerchant(&data, merchant)
-				data.Error = "Kullanıcı cüzdanları okunamadı: " + err.Error()
+				data.Error = "Kullanıcı cüzdanları yüklenemedi."
 				return c.Status(fiber.StatusInternalServerError).Render("dealer/dashboard", data, "dealer/layout")
 			}
 			if lastPage := totalPagesFor(walletTotal, walletLimit); lastPage > 0 && walletPage > lastPage {
@@ -1387,7 +1380,7 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 				if err != nil {
 					data := dealerPageData("Üye işyeri paneli", "dashboard")
 					fillDealerMerchant(&data, merchant)
-					data.Error = "Kullanıcı cüzdanları okunamadı: " + err.Error()
+					data.Error = "Kullanıcı cüzdanları yüklenemedi."
 					return c.Status(fiber.StatusInternalServerError).Render("dealer/dashboard", data, "dealer/layout")
 				}
 			}
@@ -1398,7 +1391,7 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 			if err != nil {
 				data := dealerPageData("Üye işyeri paneli", "dashboard")
 				fillDealerMerchant(&data, merchant)
-				data.Error = "Reserve cüzdanlar okunamadı: " + err.Error()
+				data.Error = "Rezerv cüzdanları yüklenemedi."
 				return c.Status(fiber.StatusInternalServerError).Render("dealer/dashboard", data, "dealer/layout")
 			}
 		}
@@ -1554,22 +1547,22 @@ func HandleDealerDomainCreate(merchantService *services.MerchantService, domainS
 			return redirectWithError(c, merchantDashboardDomainsURL, err.Error())
 		}
 		if err := helpers.ValidateDomainHost(domainURL); err != nil {
-			logDealerActivity(c, activityRepo, &merchant.ID, "dealer", merchant.Email, "domain.create", "failed", "domain", domainURL, err.Error())
-			return redirectWithError(c, merchantDashboardDomainsURL, "Geçersiz domain: "+err.Error())
+			logDealerActivity(c, activityRepo, &merchant.ID, "dealer", merchant.Email, "domain.create", "failed", "domain", domainURL, "Alan adı geçersiz.")
+			return redirectWithError(c, merchantDashboardDomainsURL, "Alan adı geçersiz.")
 		}
 		if notificationMode == models.DomainNotificationWebhook {
 			if err := helpers.ValidateWebhookURL(webhookURL); err != nil {
-				logDealerActivity(c, activityRepo, &merchant.ID, "dealer", merchant.Email, "domain.create", "failed", "domain", domainURL, err.Error())
-				return redirectWithError(c, merchantDashboardDomainsURL, "Geçersiz webhook URL: "+err.Error())
+				logDealerActivity(c, activityRepo, &merchant.ID, "dealer", merchant.Email, "domain.create", "failed", "domain", domainURL, "Webhook adresi geçersiz.")
+				return redirectWithError(c, merchantDashboardDomainsURL, "Webhook adresi geçersiz.")
 			}
 		} else if err := helpers.ValidateNATSURL(natsURL); err != nil {
-			logDealerActivity(c, activityRepo, &merchant.ID, "dealer", merchant.Email, "domain.create", "failed", "domain", domainURL, err.Error())
-			return redirectWithError(c, merchantDashboardDomainsURL, "Geçersiz NATS adresi: "+err.Error())
+			logDealerActivity(c, activityRepo, &merchant.ID, "dealer", merchant.Email, "domain.create", "failed", "domain", domainURL, "NATS adresi geçersiz.")
+			return redirectWithError(c, merchantDashboardDomainsURL, "NATS adresi geçersiz.")
 		}
 		domain, err := domainService.Create(params)
 		if err != nil {
-			logDealerActivity(c, activityRepo, &merchant.ID, "dealer", merchant.Email, "domain.create", "failed", "domain", domainURL, err.Error())
-			return redirectWithError(c, merchantDashboardDomainsURL, "Domain eklenemedi: "+err.Error())
+			logDealerActivity(c, activityRepo, &merchant.ID, "dealer", merchant.Email, "domain.create", "failed", "domain", domainURL, "Alan adı eklenemedi.")
+			return redirectWithError(c, merchantDashboardDomainsURL, "Alan adı eklenemedi.")
 		}
 		subjectID := domainURL
 		if domain != nil {
@@ -1614,8 +1607,8 @@ func HandleDealerProductCreate(deps DealerDeps) fiber.Handler {
 			IsActive:       true,
 		}
 		if err := deps.ProductRepo.Create(c.Context(), product); err != nil {
-			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "product.create", "failed", "product", form.name, err.Error())
-			return redirectWithError(c, merchantDashboardProductsURL, "Ürün oluşturulamadı: "+err.Error())
+			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "product.create", "failed", "product", form.name, "Ürün oluşturulamadı.")
+			return redirectWithError(c, merchantDashboardProductsURL, "Ürün oluşturulamadı.")
 		}
 		activityMessage := "Payment link ürünü oluşturuldu."
 		if models.IsDonationLinkType(product.LinkType) {
@@ -1667,8 +1660,8 @@ func HandleDealerProductUpdate(deps DealerDeps) fiber.Handler {
 		product.DefaultToken = form.defaultToken
 
 		if err := deps.ProductRepo.Update(c.Context(), product); err != nil {
-			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "product.update", "failed", "product", product.ID.String(), err.Error())
-			return redirectWithError(c, merchantDashboardProductsURL, "Payment link güncellenemedi: "+err.Error())
+			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "product.update", "failed", "product", product.ID.String(), "Ödeme bağlantısı güncellenemedi.")
+			return redirectWithError(c, merchantDashboardProductsURL, "Ödeme bağlantısı güncellenemedi.")
 		}
 		logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "product.update", "success", "product", product.ID.String(), "Payment link güncellendi.")
 		return redirectWithSuccess(c, merchantDashboardProductsURL, "Payment link güncellendi.")
@@ -1860,8 +1853,8 @@ func HandleDealerInvoiceCreate(deps DealerDeps) fiber.Handler {
 			UserId:     &userIDValue,
 		})
 		if err != nil {
-			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "invoice.create", "failed", "payment", orderID, err.Error())
-			return redirectWithError(c, merchantDashboardLinksURL, "Wallet oluşturulamadı: "+err.Error())
+			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "invoice.create", "failed", "payment", orderID, "Ödeme cüzdanı hazırlanamadı.")
+			return redirectWithError(c, merchantDashboardLinksURL, "Ödeme cüzdanı hazırlanamadı.")
 		}
 
 		session := &models.PaymentSession{
@@ -1879,8 +1872,8 @@ func HandleDealerInvoiceCreate(deps DealerDeps) fiber.Handler {
 			ExpiresAt:  &expiresAt,
 		}
 		if err := persistCheckout(c.Context(), deps.PaymentRepo, nil, session, *wallet, selection, nil); err != nil {
-			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "invoice.create", "failed", "payment", orderID, err.Error())
-			return redirectWithError(c, merchantDashboardLinksURL, "Invoice oluşturulamadı: "+err.Error())
+			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "invoice.create", "failed", "payment", orderID, "Ödeme oluşturulamadı.")
+			return redirectWithError(c, merchantDashboardLinksURL, "Ödeme oluşturulamadı.")
 		}
 
 		checkoutURL := baseURL(c) + "/checkout/" + session.SessionToken
@@ -1923,7 +1916,7 @@ func HandlePaymentLink(deps DealerDeps) fiber.Handler {
 		walletUserID := orderID
 		productSnapshot, err := models.MarshalPaymentProductSnapshot(*product)
 		if err != nil {
-			return renderPaymentLinkError(c, "Ürün bilgisi hazırlanamadı: "+err.Error())
+			return renderPaymentLinkError(c, "Ürün bilgisi hazırlanamadı.")
 		}
 		linkType := models.NormalizePaymentLinkType(product.LinkType)
 		now := time.Now()
@@ -1953,7 +1946,7 @@ func HandlePaymentLink(deps DealerDeps) fiber.Handler {
 					checkoutPaymentResultViewData(c, language, deps.AssetRegistry, checkoutResultBrand{}, nil, title, checkoutPriceUnavailableMessage(language), "error", "error"))
 			}
 			if err != nil {
-				return renderPaymentLinkError(c, "Varsayılan asset seçilemedi: "+err.Error())
+				return renderPaymentLinkError(c, "Varsayılan varlık seçilemedi.")
 			}
 		}
 		wallet, err := deps.WalletRepo.Create(types.WalletParams{
@@ -1964,7 +1957,7 @@ func HandlePaymentLink(deps DealerDeps) fiber.Handler {
 			UserId:     &walletUserID,
 		})
 		if err != nil {
-			return renderPaymentLinkError(c, "Wallet oluşturulamadı: "+err.Error())
+			return renderPaymentLinkError(c, "Ödeme cüzdanı hazırlanamadı.")
 		}
 
 		session := &models.PaymentSession{
@@ -1985,7 +1978,7 @@ func HandlePaymentLink(deps DealerDeps) fiber.Handler {
 			ExpiresAt:       expiresAt,
 		}
 		if err := persistCheckout(c.Context(), deps.PaymentRepo, nil, session, *wallet, selection, nil); err != nil {
-			log.Printf("payment link checkout failed product=%s error=%v", product.ID, err)
+			log.Printf("payment link checkout failed product=%s error_type=%T", product.ID, err)
 			return renderPaymentLinkError(c, "Checkout oluşturulamadı.")
 		}
 
@@ -2046,8 +2039,8 @@ func HandleDealerFillWalletAddress(deps DealerDeps) fiber.Handler {
 
 		_, err = deps.WalletRepo.FillChainAddress(c.Context(), walletID, chain, deps.Blockchains)
 		if err != nil {
-			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "wallet.fill_address", "failed", "wallet", walletID.String(), err.Error())
-			return redirectWithError(c, "/merchant/dashboard/treasury", "Adres türetilemedi: "+err.Error())
+			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "wallet.fill_address", "failed", "wallet", walletID.String(), "Cüzdan adresi oluşturulamadı.")
+			return redirectWithError(c, "/merchant/dashboard/treasury", "Cüzdan adresi oluşturulamadı.")
 		}
 
 		logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "wallet.fill_address", "success", "wallet", walletID.String(), chain+" adresi oluşturuldu.")
@@ -2153,12 +2146,14 @@ func HandleDealerWithdrawalCreate(deps DealerDeps) fiber.Handler {
 			CorrelationID:  correlationID,
 		}
 		if err := enforceDealerOutboundPolicy(c.Context(), deps, outboundPolicyCheckFromWithdrawal("withdrawal.create", request, false)); err != nil {
-			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "withdrawal.create", "failed", "withdrawal", request.ID.String(), err.Error())
-			return redirectWithError(c, "/merchant/dashboard/withdrawals", err.Error())
+			message := transferErrorMessage(err, "Transfer uygunluğu doğrulanamadı.")
+			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "withdrawal.create", "failed", "withdrawal", request.ID.String(), message)
+			return redirectWithError(c, "/merchant/dashboard/withdrawals", message)
 		}
 		if err := deps.WithdrawalRepo.CreateWithHold(c.Context(), request, deps.LedgerRepo, withdrawalVelocityGuard(deps.OutboundPolicyRepo != nil, false)); err != nil {
-			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "withdrawal.create", "failed", "withdrawal", walletIDRaw, err.Error())
-			return redirectWithError(c, "/merchant/dashboard/withdrawals", "Çekim talebi oluşturulamadı: "+err.Error())
+			message := transferErrorMessage(err, "Çekim talebi oluşturulamadı.")
+			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "withdrawal.create", "failed", "withdrawal", walletIDRaw, message)
+			return redirectWithError(c, "/merchant/dashboard/withdrawals", message)
 		}
 		if deliveryID := enqueueDealerPayoutLifecycle(c.Context(), deps, *request, constants.WebhookEventPayoutRequestedV1); deps.WebhookDeliveryRepo != nil && deliveryID == uuid.Nil {
 			openDealerOutboundLifecycleReconciliation(c.Context(), deps, request.Chain, &request.MerchantID, request.DomainID, "withdrawal", request.ID.String(), request.Status, "outbound_requested_event_enqueue_failed", "requested lifecycle enqueue failed", request.TxHash)
@@ -2230,7 +2225,7 @@ func HandleDealerWebhookTest(deps DealerDeps) fiber.Handler {
 			}
 			body, _ := json.Marshal(testPayload)
 			if err := deps.Notifier.DeliverRaw(c.Context(), *domain, "test", eventID, constants.WebhookEventVersionV1, body); err != nil {
-				return c.JSON(fiber.Map{"success": false, "error": err.Error()})
+				return c.JSON(fiber.Map{"success": false, "error": "Test bildirimi gönderilemedi."})
 			}
 			return c.JSON(fiber.Map{"success": true, "status_code": 200, "response": "NATS subject'ine publish edildi."})
 		}
@@ -2243,7 +2238,7 @@ func HandleDealerWebhookTest(deps DealerDeps) fiber.Handler {
 
 		secret, err := helpers.DecryptSecret(domain.WebhookSecret)
 		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Webhook secret çözülemedi"})
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Test bildirimi hazırlanamadı."})
 		}
 
 		eventID := "test-" + uuid.New().String()
@@ -2262,7 +2257,7 @@ func HandleDealerWebhookTest(deps DealerDeps) fiber.Handler {
 		client := &http.Client{Timeout: 10 * time.Second}
 		req, err := http.NewRequestWithContext(c.Context(), http.MethodPost, domain.WebhookURL, bytes.NewReader(body))
 		if err != nil {
-			return c.JSON(fiber.Map{"success": false, "error": err.Error()})
+			return c.JSON(fiber.Map{"success": false, "error": "Webhook adresi geçersiz."})
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("User-Agent", "gateway-webhook/1.0")
@@ -2273,16 +2268,20 @@ func HandleDealerWebhookTest(deps DealerDeps) fiber.Handler {
 
 		resp, err := client.Do(req)
 		if err != nil {
-			return c.JSON(fiber.Map{"success": false, "error": err.Error()})
+			return c.JSON(fiber.Map{"success": false, "error": "Test bildirimi gönderilemedi."})
 		}
 		defer func() { _ = resp.Body.Close() }()
-		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
 		success := resp.StatusCode >= 200 && resp.StatusCode < 300
+		response := "Hedef adres test bildirimini kabul etmedi."
+		if success {
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+			response = string(body)
+		}
 
 		return c.JSON(fiber.Map{
 			"success":     success,
 			"status_code": resp.StatusCode,
-			"response":    string(respBody),
+			"response":    response,
 		})
 	}
 }
@@ -2306,11 +2305,11 @@ func HandleDealerDomainUpdateWebhook(deps DealerDeps) fiber.Handler {
 			return redirectWithError(c, merchantDashboardDomainsURL, "Webhook URL ve secret boş olamaz")
 		}
 		if err := helpers.ValidateWebhookURL(webhookURL); err != nil {
-			return redirectWithError(c, merchantDashboardDomainsURL, "Geçersiz webhook URL: "+err.Error())
+			return redirectWithError(c, merchantDashboardDomainsURL, "Webhook adresi geçersiz.")
 		}
 
 		if err := deps.DomainService.UpdateWebhook(c.Context(), domainUUID, merchant.ID, webhookURL, webhookSecret); err != nil {
-			return redirectWithError(c, merchantDashboardDomainsURL, "Güncelleme hatası: "+err.Error())
+			return redirectWithError(c, merchantDashboardDomainsURL, "Webhook adresi güncellenemedi.")
 		}
 
 		logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "domain.update_webhook", "success", "domain", domainIDStr, "Webhook URL ve secret güncellendi.")
@@ -2362,21 +2361,21 @@ func HandleDealerDomainUpdate(deps DealerDeps) fiber.Handler {
 			return redirectWithError(c, merchantDashboardDomainsURL, "NATS adresi boş olamaz.")
 		}
 		if err := helpers.ValidateDomainHost(domainURL); err != nil {
-			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "domain.update", "failed", "domain", domainIDStr, err.Error())
-			return redirectWithError(c, merchantDashboardDomainsURL, "Geçersiz domain: "+err.Error())
+			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "domain.update", "failed", "domain", domainIDStr, "Alan adı geçersiz.")
+			return redirectWithError(c, merchantDashboardDomainsURL, "Alan adı geçersiz.")
 		}
 		if notificationMode == models.DomainNotificationWebhook {
 			if err := helpers.ValidateWebhookURL(webhookURL); err != nil {
-				logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "domain.update", "failed", "domain", domainIDStr, err.Error())
-				return redirectWithError(c, merchantDashboardDomainsURL, "Geçersiz webhook URL: "+err.Error())
+				logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "domain.update", "failed", "domain", domainIDStr, "Webhook adresi geçersiz.")
+				return redirectWithError(c, merchantDashboardDomainsURL, "Webhook adresi geçersiz.")
 			}
 		} else {
 			if err := helpers.ValidateNATSURL(natsURL); err != nil {
-				logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "domain.update", "failed", "domain", domainIDStr, err.Error())
-				return redirectWithError(c, merchantDashboardDomainsURL, "Geçersiz NATS adresi: "+err.Error())
+				logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "domain.update", "failed", "domain", domainIDStr, "NATS adresi geçersiz.")
+				return redirectWithError(c, merchantDashboardDomainsURL, "NATS adresi geçersiz.")
 			}
 			if err := helpers.ValidateNATSSubject(natsSubject); err != nil {
-				return redirectWithError(c, merchantDashboardDomainsURL, "Geçersiz NATS subject: "+err.Error())
+				return redirectWithError(c, merchantDashboardDomainsURL, "NATS konu adı geçersiz.")
 			}
 		}
 
@@ -2385,8 +2384,8 @@ func HandleDealerDomainUpdate(deps DealerDeps) fiber.Handler {
 			secretPtr = &webhookSecret
 		}
 		if err := deps.DomainService.UpdateConfiguration(c.Context(), domainUUID, merchant.ID, domainURL, notificationMode, webhookURL, secretPtr, natsURL, natsSubject); err != nil {
-			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "domain.update", "failed", "domain", domainIDStr, err.Error())
-			return redirectWithError(c, merchantDashboardDomainsURL, "Domain güncellenemedi: "+err.Error())
+			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "domain.update", "failed", "domain", domainIDStr, "Alan adı güncellenemedi.")
+			return redirectWithError(c, merchantDashboardDomainsURL, "Alan adı güncellenemedi.")
 		}
 
 		logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "domain.update", "success", "domain", domainIDStr, "Domain bilgileri güncellendi.")
@@ -2421,8 +2420,8 @@ func HandleDealerDomainRotateAPISecret(deps DealerDeps) fiber.Handler {
 		}
 		apiSecret, err := deps.DomainService.RotateAPISecret(c.Context(), domainUUID, merchant.ID)
 		if err != nil {
-			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "domain.rotate_api_secret", "failed", "domain", domainIDStr, err.Error())
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "domain.rotate_api_secret", "failed", "domain", domainIDStr, "API gizli anahtarı yenilenemedi.")
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "API gizli anahtarı yenilenemedi."})
 		}
 		logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "domain.rotate_api_secret", "success", "domain", domainIDStr, "API secret rotated.")
 		return c.JSON(fiber.Map{
@@ -2445,7 +2444,7 @@ func HandleDealerSettingsUpdate(deps DealerDeps) fiber.Handler {
 			return redirectWithError(c, "/merchant/dashboard/settings", err.Error())
 		}
 		if err := deps.MerchantService.Repo().UpdateSettings(c.Context(), merchant.ID, hideTestnets, hiddenChains); err != nil {
-			return redirectWithError(c, "/merchant/dashboard/settings", "Ayarlar kaydedilemedi: "+err.Error())
+			return redirectWithError(c, "/merchant/dashboard/settings", "Ayarlar kaydedilemedi.")
 		}
 		logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "settings.update", "success", "merchant", merchant.ID.String(), "Görünüm ayarları güncellendi.")
 		return redirectWithSuccess(c, "/merchant/dashboard/settings", "Ayarlar kaydedildi.")
@@ -2560,7 +2559,7 @@ func HandleAdminTOTPSetup(adminRepo *repositories.AdminRepo) fiber.Handler {
 			}
 			secret = key.Secret()
 			if err := adminRepo.SaveTOTPSecret(c.Context(), adminID, secret); err != nil {
-				return redirectWithError(c, "/admin/login", "2FA anahtarı kaydedilemedi: "+err.Error())
+				return redirectWithError(c, "/admin/login", "2FA anahtarı kaydedilemedi.")
 			}
 		}
 
@@ -2604,7 +2603,7 @@ func HandleAdminTOTPSetupSubmit(adminRepo *repositories.AdminRepo) fiber.Handler
 			return c.Render("dealer/admin_2fa_setup", data, "dealer/layout")
 		}
 		if err := adminRepo.EnableTOTPSecret(c.Context(), adminID, admin.TOTPSecret); err != nil {
-			return redirectWithError(c, "/admin/login", "2FA etkinleştirilemedi: "+err.Error())
+			return redirectWithError(c, "/admin/login", "2FA etkinleştirilemedi.")
 		}
 		clearAdminTempCookie(c, adminSetupTOTPCookie)
 		setAdminSessionCookie(c, admin.Email, rememberMe)
@@ -2658,7 +2657,7 @@ func HandleAdminManageAdmins(deps DealerDeps) fiber.Handler {
 		page, limit := adminDashboardPageParams(c)
 		admins, err := deps.AdminRepo.List(c.Context())
 		if err != nil {
-			return redirectWithError(c, "/admin", "Admin listesi okunamadı: "+err.Error())
+			return redirectWithError(c, "/admin", "Admin listesi okunamadı.")
 		}
 		data := adminPageData(adminEmail, "admins")
 		data.AdminPanel = "admins"
@@ -2690,7 +2689,7 @@ func HandleAdminCreateAdmin(deps DealerDeps) fiber.Handler {
 		}
 		admin, err := deps.AdminRepo.CreateWithRole(c.Context(), email, name, password, role)
 		if err != nil {
-			return redirectWithError(c, "/admin/admins", "Admin oluşturulamadı: "+err.Error())
+			return redirectWithError(c, "/admin/admins", "Admin oluşturulamadı.")
 		}
 		logDealerActivity(c, deps.ActivityLogRepo, nil, "admin", adminEmail, "admin.create", "success", "admin", admin.ID.String(), "Admin hesabı oluşturuldu.")
 		return redirectWithSuccess(c, "/admin/admins", "Admin hesabı oluşturuldu.")
@@ -2719,7 +2718,7 @@ func HandleAdminToggleAdmin(deps DealerDeps) fiber.Handler {
 		if !newActive && adminRoleCanMutateHighRisk(admin.Role) {
 			privilegedCount, err := deps.AdminRepo.CountActivePrivileged(c.Context())
 			if err != nil {
-				return redirectWithError(c, "/admin/admins", "Privileged admin sayısı doğrulanamadı: "+err.Error())
+				return redirectWithError(c, "/admin/admins", "Privileged admin sayısı doğrulanamadı.")
 			}
 			if privilegedCount <= 1 {
 				msg := "En az bir aktif owner/security admin kalmalı."
@@ -2728,7 +2727,7 @@ func HandleAdminToggleAdmin(deps DealerDeps) fiber.Handler {
 			}
 		}
 		if err := deps.AdminRepo.SetActive(c.Context(), id, newActive); err != nil {
-			message := "Admin durumu güncellenemedi: " + err.Error()
+			message := "Admin durumu güncellenemedi."
 			logDealerActivity(c, deps.ActivityLogRepo, nil, "admin", adminEmail, "admin.toggle", "failed", "admin", id.String(), message)
 			return redirectWithError(c, "/admin/admins", message)
 		}
@@ -2759,7 +2758,7 @@ func HandleAdminUpdateAdminRole(deps DealerDeps) fiber.Handler {
 		if admin.IsActive && adminRoleCanMutateHighRisk(admin.Role) && !adminRoleCanMutateHighRisk(role) {
 			privilegedCount, err := deps.AdminRepo.CountActivePrivileged(c.Context())
 			if err != nil {
-				return redirectWithError(c, "/admin/admins", "Privileged admin sayısı doğrulanamadı: "+err.Error())
+				return redirectWithError(c, "/admin/admins", "Privileged admin sayısı doğrulanamadı.")
 			}
 			if privilegedCount <= 1 {
 				msg := "En az bir aktif owner/security admin kalmalı."
@@ -2768,7 +2767,7 @@ func HandleAdminUpdateAdminRole(deps DealerDeps) fiber.Handler {
 			}
 		}
 		if err := deps.AdminRepo.SetRole(c.Context(), id, role); err != nil {
-			return redirectWithError(c, "/admin/admins", "Admin rolü güncellenemedi: "+err.Error())
+			return redirectWithError(c, "/admin/admins", "Admin rolü güncellenemedi.")
 		}
 		logDealerActivity(c, deps.ActivityLogRepo, nil, "admin", adminEmail, "admin.role_update", "success", "admin", id.String(), "Admin rolü "+role+" olarak güncellendi.")
 		return redirectWithSuccess(c, "/admin/admins", "Admin rolü güncellendi.")
@@ -2791,7 +2790,7 @@ func HandleAdminResetTOTP(deps DealerDeps) fiber.Handler {
 		}
 		// Clear TOTP so next login triggers re-setup.
 		if err := deps.AdminRepo.DisableTOTP(c.Context(), id); err != nil {
-			message := "2FA sıfırlanamadı: " + err.Error()
+			message := "2FA sıfırlanamadı."
 			logDealerActivity(c, deps.ActivityLogRepo, nil, "admin", adminEmail, "admin.reset_totp", "failed", "admin", id.String(), message)
 			return redirectWithError(c, "/admin/admins", message)
 		}
@@ -2864,7 +2863,7 @@ func HandleAdminTOTPDisableSubmit(deps DealerDeps) fiber.Handler {
 			return c.Status(fiber.StatusUnprocessableEntity).Render("dealer/admin_2fa_disable", data, "dealer/layout")
 		}
 		if err := deps.AdminRepo.DisableTOTP(c.Context(), admin.ID); err != nil {
-			return redirectWithError(c, "/admin/security", "2FA devre dışı bırakılamadı: "+err.Error())
+			return redirectWithError(c, "/admin/security", "2FA devre dışı bırakılamadı.")
 		}
 		logDealerActivity(c, deps.ActivityLogRepo, nil, "admin", adminEmail, "admin.totp_disable", "success", "admin", admin.ID.String(), "Admin 2FA devre dışı bırakıldı.")
 		return redirectWithSuccess(c, "/admin/security", "2FA başarıyla devre dışı bırakıldı.")
@@ -2898,7 +2897,7 @@ func HandleAdminOutboundPolicyUpdate(deps DealerDeps) fiber.Handler {
 		})
 		if err != nil {
 			logDealerActivity(c, deps.ActivityLogRepo, nil, "admin", adminEmail, "outbound_policy.update", "failed", "outbound_policy", "global", err.Error())
-			return redirectWithError(c, "/admin/security", "Policy güncellenemedi: "+err.Error())
+			return redirectWithError(c, "/admin/security", "Policy güncellenemedi.")
 		}
 		logDealerActivity(c, deps.ActivityLogRepo, nil, "admin", adminEmail, "outbound_policy.update", "success", "outbound_policy", setting.ID.String(), "Global outbound policy güncellendi.")
 		return redirectWithSuccess(c, "/admin/security", "Outbound policy güncellendi.")
@@ -2960,7 +2959,7 @@ func HandleAdminNetworkOperationalStateUpdate(deps DealerDeps) fiber.Handler {
 
 		previous, err := deps.NetworkOperationalStateRepo.GetByChain(c.Context(), chainID)
 		if err != nil {
-			return fail("Mevcut network durumu okunamadı: " + err.Error())
+			return fail("Mevcut network durumu okunamadı.")
 		}
 		updated, err := deps.NetworkOperationalStateRepo.Upsert(c.Context(), repositories.NetworkOperationalStateUpdate{
 			ChainID:   chainID,
@@ -2969,7 +2968,7 @@ func HandleAdminNetworkOperationalStateUpdate(deps DealerDeps) fiber.Handler {
 			UpdatedBy: adminEmail,
 		})
 		if err != nil {
-			return fail("Network operasyon durumu güncellenemedi: " + err.Error())
+			return fail("Network operasyon durumu güncellenemedi.")
 		}
 
 		beforeMode := string(models.NetworkOperationalModeActive)
@@ -3018,7 +3017,7 @@ func HandleAdminOutboundWhitelistCreate(deps DealerDeps) fiber.Handler {
 		})
 		if err != nil {
 			logDealerActivity(c, deps.ActivityLogRepo, nil, "admin", adminEmail, "outbound_whitelist.create", "failed", "outbound_whitelist", "", err.Error())
-			return redirectWithError(c, "/admin/security", "Whitelist kaydı eklenemedi: "+err.Error())
+			return redirectWithError(c, "/admin/security", "Whitelist kaydı eklenemedi.")
 		}
 		logDealerActivity(c, deps.ActivityLogRepo, nil, "admin", adminEmail, "outbound_whitelist.create", "success", "outbound_whitelist", entry.ID.String(), "Whitelist adresi eklendi.")
 		return redirectWithSuccess(c, "/admin/security", "Whitelist adresi eklendi.")
@@ -3486,7 +3485,7 @@ func HandleAdminMerchantDetail(deps DealerDeps) fiber.Handler {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return redirectWithError(c, "/admin/merchants", "Merchant bulunamadı.")
 			}
-			return redirectWithError(c, "/admin/merchants", "Merchant okunamadı: "+err.Error())
+			return redirectWithError(c, "/admin/merchants", "Merchant okunamadı.")
 		}
 
 		data := adminPageData(adminEmail, "merchant-detail")
@@ -3566,7 +3565,7 @@ func HandleAdminMerchantToggle(deps DealerDeps) fiber.Handler {
 			if m.ID == id {
 				newActive := !m.IsActive
 				if err := deps.MerchantService.Repo().SetActive(c.Context(), id, newActive); err != nil {
-					return redirectWithError(c, "/admin/merchants", "Güncelleme başarısız: "+err.Error())
+					return redirectWithError(c, "/admin/merchants", "Güncelleme başarısız.")
 				}
 				status := "aktifleştirildi"
 				if !newActive {
@@ -3690,7 +3689,7 @@ func HandleAdminSweepLiveBalance(deps DealerDeps) fiber.Handler {
 
 		chain, err := deps.Blockchains.GetChainByID(chainID)
 		if err != nil {
-			return adminLiveBalanceError(c, fiber.StatusBadRequest, "Chain hazır değil: "+err.Error())
+			return adminLiveBalanceError(c, fiber.StatusBadRequest, "Seçilen ağ şu anda kullanılamıyor.")
 		}
 		if !chain.ValidateAddress(address) {
 			return adminLiveBalanceError(c, fiber.StatusBadRequest, "Wallet adresi seçili chain için geçersiz.")
@@ -3701,7 +3700,7 @@ func HandleAdminSweepLiveBalance(deps DealerDeps) fiber.Handler {
 
 		raw, err := adminLiveBalanceRawForAsset(ctx, chain, address, selectedAsset)
 		if err != nil {
-			return adminLiveBalanceError(c, fiber.StatusBadGateway, err.Error())
+			return adminLiveBalanceError(c, fiber.StatusBadGateway, "Güncel bakiye alınamadı.")
 		}
 		networkFeeRaw := "0"
 		transferableRaw := raw
@@ -3715,7 +3714,7 @@ func HandleAdminSweepLiveBalance(deps DealerDeps) fiber.Handler {
 			}
 		}
 		if fee, err := adminRecoverNativeFeeRaw(feeCtx, chain, selectedAsset, address, destination, raw); err != nil {
-			networkFeeError = err.Error()
+			networkFeeError = "Ağ ücreti hesaplanamadı."
 			if selectedAsset.IsNative() {
 				transferableRaw = "0"
 			}
@@ -3776,7 +3775,7 @@ func HandleAdminSweepEnqueue(deps DealerDeps) fiber.Handler {
 		created, err := deps.SweepJobRepo.EnqueueMissingFinalizedTransactions(c.Context(), limit)
 		if err != nil {
 			logDealerActivity(c, deps.ActivityLogRepo, nil, "admin", adminEmail, "admin.sweep_enqueue", "failed", "sweep_job", "", err.Error())
-			return redirectWithError(c, "/admin/sweep", "Sweep job oluşturulamadı: "+err.Error())
+			return redirectWithError(c, "/admin/sweep", "Sweep job oluşturulamadı.")
 		}
 		message := fmt.Sprintf("%d sweep job kuyruğa alındı.", len(created))
 		if len(created) == 0 {
@@ -3814,7 +3813,7 @@ func HandleAdminRecoverFunds(deps DealerDeps) fiber.Handler {
 		}
 		chainObj, err := deps.Blockchains.GetChainByID(selectedChainID)
 		if err != nil {
-			return redirectWithError(c, recoverURL, "Chain hazır değil: "+err.Error())
+			return redirectWithError(c, recoverURL, "Chain hazır değil.")
 		}
 		token := tokenForSelectedAsset(selectedAsset)
 		assetLabel := strings.TrimSpace(selectedAsset.GetSymbol())
@@ -3829,11 +3828,11 @@ func HandleAdminRecoverFunds(deps DealerDeps) fiber.Handler {
 		}
 		sourceWallet, err := deps.WalletRepo.FindByID(c.Context(), sourceWalletID)
 		if err != nil {
-			return redirectWithError(c, recoverURL, "Source wallet bulunamadı: "+err.Error())
+			return redirectWithError(c, recoverURL, "Source wallet bulunamadı.")
 		}
 		hasPositiveBalance, err := recoverWalletHasRecoverableAssetBalance(c.Context(), deps.LedgerRepo, *sourceWallet, selectedAsset)
 		if err != nil {
-			return redirectWithError(c, recoverURL, "Source wallet bakiyesi okunamadı: "+err.Error())
+			return redirectWithError(c, recoverURL, "Source wallet bakiyesi okunamadı.")
 		}
 		if !hasPositiveBalance {
 			return redirectWithError(c, recoverURL, "Source wallet seçili asset için 0'dan büyük kullanılabilir veya sweep-locked bakiyeye sahip değil.")
@@ -3851,7 +3850,7 @@ func HandleAdminRecoverFunds(deps DealerDeps) fiber.Handler {
 			}
 			destinationWallet, err := deps.WalletRepo.FindByID(c.Context(), destinationID)
 			if err != nil {
-				return redirectWithError(c, recoverURL, "Hedef wallet bulunamadı: "+err.Error())
+				return redirectWithError(c, recoverURL, "Hedef wallet bulunamadı.")
 			}
 			toAddress = strings.TrimSpace(repositories.WalletAddressForChainID(*destinationWallet, selectedChainID))
 			if toAddress == "" {
@@ -3873,7 +3872,7 @@ func HandleAdminRecoverFunds(deps DealerDeps) fiber.Handler {
 		netAmountRaw, networkFeeRaw, err := adminRecoverNetAmountRaw(feeCtx, chainObj, selectedAsset, amountRaw, repositories.WalletAddressForChainID(*sourceWallet, selectedChainID), toAddress)
 		feeCancel()
 		if err != nil {
-			return redirectWithError(c, recoverURL, err.Error())
+			return redirectWithError(c, recoverURL, "Ağ ücreti düşüldükten sonra gönderilebilecek tutar hesaplanamadı.")
 		}
 		amountRaw = netAmountRaw
 
@@ -3921,22 +3920,25 @@ func HandleAdminRecoverFunds(deps DealerDeps) fiber.Handler {
 				"admin_recover_funds:"+sourceWallet.ID.String()),
 		}
 		if err := enforceDealerOutboundPolicy(c.Context(), deps, outboundPolicyCheckFromWithdrawal("admin.recover_funds", request, false)); err != nil {
+			message := transferErrorMessage(err, "Transfer uygunluğu doğrulanamadı.")
 			if deps.ActivityLogRepo != nil {
-				logDealerActivity(c, deps.ActivityLogRepo, &sourceWallet.MerchantID, "admin", adminEmail, "admin.recover_funds", "failed", "wallet", walletID, err.Error())
+				logDealerActivity(c, deps.ActivityLogRepo, &sourceWallet.MerchantID, "admin", adminEmail, "admin.recover_funds", "failed", "wallet", walletID, message)
 			}
-			return redirectWithError(c, recoverURL, err.Error())
+			return redirectWithError(c, recoverURL, message)
 		}
 		if err := deps.WithdrawalRepo.CreateRecoverWithHold(c.Context(), request, deps.LedgerRepo, withdrawalVelocityGuard(deps.OutboundPolicyRepo != nil, false)); err != nil {
+			message := transferErrorMessage(err, "Çekim talebi oluşturulamadı.")
 			if deps.ActivityLogRepo != nil {
-				logDealerActivity(c, deps.ActivityLogRepo, nil, "admin", adminEmail, "admin.recover_funds", "failed", "wallet", walletID, err.Error())
+				logDealerActivity(c, deps.ActivityLogRepo, nil, "admin", adminEmail, "admin.recover_funds", "failed", "wallet", walletID, message)
 			}
-			return redirectWithError(c, recoverURL, "Ledger rezervasyonu başarısız: "+err.Error())
+			return redirectWithError(c, recoverURL, message)
 		}
 
 		approvedRequest, outboundTx, err := deps.WithdrawalRepo.ApproveForOutbound(c.Context(), request.ID, adminEmail, deps.LedgerRepo, deps.OutboundRepo, withdrawalVelocityGuard(deps.OutboundPolicyRepo != nil, true))
 		if err != nil {
+			message := transferErrorMessage(err, "Transfer sonucu doğrulanamadı. Yeni bir işlem başlatmadan önce talebin durumunu kontrol edin.")
 			if deps.ActivityLogRepo != nil {
-				logDealerActivity(c, deps.ActivityLogRepo, &sourceWallet.MerchantID, "admin", adminEmail, "admin.recover_funds", "failed", "withdrawal", request.ID.String(), err.Error())
+				logDealerActivity(c, deps.ActivityLogRepo, &sourceWallet.MerchantID, "admin", adminEmail, "admin.recover_funds", "failed", "withdrawal", request.ID.String(), message)
 			}
 			if approvedRequest != nil && approvedRequest.Status == models.WithdrawalStatusProcessing {
 				openDealerOutboundLifecycleReconciliation(c.Context(), deps, approvedRequest.Chain, &approvedRequest.MerchantID, approvedRequest.DomainID, "withdrawal", approvedRequest.ID.String(), approvedRequest.Status, "outbound_broadcast_uncertain", approvedRequest.Error, approvedRequest.TxHash)
@@ -3944,7 +3946,7 @@ func HandleAdminRecoverFunds(deps DealerDeps) fiber.Handler {
 			if approvedRequest != nil && approvedRequest.Status == models.WithdrawalStatusFailed {
 				enqueueDealerPayoutLifecycle(c.Context(), deps, *approvedRequest, constants.WebhookEventPayoutFailedV1)
 			}
-			return redirectWithError(c, recoverURL, "Transfer başarısız: "+err.Error())
+			return redirectWithError(c, recoverURL, message)
 		}
 		if deps.ActivityLogRepo != nil {
 			resourceID := request.ID.String()
@@ -4337,7 +4339,7 @@ func HandleAdminTestPaymentLinkCreate(deps DealerDeps) fiber.Handler {
 		}
 		if err := deps.ProductRepo.Create(c.Context(), product); err != nil {
 			logDealerActivity(c, deps.ActivityLogRepo, &domain.MerchantID, "admin", adminEmail, "test_link.create", "failed", "product", name, err.Error())
-			return redirectWithError(c, "/admin/tests", "Test payment link oluşturulamadı: "+err.Error())
+			return redirectWithError(c, "/admin/tests", "Test payment link oluşturulamadı.")
 		}
 
 		link := baseURL(c) + "/payment-links/" + product.LinkToken
@@ -4377,7 +4379,7 @@ func HandleAdminTestDeposit(deps DealerDeps) fiber.Handler {
 			}
 			matchedSession, err = deps.PaymentRepo.FindByID(c.Context(), paymentSessionID)
 			if err != nil {
-				return redirectWithError(c, "/admin/test-deposit", "Checkout session bulunamadı: "+err.Error())
+				return redirectWithError(c, "/admin/test-deposit", "Checkout session bulunamadı.")
 			}
 			selectedAsset, err = adminPaymentSessionAsset(deps.AssetRegistry, *matchedSession)
 			if err != nil {
@@ -4385,7 +4387,7 @@ func HandleAdminTestDeposit(deps DealerDeps) fiber.Handler {
 			}
 			wallet, err = deps.WalletRepo.FindByID(c.Context(), matchedSession.WalletID)
 			if err != nil {
-				return redirectWithError(c, "/admin/test-deposit", "Checkout wallet bulunamadı: "+err.Error())
+				return redirectWithError(c, "/admin/test-deposit", "Checkout wallet bulunamadı.")
 			}
 			toAddress = strings.TrimSpace(matchedSession.DepositAddress)
 			if toAddress == "" {
@@ -4414,7 +4416,7 @@ func HandleAdminTestDeposit(deps DealerDeps) fiber.Handler {
 			}
 			wallet, err = deps.WalletRepo.FindByID(c.Context(), walletID)
 			if err != nil {
-				return redirectWithError(c, "/admin/test-deposit", "Wallet bulunamadı: "+err.Error())
+				return redirectWithError(c, "/admin/test-deposit", "Wallet bulunamadı.")
 			}
 
 			selectedAsset, err = parseAdminAssetSelection(deps.AssetRegistry, c.FormValue("asset"))
@@ -4458,36 +4460,36 @@ func HandleAdminTestDeposit(deps DealerDeps) fiber.Handler {
 
 		if err := deps.TransactionRepo.Create(txParam); err != nil {
 			logDealerActivity(c, deps.ActivityLogRepo, nil, "admin", adminEmail, "test_deposit.create", "failed", "transaction", hash, err.Error())
-			return redirectWithError(c, "/admin/test-deposit", "Transaction oluşturulamadı: "+err.Error())
+			return redirectWithError(c, "/admin/test-deposit", "Transaction oluşturulamadı.")
 		}
 		uniqueHash, err := deps.TransactionRepo.UniqueHash(txParam)
 		if err != nil {
-			return redirectWithError(c, "/admin/test-deposit", "Unique hash üretilemedi: "+err.Error())
+			return redirectWithError(c, "/admin/test-deposit", "Unique hash üretilemedi.")
 		}
 		if _, err := deps.TransactionRepo.BindWallet(c.Context(), uniqueHash, "deposit_confirmed", wallet); err != nil {
 			logDealerActivity(c, deps.ActivityLogRepo, nil, "admin", adminEmail, "test_deposit.bind", "failed", "transaction", hash, err.Error())
-			return redirectWithError(c, "/admin/test-deposit", "Wallet bind başarısız: "+err.Error())
+			return redirectWithError(c, "/admin/test-deposit", "Wallet bind başarısız.")
 		}
 		txModel, err := deps.TransactionRepo.MarkFinality(c.Context(), uniqueHash, 1, 1, true)
 		if err != nil {
 			logDealerActivity(c, deps.ActivityLogRepo, nil, "admin", adminEmail, "test_deposit.finality", "failed", "transaction", hash, err.Error())
-			return redirectWithError(c, "/admin/test-deposit", "Finality işlenemedi: "+err.Error())
+			return redirectWithError(c, "/admin/test-deposit", "Finality işlenemedi.")
 		}
 		if err := deps.LedgerRepo.PostManualDeposit(c.Context(), *txModel); err != nil {
 			logDealerActivity(c, deps.ActivityLogRepo, nil, "admin", adminEmail, "test_deposit.ledger", "failed", "transaction", hash, err.Error())
-			return redirectWithError(c, "/admin/test-deposit", "Ledger yüklenemedi: "+err.Error())
+			return redirectWithError(c, "/admin/test-deposit", "Ledger yüklenemedi.")
 		}
 
 		var enqueueErrors []string
 		transactionDeliveryCtx, cancelTransactionDelivery := context.WithTimeout(context.Background(), 20*time.Second)
 		if err := deliverAdminTransactionWebhook(transactionDeliveryCtx, deps, wallet.Domain, *txModel); err != nil {
-			enqueueErrors = append(enqueueErrors, "deposit webhook: "+err.Error())
+			enqueueErrors = append(enqueueErrors, "yatırma bildirimi gönderilemedi")
 		}
 		cancelTransactionDelivery()
 
 		paymentDeliveryCtx, cancelPaymentDelivery := context.WithTimeout(context.Background(), 20*time.Second)
 		if paymentWebhookSent, err := deliverAdminPaymentWebhookIfMatched(paymentDeliveryCtx, deps, *txModel); err != nil {
-			enqueueErrors = append(enqueueErrors, "payment webhook: "+err.Error())
+			enqueueErrors = append(enqueueErrors, "ödeme bildirimi gönderilemedi")
 		} else if paymentWebhookSent {
 			logDealerActivity(c, deps.ActivityLogRepo, nil, "admin", adminEmail, "test_deposit.payment_webhook", "success", "transaction", hash, "Manual test deposit payment session ile eşleşti ve webhook kuyruğa alındı.")
 		}
@@ -4524,7 +4526,7 @@ func handleAdminTestPaymentFailure(c fiber.Ctx, deps DealerDeps, adminEmail stri
 	session, enqueuePaymentWebhook, err := deps.PaymentRepo.MarkFailedForTest(c.Context(), paymentSessionID, reason)
 	if err != nil {
 		logDealerActivity(c, deps.ActivityLogRepo, nil, "admin", adminEmail, "test_payment.fail", "failed", "payment", paymentSessionID.String(), err.Error())
-		return redirectWithError(c, "/admin/test-deposit", "Checkout fail yapılamadı: "+err.Error())
+		return redirectWithError(c, "/admin/test-deposit", "Checkout fail yapılamadı.")
 	}
 	if session == nil || session.ID == uuid.Nil || session.Status != models.PaymentStatusFailed {
 		return redirectWithError(c, "/admin/test-deposit", "Bu checkout fail testi için uygun değil.")
@@ -4534,7 +4536,7 @@ func handleAdminTestPaymentFailure(c fiber.Ctx, deps DealerDeps, adminEmail stri
 	if enqueuePaymentWebhook {
 		paymentDeliveryCtx, cancelPaymentDelivery := context.WithTimeout(context.Background(), 20*time.Second)
 		if _, _, err := deps.WebhookDeliveryRepo.EnqueuePayment(paymentDeliveryCtx, session.Domain, *session); err != nil {
-			enqueueErrors = append(enqueueErrors, "payment webhook: "+err.Error())
+			enqueueErrors = append(enqueueErrors, "ödeme bildirimi gönderilemedi")
 		}
 		cancelPaymentDelivery()
 	}
@@ -4603,19 +4605,21 @@ func HandleAdminWithdrawalApprove(deps DealerDeps) fiber.Handler {
 			return redirectWithError(c, "/admin/withdrawals", err.Error())
 		}
 		if err := enforceDealerOutboundPolicy(c.Context(), deps, outboundPolicyCheckFromWithdrawal("withdrawal.approve", request, true)); err != nil {
-			logDealerActivity(c, deps.ActivityLogRepo, &request.MerchantID, "admin", adminEmail, "withdrawal.approve", "failed", "withdrawal", id.String(), err.Error())
-			return redirectWithError(c, "/admin/withdrawals", err.Error())
+			message := transferErrorMessage(err, "Transfer uygunluğu doğrulanamadı.")
+			logDealerActivity(c, deps.ActivityLogRepo, &request.MerchantID, "admin", adminEmail, "withdrawal.approve", "failed", "withdrawal", id.String(), message)
+			return redirectWithError(c, "/admin/withdrawals", message)
 		}
 		approvedRequest, outboundTx, err := deps.WithdrawalRepo.ApproveForOutbound(c.Context(), id, adminEmail, deps.LedgerRepo, deps.OutboundRepo, withdrawalVelocityGuard(deps.OutboundPolicyRepo != nil, true))
 		if err != nil {
-			logDealerActivity(c, deps.ActivityLogRepo, &request.MerchantID, "admin", adminEmail, "withdrawal.approve", "failed", "withdrawal", id.String(), err.Error())
+			message := transferErrorMessage(err, "Transfer sonucu doğrulanamadı. Yeni bir işlem başlatmadan önce talebin durumunu kontrol edin.")
+			logDealerActivity(c, deps.ActivityLogRepo, &request.MerchantID, "admin", adminEmail, "withdrawal.approve", "failed", "withdrawal", id.String(), message)
 			if approvedRequest != nil && approvedRequest.Status == models.WithdrawalStatusProcessing {
 				openDealerOutboundLifecycleReconciliation(c.Context(), deps, approvedRequest.Chain, &approvedRequest.MerchantID, approvedRequest.DomainID, "withdrawal", approvedRequest.ID.String(), approvedRequest.Status, "outbound_broadcast_uncertain", approvedRequest.Error, approvedRequest.TxHash)
 			}
 			if approvedRequest != nil && approvedRequest.Status == models.WithdrawalStatusFailed {
 				enqueueDealerPayoutLifecycle(c.Context(), deps, *approvedRequest, constants.WebhookEventPayoutFailedV1)
 			}
-			return redirectWithError(c, "/admin/withdrawals", "Transfer başarısız: "+err.Error())
+			return redirectWithError(c, "/admin/withdrawals", message)
 		}
 		afterStatus := models.WithdrawalStatusProcessing
 		if approvedRequest != nil {
@@ -4664,7 +4668,7 @@ func HandleAdminWithdrawalReject(deps DealerDeps) fiber.Handler {
 		}
 		if err := deps.WithdrawalRepo.MarkRejected(c.Context(), id, adminEmail, reason); err != nil {
 			logDealerActivity(c, deps.ActivityLogRepo, nil, "admin", adminEmail, "withdrawal.reject", "failed", "withdrawal", id.String(), err.Error())
-			return redirectWithError(c, "/admin/withdrawals", "Talep reddedilemedi: "+err.Error())
+			return redirectWithError(c, "/admin/withdrawals", "Talep reddedilemedi.")
 		}
 		if updated, err := deps.WithdrawalRepo.Find(c.Context(), id); err == nil && updated != nil {
 			enqueueDealerPayoutLifecycle(c.Context(), deps, *updated, constants.WebhookEventPayoutRejectedV1)
@@ -4728,7 +4732,7 @@ func HandleAdminRefundApprove(deps DealerDeps) fiber.Handler {
 
 		txModel, err := deps.TransactionRepo.FindByUniqueHash(c.Context(), *session.TxUniqueHash)
 		if err != nil {
-			return redirectWithError(c, "/admin/refunds", "Orijinal deposit transaction okunamadı: "+err.Error())
+			return redirectWithError(c, "/admin/refunds", "Orijinal deposit transaction okunamadı.")
 		}
 		toAddress := strings.TrimSpace(txModel.FromAddress)
 		if toAddress == "" {
@@ -4739,18 +4743,20 @@ func HandleAdminRefundApprove(deps DealerDeps) fiber.Handler {
 		refund.Symbol = session.SelectedSymbol
 		refund.Decimals = session.SelectedDecimals
 		if err := enforceDealerOutboundPolicy(c.Context(), deps, outboundPolicyCheckFromRefund("refund.approve", refund, toAddress, true)); err != nil {
-			logDealerActivity(c, deps.ActivityLogRepo, &refund.MerchantID, "admin", adminEmail, "refund.approve", "failed", "refund", id.String(), err.Error())
-			return redirectWithError(c, "/admin/refunds", err.Error())
+			message := transferErrorMessage(err, "Transfer uygunluğu doğrulanamadı.")
+			logDealerActivity(c, deps.ActivityLogRepo, &refund.MerchantID, "admin", adminEmail, "refund.approve", "failed", "refund", id.String(), message)
+			return redirectWithError(c, "/admin/refunds", message)
 		}
 
 		reserveWallet, err := ensureDealerReserveWallet(c.Context(), refund.MerchantID, deps)
 		if err != nil {
-			return redirectWithError(c, "/admin/refunds", "Bayi reserve cüzdanı hazırlanamadı: "+err.Error())
+			return redirectWithError(c, "/admin/refunds", "Bayi reserve cüzdanı hazırlanamadı.")
 		}
 		claimedRefund, outboundTx, err := deps.RefundRepo.ClaimPendingWithHoldAndSourceForOutbound(c.Context(), id, adminEmail, *session, *reserveWallet, toAddress, deps.LedgerRepo, deps.OutboundRepo, refundVelocityGuard(deps.OutboundPolicyRepo != nil, true))
 		if err != nil {
-			logDealerActivity(c, deps.ActivityLogRepo, &refund.MerchantID, "admin", adminEmail, "refund.approve", "failed", "refund", id.String(), err.Error())
-			return redirectWithError(c, "/admin/refunds", "Refund başka bir işlem tarafından alınmış, artık pending değil veya ledger rezervasyonu yapılamadı: "+err.Error())
+			message := transferErrorMessage(err, "İade onaylanamadı. Talebin durumunu ve kullanılabilir bakiyeyi kontrol edin.")
+			logDealerActivity(c, deps.ActivityLogRepo, &refund.MerchantID, "admin", adminEmail, "refund.approve", "failed", "refund", id.String(), message)
+			return redirectWithError(c, "/admin/refunds", message)
 		}
 		refundDomainID := refund.DomainID
 		resourceID := id.String()
@@ -4803,7 +4809,7 @@ func HandleAdminRefundReject(deps DealerDeps) fiber.Handler {
 		}
 		if err := deps.RefundRepo.MarkRejected(c.Context(), id, adminEmail, reason); err != nil {
 			logDealerActivity(c, deps.ActivityLogRepo, merchantID, "admin", adminEmail, "refund.reject", "failed", "refund", id.String(), err.Error())
-			return redirectWithError(c, "/admin/refunds", "Refund reddedilemedi: "+err.Error())
+			return redirectWithError(c, "/admin/refunds", "Refund reddedilemedi.")
 		}
 		afterStatus := models.RefundStatusRejected
 		var domainID *uuid.UUID
@@ -4831,8 +4837,7 @@ func HandleAdminLogout() fiber.Handler {
 // @Description Redirects the merchant to the configured OIDC authorization URL.
 // @Tags Merchant Portal
 // @Produce html
-// @Success 302 {string} string "Redirect to OIDC provider"
-// @Failure 501 {string} string "HTML page explaining missing OIDC configuration"
+// @Success 303 {string} string "Redirect to the OIDC provider or back to merchant login if unavailable"
 // @Router /auth/oidc/login [get]
 func HandleOIDCLogin() fiber.Handler {
 	return func(c fiber.Ctx) error {
@@ -4852,13 +4857,11 @@ func startOIDCLogin(c fiber.Ctx, portal string) error {
 
 	oauthConfig, _, err := oidcOAuthConfig(ctx)
 	if err != nil {
-		data := dealerPageData("OIDC yapılandırması eksik", "login")
+		loginPath := "/merchant/login"
 		if portal == oidcPortalAdmin {
-			data = adminLoginPageData()
-			data.Title = "Admin OIDC yapılandırması eksik"
+			loginPath = "/admin/login"
 		}
-		data.Error = err.Error()
-		return c.Status(fiber.StatusNotImplemented).Render("dealer/oidc_missing", data, "dealer/layout")
+		return redirectWithError(c, loginPath, oidcUnavailableMessage)
 	}
 	state := uuid.NewString()
 	nonce := uuid.NewString()
@@ -4917,12 +4920,19 @@ func HandleOIDCCallback(service *services.MerchantService, activityRepo *reposit
 		defer cancel()
 		oauthConfig, provider, err := oidcOAuthConfig(ctx)
 		if err != nil {
-			return fail("", "OIDC yapılandırması eksik: "+err.Error())
+			return fail("", oidcUnavailableMessage)
 		}
 
 		token, err := oauthConfig.Exchange(ctx, code)
 		if err != nil {
-			return fail("", "OIDC token alınamadı: "+err.Error())
+			// OAuth errors can include the provider response, credentials or a code.
+			// Only record an allowlisted reason with the request correlation ID.
+			reason := oidcExchangeReason(err)
+			log.Printf("oidc_token_exchange_failed request_id=%s portal=%s reason=%s", middleware.RequestIDFromCtx(c), portal, reason)
+			if reason == "invalid_client" || reason == "unauthorized_client" {
+				return fail("", oidcUnavailableMessage)
+			}
+			return fail("", "Oturum açılamadı. Lütfen tekrar deneyin.")
 		}
 		rawIDToken, ok := token.Extra("id_token").(string)
 		if !ok || strings.TrimSpace(rawIDToken) == "" {
@@ -4930,20 +4940,20 @@ func HandleOIDCCallback(service *services.MerchantService, activityRepo *reposit
 		}
 		idToken, err := provider.Verifier(&oidc.Config{ClientID: oauthConfig.ClientID}).Verify(ctx, rawIDToken)
 		if err != nil {
-			return fail("", "OIDC id_token doğrulanamadı: "+err.Error())
+			return fail("", "Oturum doğrulanamadı.")
 		}
 		if !hmac.Equal([]byte(idToken.Nonce), []byte(expectedNonce)) {
 			return fail("", "OIDC nonce doğrulaması başarısız.")
 		}
 		if idToken.AccessTokenHash != "" && token.AccessToken != "" {
 			if err := idToken.VerifyAccessToken(token.AccessToken); err != nil {
-				return fail("", "OIDC access token doğrulanamadı: "+err.Error())
+				return fail("", "Oturum doğrulanamadı.")
 			}
 		}
 
 		userInfo, err := oidcUserFromToken(ctx, provider, token, idToken)
 		if err != nil {
-			logDealerActivity(c, activityRepo, nil, actorKind, "", callbackEvent, "failed", "auth", "", "OIDC kullanıcı bilgisi doğrulanamadı: "+err.Error())
+			logDealerActivity(c, activityRepo, nil, actorKind, "", callbackEvent, "failed", "auth", "", "Kullanıcı bilgisi doğrulanamadı.")
 			return redirectWithError(c, loginPath, "OIDC kullanıcı bilgisi doğrulanamadı.")
 		}
 
@@ -4957,7 +4967,6 @@ func HandleOIDCCallback(service *services.MerchantService, activityRepo *reposit
 				return fail(email, "Admin OIDC altyapısı hazır değil.")
 			}
 			if !oidcUserHasRole(userInfo, "admin") {
-				setFlashCookie(c, flashDebugCookie, adminOIDCDebugText(userInfo))
 				return fail(email, "OIDC hesabında admin rolü yok.")
 			}
 			admin, err := deps[0].AdminRepo.EnsureOIDCAdmin(c.Context(), email, userInfo.Name)
@@ -4965,7 +4974,7 @@ func HandleOIDCCallback(service *services.MerchantService, activityRepo *reposit
 				if errors.Is(err, repositories.ErrAdminInactive) {
 					return fail(email, "Bu admin hesabı pasif.")
 				}
-				return fail(email, "Admin hesabı açılamadı: "+err.Error())
+				return fail(email, "Yönetici hesabı açılamadı.")
 			}
 			logDealerActivity(c, activityRepo, nil, "admin", admin.Email, "admin.oidc_login", "success", "admin", admin.ID.String(), "Admin OIDC ile giriş yaptı.")
 			setAdminSessionCookie(c, admin.Email, false)
@@ -4974,12 +4983,12 @@ func HandleOIDCCallback(service *services.MerchantService, activityRepo *reposit
 
 		merchant, err := findOrCreateOIDCMerchant(c, service, userInfo)
 		if err != nil {
-			logDealerActivity(c, activityRepo, nil, "dealer", email, "dealer.oidc_callback", "failed", "auth", "", err.Error())
-			return redirectWithError(c, "/merchant/login", "Üye işyeri hesabı açılamadı: "+err.Error())
+			logDealerActivity(c, activityRepo, nil, "dealer", email, "dealer.oidc_callback", "failed", "auth", "", "Üye işyeri hesabı açılamadı.")
+			return redirectWithError(c, "/merchant/login", "Üye işyeri hesabı açılamadı.")
 		}
 		if len(deps) > 0 {
 			if err := provisionMerchantReserve(c.Context(), merchant.ID, deps[0]); err != nil {
-				logDealerActivity(c, activityRepo, &merchant.ID, "dealer", merchant.Email, "dealer.reserve_provision", "failed", "merchant", merchant.ID.String(), "OIDC reserve cüzdanı hazırlanamadı: "+err.Error())
+				logDealerActivity(c, activityRepo, &merchant.ID, "dealer", merchant.Email, "dealer.reserve_provision", "failed", "merchant", merchant.ID.String(), "Rezerv cüzdanı hazırlanamadı.")
 				setDealerSessionCookie(c, merchant.ID.String())
 				return redirectWithError(c, "/merchant/dashboard", "Giriş tamamlandı ancak reserve cüzdanı hazırlanamadı. Lütfen tekrar deneyin.")
 			}
@@ -5048,7 +5057,6 @@ func applyFlash(c fiber.Ctx, data *DealerPageData) {
 	}
 	data.Success = flashCookieValue(c.Cookies(flashSuccessCookie))
 	data.Error = flashCookieValue(c.Cookies(flashErrorCookie))
-	data.OIDCDebug = flashCookieValue(c.Cookies(flashDebugCookie))
 	clearFlashCookie(c, flashSuccessCookie)
 	clearFlashCookie(c, flashErrorCookie)
 	clearFlashCookie(c, flashDebugCookie)
@@ -5093,23 +5101,56 @@ func clearFlashCookie(c fiber.Ctx, name string) {
 	})
 }
 
+func oidcExchangeReason(err error) string {
+	var rejected *oauth2.RetrieveError
+	if errors.As(err, &rejected) {
+		switch rejected.ErrorCode {
+		case "invalid_client", "unauthorized_client", "invalid_grant", "invalid_request",
+			"unsupported_grant_type", "invalid_scope", "temporarily_unavailable", "server_error":
+			return rejected.ErrorCode
+		}
+		return "provider_error"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	return "exchange_failed"
+}
+
+type oidcLoginSettings struct {
+	authority, clientID, redirectURI string
+}
+
+// Rendering a login option must not contact the provider or load its secret.
+func configuredOIDCLogin() (oidcLoginSettings, bool) {
+	settings := oidcLoginSettings{
+		authority:   oidcAuthority(),
+		clientID:    strings.TrimSpace(os.Getenv("OIDC_CLIENT_ID")),
+		redirectURI: strings.TrimSpace(os.Getenv("OIDC_REDIRECT_URI")),
+	}
+	return settings, settings.clientID != "" && validOIDCURL(settings.authority) && validOIDCURL(settings.redirectURI)
+}
+
+func validOIDCURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" && u.User == nil && u.Fragment == ""
+}
+
 func oidcOAuthConfig(ctx context.Context) (*oauth2.Config, *oidc.Provider, error) {
-	authority := oidcAuthority()
-	clientID := strings.TrimSpace(os.Getenv("OIDC_CLIENT_ID"))
-	redirectURI := strings.TrimSpace(os.Getenv("OIDC_REDIRECT_URI"))
-	if authority == "" || clientID == "" || redirectURI == "" {
-		return nil, nil, errors.New("OIDC_AUTHORITY, OIDC_CLIENT_ID veya OIDC_REDIRECT_URI eksik")
+	settings, ok := configuredOIDCLogin()
+	if !ok {
+		return nil, nil, errors.New("OIDC yapılandırması eksik veya geçersiz")
 	}
 
-	provider, err := oidc.NewProvider(ctx, authority)
+	provider, err := oidc.NewProvider(ctx, settings.authority)
 	if err != nil {
 		return nil, nil, fmt.Errorf("OIDC provider discovery başarısız: %w", err)
 	}
 
 	return &oauth2.Config{
-		ClientID:     clientID,
+		ClientID:     settings.clientID,
 		ClientSecret: os.Getenv("OIDC_CLIENT_SECRET"),
-		RedirectURL:  redirectURI,
+		RedirectURL:  settings.redirectURI,
 		Endpoint:     provider.Endpoint(),
 		Scopes:       oidcScopesList(),
 	}, provider, nil
@@ -5289,56 +5330,6 @@ func oidcUserHasRole(userInfo *oidcUserInfo, role string) bool {
 		}
 	}
 	return false
-}
-
-func adminOIDCDebugText(userInfo *oidcUserInfo) string {
-	if userInfo == nil {
-		return "OIDC debug\nKullanıcı bilgisi alınamadı."
-	}
-	lines := []string{
-		"OIDC debug",
-		"email: " + emptyDebugValue(userInfo.Email),
-		"aranan rol: admin",
-		"roles: " + formatOIDCClaimValues(userInfo.Roles),
-		"role: " + formatOIDCClaimValues(userInfo.Role),
-		"ms role: " + formatOIDCClaimValues(userInfo.RoleURI),
-		"groups: " + formatOIDCClaimValues(userInfo.Groups),
-		"permissions: " + formatOIDCClaimValues(userInfo.Permissions),
-		"",
-		"claim kaynakları:",
-	}
-	if len(userInfo.RoleSources) == 0 {
-		lines = append(lines, "(rol claim'i bulunamadı)")
-		return strings.Join(lines, "\n")
-	}
-	keys := make([]string, 0, len(userInfo.RoleSources))
-	for key := range userInfo.RoleSources {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		lines = append(lines, key+": "+formatOIDCClaimValues(userInfo.RoleSources[key]))
-	}
-	return strings.Join(lines, "\n")
-}
-
-func emptyDebugValue(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return "(boş)"
-	}
-	return value
-}
-
-func formatOIDCClaimValues(values []string) string {
-	values = normalizeStringList(values)
-	if len(values) == 0 {
-		return "(boş)"
-	}
-	if len(values) > 25 {
-		return strings.Join(values[:25], ", ") + fmt.Sprintf(" ... (+%d)", len(values)-25)
-	}
-	return strings.Join(values, ", ")
 }
 
 func findOrCreateOIDCMerchant(c fiber.Ctx, service *services.MerchantService, userInfo *oidcUserInfo) (*models.Merchant, error) {
@@ -5667,7 +5658,12 @@ func fillDealerMerchant(data *DealerPageData, merchant *models.Merchant) {
 }
 
 func dealerPageData(title string, active string) DealerPageData {
-	oidcURL := "/auth/oidc/login"
+	var oidcURL string
+	if active == "login" || active == "home" || active == "admin-login" {
+		if _, ok := configuredOIDCLogin(); ok {
+			oidcURL = "/auth/oidc/login"
+		}
+	}
 	provider := strings.TrimSpace(os.Getenv("OIDC_PROVIDER_NAME"))
 	if provider == "" {
 		provider = "Kurumsal hesap"
@@ -5707,7 +5703,9 @@ func dealerPageData(title string, active string) DealerPageData {
 
 func adminLoginPageData() DealerPageData {
 	data := dealerPageData("Admin girişi", "admin-login")
-	data.OIDCLoginURL = "/admin/auth/oidc/login"
+	if data.OIDCLoginURL != "" {
+		data.OIDCLoginURL = "/admin/auth/oidc/login"
+	}
 	data.LoginURL = "/admin/login"
 	data.RegisterURL = ""
 	return data
@@ -7045,7 +7043,7 @@ func (stats adminHeaderStats) applyTo(data *DealerPageData) {
 
 func renderAdminDashboardError(c fiber.Ctx, data DealerPageData, message string, err error) error {
 	if err != nil {
-		message += ": " + err.Error()
+		log.Printf("admin dashboard failed stage=%q error_type=%T", message, err)
 	}
 	data.Error = message
 	return c.Status(fiber.StatusInternalServerError).Render("dealer/admin_dashboard", data, "dealer/layout")
@@ -7053,7 +7051,7 @@ func renderAdminDashboardError(c fiber.Ctx, data DealerPageData, message string,
 
 func parseAdminAssetSelection(registry *asset.Registry, value string) (asset.Asset, error) {
 	if registry == nil {
-		return nil, errors.New("asset registry hazır değil")
+		return nil, errors.New("Varlık bilgisi şu anda alınamıyor.")
 	}
 	parts := strings.SplitN(strings.TrimSpace(value), "|", 2)
 	if len(parts) != 2 {
@@ -7066,14 +7064,14 @@ func parseAdminAssetSelection(registry *asset.Registry, value string) (asset.Ass
 	}
 	selected, ok := registry.Get(constants.ChainID(chainInt), identifier)
 	if !ok {
-		return nil, errors.New("asset registry içinde bulunamadı")
+		return nil, errors.New("Seçilen varlık kullanılamıyor.")
 	}
 	return selected, nil
 }
 
 func adminPaymentSessionAsset(registry *asset.Registry, session models.PaymentSession) (asset.Asset, error) {
 	if registry == nil {
-		return nil, errors.New("asset registry hazır değil")
+		return nil, errors.New("Varlık bilgisi şu anda alınamıyor.")
 	}
 	if session.SelectedChainID == nil {
 		return nil, errors.New("Checkout için önce asset seçilmeli.")
@@ -7957,7 +7955,7 @@ func dealerRefundViews(rows []models.Refund) []DealerRefundView {
 			Reason:      row.Reason,
 			Status:      row.Status,
 			TxHash:      row.TxHash,
-			Error:       row.Error,
+			Error:       transferStatusError(row.Error, row.Status, row.TxHash),
 			RequestedBy: row.RequestedBy,
 			CreatedAt:   formatPanelTime(row.CreatedAt),
 		})
@@ -9740,6 +9738,7 @@ func dealerWithdrawalViews(requests []models.WithdrawalRequest) []DealerWithdraw
 			symbol = "asset"
 		}
 		statusLabel, statusClass := withdrawalStatusPresentation(request.Status)
+		statusError := transferStatusError(request.Error, request.Status, request.TxHash)
 		txHashShort := ""
 		if request.TxHash != "" {
 			txHashShort = shortText(request.TxHash, 10, 8)
@@ -9757,7 +9756,7 @@ func dealerWithdrawalViews(requests []models.WithdrawalRequest) []DealerWithdraw
 			request.Status,
 			statusLabel,
 			request.TxHash,
-			request.Error,
+			statusError,
 			request.Note,
 			request.RequestedBy,
 			request.ReviewedBy,
@@ -9784,7 +9783,7 @@ func dealerWithdrawalViews(requests []models.WithdrawalRequest) []DealerWithdraw
 			StatusClass:     statusClass,
 			TxHash:          request.TxHash,
 			TxHashShort:     txHashShort,
-			Error:           request.Error,
+			Error:           statusError,
 			RequestedBy:     request.RequestedBy,
 			ReviewedBy:      request.ReviewedBy,
 			CreatedAt:       formatPanelTime(request.CreatedAt),

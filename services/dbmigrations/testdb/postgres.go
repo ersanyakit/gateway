@@ -1,68 +1,62 @@
-// Package testdb creates isolated PostgreSQL schemas for integration tests.
 package testdb
 
 import (
 	"net/url"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
-	pgmigrate "core/services/dbmigrations/postgres"
-
 	"github.com/google/uuid"
-	"gorm.io/driver/postgres"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
-// Open registers cleanup immediately after each resource is acquired, including
-// when a later setup step fails. Use a separate schema for every test.
-func Open(t testing.TB, dsn string) *gorm.DB {
+// Let the server's admin tools provision an empty database. This avoids a
+// shared schema, hardcoded search paths, and ever running migrations in the
+// source database. Only the random database created here can be removed.
+func isolatedDatabase(t testing.TB, dsn string) string {
 	t.Helper()
-	if strings.TrimSpace(dsn) == "" {
-		t.Skip("set TEST_DATABASE_URL to run PostgreSQL tests")
-	}
-	connect := func(dsn string) *gorm.DB {
-		t.Helper()
-		db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-		if err != nil {
-			t.Fatalf("connect test postgres: %v", err)
+	name := "gateway_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	env := os.Environ()
+	maintenance := dsn
+	target := dsn + " dbname=" + name
+	if strings.Contains(dsn, "://") {
+		u, err := url.Parse(dsn)
+		if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+			t.Fatal("unsupported TEST_DATABASE_URL")
 		}
-		pool, err := db.DB()
-		if err != nil {
-			t.Fatalf("get test connection pool: %v", err)
+		if pw, ok := u.User.Password(); ok {
+			env = append(env, "PGPASSWORD="+pw)
+			u.User = url.User(u.User.Username())
 		}
-		pool.SetMaxOpenConns(1)
-		t.Cleanup(func() { _ = pool.Close() })
-		return db
+		q := u.Query()
+		if q.Has("password") {
+			env = append(env, "PGPASSWORD="+q.Get("password"))
+			q.Del("password")
+		}
+		u.RawQuery = q.Encode()
+		maintenance = u.String()
+		u, _ = url.Parse(dsn)
+		q = u.Query()
+		q.Del("dbname")
+		u.RawQuery = q.Encode()
+		u.Path = "/" + name
+		target = u.String()
 	}
-	admin := connect(dsn)
-	if err := pgmigrate.EnableExtension(admin, "uuid-ossp", "public"); err != nil {
-		t.Fatalf("enable uuid extension: %v", err)
+	if strings.Contains(strings.ToLower(maintenance), "password") {
+		t.Fatal("use TEST_DATABASE_URL with URI userinfo or a password file")
 	}
-	schema := "gateway_test_" + strings.ReplaceAll(uuid.NewString(), "-", "_")
-	if err := pgmigrate.CreateSchema(admin, schema); err != nil {
-		t.Fatalf("create test schema: %v", err)
+	run := func(tool string) error {
+		cmd := exec.Command(tool, "--no-password", "--maintenance-db="+maintenance, name)
+		cmd.Env = env
+		return cmd.Run()
+	}
+	if err := run("createdb"); err != nil {
+		t.Fatalf("create isolated test database (requires createdb and CREATEDB): %v", err)
 	}
 	t.Cleanup(func() {
-		if err := pgmigrate.DropSchema(admin, schema); err != nil {
-			t.Errorf("drop test schema: %v", err)
+		if err := run("dropdb"); err != nil {
+			t.Errorf("drop test database %s: %v", name, err)
 		}
 	})
-	if err := pgmigrate.CreateUUIDFunction(admin, schema); err != nil {
-		t.Fatalf("create test uuid function: %v", err)
-	}
-
-	if strings.Contains(dsn, "://") {
-		parsed, err := url.Parse(dsn)
-		if err != nil {
-			t.Fatalf("parse test postgres URL: %v", err)
-		}
-		query := parsed.Query()
-		query.Set("search_path", schema)
-		parsed.RawQuery = query.Encode()
-		dsn = parsed.String()
-	} else {
-		dsn = strings.TrimSpace(dsn) + " search_path=" + schema
-	}
-	return connect(dsn)
+	return target
 }

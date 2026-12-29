@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -38,7 +37,7 @@ type deliveryAPIFixture struct {
 func newDeliveryAPIFixture(t *testing.T, scopes string) deliveryAPIFixture {
 	t.Helper()
 	t.Setenv("MASTER_KEY", "local-webhook-api-test")
-	db := testdb.Open(t, os.Getenv("TEST_DATABASE_URL"))
+	db := testdb.Open(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.WebhookDelivery{}, &models.APISignedRequestReplay{}, &models.ActivityLog{}); err != nil {
 		t.Fatal(err)
 	}

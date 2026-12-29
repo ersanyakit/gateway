@@ -15,7 +15,7 @@ const (
 )
 
 type MoneyEventInbox struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	EventID          string `gorm:"size:256;not null;uniqueIndex:ux_money_event_inbox_consumer_event,priority:2" json:"event_id"`
 	ConsumerName     string `gorm:"size:120;not null;uniqueIndex:ux_money_event_inbox_consumer_event,priority:1;index:idx_money_event_inbox_consumer_status,priority:1" json:"consumer_name"`
@@ -33,7 +33,7 @@ type MoneyEventInbox struct {
 
 	LastError       string `gorm:"type:text" json:"last_error,omitempty"`
 	FailureCategory string `gorm:"size:80;index" json:"failure_category,omitempty"`
-	EvidenceJSON    string `gorm:"type:jsonb;not null;default:'{}'" json:"evidence_json,omitempty"`
+	EvidenceJSON    string `gorm:"type:json;not null;default:'{}'" json:"evidence_json,omitempty"`
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`

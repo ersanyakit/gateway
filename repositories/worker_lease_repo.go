@@ -110,10 +110,8 @@ func (r *WorkerLeaseRepo) TryAcquire(ctx context.Context, req WorkerLeaseRequest
 	acquired := false
 	out := prepared
 	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if tx.Dialector != nil && tx.Dialector.Name() == "postgres" {
-			if err := lockTransactionKey(ctx, tx, "worker-lease:"+prepared.LeaseKey); err != nil {
-				return err
-			}
+		if err := lockTransactionKey(ctx, tx, "worker-lease:"+prepared.LeaseKey); err != nil {
+			return err
 		}
 		now := time.Now()
 		seed := prepared

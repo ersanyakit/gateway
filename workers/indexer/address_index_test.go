@@ -2,7 +2,6 @@ package addressindex
 
 import (
 	"context"
-	"os"
 	"testing"
 
 	"core/constants"
@@ -10,12 +9,11 @@ import (
 
 	"core/services/dbmigrations/testdb"
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 )
 
 func TestAddressIndexLoadMergesSourcesAndSkipsTerminalPoolRows(t *testing.T) {
 	t.Setenv("ADDRESS_INDEX_PRELOAD_LIMIT", "")
-	db := openAddressIndexPostgresTestDB(t)
+	db := testdb.Open(t)
 	if err := db.AutoMigrate(
 		&models.Merchant{},
 		&models.Domain{},
@@ -185,20 +183,4 @@ func TestAddressIndexSameMerchantDistinguishesInternalTransfers(t *testing.T) {
 	if index.SameMerchant(constants.Ethereum, "0xexternal", sameMerchantTo.EthereumAddress) {
 		t.Fatal("external sender must not be classified as an internal transfer")
 	}
-}
-
-func openAddressIndexPostgresTestDB(t *testing.T) *gorm.DB {
-	t.Helper()
-	dsn := os.Getenv("OUTBOX_TEST_DATABASE_URL")
-	if dsn == "" {
-		dsn = os.Getenv("MONEY_OUTBOX_TEST_DATABASE_URL")
-	}
-	if dsn == "" {
-		dsn = os.Getenv("TEST_DATABASE_URL")
-	}
-	if dsn == "" {
-		t.Skip("set OUTBOX_TEST_DATABASE_URL to run address index Postgres tests")
-	}
-
-	return testdb.Open(t, dsn)
 }

@@ -51,7 +51,7 @@ const (
 var ErrLedgerEntryAppendOnly = errors.New("ledger entry is append-only")
 
 type LedgerEntry struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	MerchantID uuid.UUID  `gorm:"type:uuid;not null;index" json:"merchant_id"`
 	DomainID   *uuid.UUID `gorm:"type:uuid;index" json:"domain_id,omitempty"`
@@ -112,7 +112,7 @@ func ledgerEntryMutationAllowed(tx *gorm.DB) bool {
 }
 
 type LedgerBalanceProjection struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	ScopeType string `gorm:"size:24;not null;index;uniqueIndex:ux_ledger_balance_projection_scope" json:"scope_type"`
 	ScopeKey  string `gorm:"size:256;not null;index;uniqueIndex:ux_ledger_balance_projection_scope" json:"scope_key"`

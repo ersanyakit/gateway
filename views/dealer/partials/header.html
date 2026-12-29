@@ -57,26 +57,18 @@
     <a class="admin-titlebar-link" href="{{.LogoutURL}}">Çıkış</a>
   </nav>
 </header>
+{{else if eq .Active "home"}}
+{{template "dealer/partials/home_header" .}}
 {{else}}
-{{$en := and (eq .Active "home") (eq .Language "en")}}
 <header class="portal-header">
   <div class="portal-header-inner">
-    <a class="portal-brand" href="{{if .HasSession}}{{.DashboardURL}}{{else}}/{{end}}" aria-label="Gateway Üye İşyeri Portalı">
-      <span class="portal-brand-mark" aria-hidden="true">G</span>
-      Gateway
+    <a class="portal-brand" href="/" aria-label="Gateway Üye İşyeri Portalı">
+      <span class="portal-brand-mark" aria-hidden="true">G</span> Gateway
     </a>
-    <nav class="portal-nav" aria-label="{{if $en}}Merchant menu{{else}}Üye işyeri menüsü{{end}}">
-      {{if eq .Active "home"}}
-        {{if $en}}<a href="/?lang=tr" lang="tr" hreflang="tr" aria-label="Türkçe">TR</a>{{else}}<a href="/?lang=en" lang="en" hreflang="en" aria-label="English">EN</a>{{end}}
-      {{end}}
-      {{if .HasSession}}
-        <a class="portal-action" href="{{.DashboardURL}}">{{if $en}}Dashboard{{else}}Panel{{end}}</a>
-        <a href="{{.LogoutURL}}">{{if $en}}Log out{{else}}Çıkış{{end}}</a>
-      {{else}}
-        {{if ne .Active "home"}}<a href="/">Ürün</a>{{end}}
-        <a href="{{.LoginURL}}" {{if eq .Active "login"}}aria-current="page"{{end}}>{{if $en}}Log in{{else}}Giriş{{end}}</a>
-        {{if .RegisterURL}}<a class="portal-action" href="{{.RegisterURL}}" {{if eq .Active "register"}}aria-current="page"{{end}}>{{if $en}}Sign up{{else}}Kayıt{{end}}</a>{{end}}
-      {{end}}
+    <nav class="portal-nav" aria-label="Üye işyeri menüsü">
+      <a href="/">Ürün</a>
+      <a href="{{.LoginURL}}">Giriş</a>
+      {{if .RegisterURL}}<a class="portal-action" href="{{.RegisterURL}}">Kayıt</a>{{end}}
     </nav>
   </div>
 </header>

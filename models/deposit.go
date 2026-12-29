@@ -28,7 +28,7 @@ const (
 )
 
 type Deposit struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	ChainFactID      uuid.UUID `gorm:"type:uuid;index" json:"chain_fact_id"`
 	ChainFactEventID string    `gorm:"size:256;not null;uniqueIndex:ux_deposits_chain_fact_event_id" json:"chain_fact_event_id"`

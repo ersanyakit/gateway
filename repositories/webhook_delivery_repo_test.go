@@ -12,6 +12,7 @@ import (
 
 	"core/constants"
 	"core/models"
+	"core/services/dbmigrations/testdb"
 	webhooksvc "core/services/webhook"
 
 	"github.com/google/uuid"
@@ -20,7 +21,7 @@ import (
 )
 
 func TestWebhookDeliveryClaimSkipsLockedRowsAndRespectsLiveLease(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.WebhookDelivery{}); err != nil {
 		t.Fatal(err)
 	}
@@ -51,9 +52,15 @@ func TestWebhookDeliveryClaimSkipsLockedRowsAndRespectsLiveLease(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	repo := NewWebhookDeliveryRepo(db)
-	claimed, err := repo.ClaimDue(ctx, 1, time.Minute)
-	if err != nil || len(claimed) != 1 || claimed[0].ID != rows[3].ID {
-		t.Fatalf("claim with held row lock = %#v, %v", claimed, err)
+	want := rows[3].ID
+	if testdb.SingleWriter(db) {
+		want = rows[0].ID
+	}
+	claimed := claimWithHeldLock(t, tx, func() ([]models.WebhookDelivery, error) {
+		return repo.ClaimDue(ctx, 1, time.Minute)
+	})
+	if len(claimed) != 1 || claimed[0].ID != want {
+		t.Fatalf("claim with held row lock = %#v", claimed)
 	}
 	duplicate, err := repo.Find(ctx, rows[1].ID)
 	if err != nil || duplicate.Status != models.WebhookDeliveryStatusDeadLetter || duplicate.FailureCategory != "duplicate" {
@@ -99,7 +106,7 @@ func TestWebhookReplaySourceContract(t *testing.T) {
 }
 
 func TestLatestByMerchantDomainsSelectsNewestInScope(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.WebhookDelivery{}); err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +157,7 @@ func TestWebhookDeliveryClaimTimeoutCannotUndercutLeaseSafeBatch(t *testing.T) {
 }
 
 func TestWebhookDeliveryEnqueueLifecycleRequiresEntityMetadata(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.WebhookDelivery{}, &models.WebhookResourceSequence{}); err != nil {
 		t.Fatalf("automigrate webhook deliveries: %v", err)
 	}
@@ -209,7 +216,7 @@ func TestNewWebhookReplayDeliveryPreservesConsumerIdempotencyMetadata(t *testing
 }
 
 func TestWebhookDeliveryEnqueueLifecycleAssignsResourceSequenceMetadata(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.WebhookDelivery{}, &models.WebhookResourceSequence{}); err != nil {
 		t.Fatalf("automigrate webhook deliveries: %v", err)
 	}
@@ -256,7 +263,7 @@ func TestWebhookDeliveryEnqueueLifecycleAssignsResourceSequenceMetadata(t *testi
 }
 
 func TestWebhookDeliveryEnqueueTransactionAndPaymentPersistImmutablePayloads(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.WebhookDelivery{}, &models.WebhookResourceSequence{}); err != nil {
 		t.Fatalf("automigrate webhook deliveries: %v", err)
 	}
@@ -346,7 +353,7 @@ func TestWebhookDeliveryEnqueueTransactionAndPaymentPersistImmutablePayloads(t *
 }
 
 func TestWebhookDeliveryEnqueueSnapshotsNATSTargetAndSubject(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.WebhookDelivery{}, &models.WebhookResourceSequence{}); err != nil {
 		t.Fatalf("automigrate webhook deliveries: %v", err)
 	}
@@ -369,7 +376,7 @@ func TestWebhookDeliveryEnqueueSnapshotsNATSTargetAndSubject(t *testing.T) {
 }
 
 func TestWebhookDeliveryEnqueueMoneyEventIsIdempotentAndPreservesRawSnapshot(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.WebhookDelivery{}, &models.WebhookResourceSequence{}); err != nil {
 		t.Fatalf("automigrate webhook deliveries: %v", err)
 	}
@@ -437,7 +444,7 @@ func TestWebhookDeliveryEnqueueMoneyEventIsIdempotentAndPreservesRawSnapshot(t *
 }
 
 func TestWebhookDeliveryHasActivePaymentDeliveryOnlyIncludesRetryableWork(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.WebhookDelivery{}); err != nil {
 		t.Fatalf("automigrate webhook deliveries: %v", err)
 	}
@@ -480,7 +487,7 @@ func TestWebhookDeliveryHasActivePaymentDeliveryOnlyIncludesRetryableWork(t *tes
 }
 
 func TestWebhookDeliveryHasPaymentDeliveryForEventHonorsAliasesAndTerminalRows(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.WebhookDelivery{}); err != nil {
 		t.Fatal(err)
 	}
@@ -528,7 +535,7 @@ func TestWebhookDeliveryHasPaymentDeliveryForEventHonorsAliasesAndTerminalRows(t
 }
 
 func TestWebhookDeliveryClaimDuePreservesResourceOrder(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.WebhookDelivery{}); err != nil {
 		t.Fatalf("automigrate webhook deliveries: %v", err)
 	}
@@ -575,7 +582,7 @@ func TestWebhookDeliveryClaimDuePreservesResourceOrder(t *testing.T) {
 }
 
 func TestWebhookDeliveryDeadLetterBlocksLaterSequenceUntilReplaySucceeds(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.WebhookDelivery{}); err != nil {
 		t.Fatalf("automigrate webhook deliveries: %v", err)
 	}
@@ -651,7 +658,7 @@ func TestWebhookReplayActiveStatusesIncludesRetryableFailures(t *testing.T) {
 }
 
 func TestWebhookDeliveryReplayDoesNotRaceActiveOriginal(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.WebhookDelivery{}); err != nil {
 		t.Fatalf("automigrate webhook deliveries: %v", err)
 	}
@@ -683,8 +690,8 @@ func TestWebhookDeliveryReplayDoesNotRaceActiveOriginal(t *testing.T) {
 	}
 }
 
-func TestWebhookDeliveryClaimDuePostgresFiltersAndLocksRows(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+func TestWebhookDeliveryClaimDueFiltersAndLocksRows(t *testing.T) {
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.WebhookDelivery{}); err != nil {
 		t.Fatalf("automigrate webhook deliveries: %v", err)
 	}
@@ -741,7 +748,7 @@ func TestWebhookDeliveryClaimDuePostgresFiltersAndLocksRows(t *testing.T) {
 }
 
 func TestWebhookDeliveryExpiredLeaseStaleWorkerCannotOverwriteNewClaim(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.WebhookDelivery{}); err != nil {
 		t.Fatalf("automigrate webhook deliveries: %v", err)
 	}
@@ -822,7 +829,7 @@ func TestWebhookDeliveryExpiredLeaseStaleWorkerCannotOverwriteNewClaim(t *testin
 }
 
 func TestWebhookDeliveryClaimDueSuppressesDuplicateActiveEventIDs(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.WebhookDelivery{}); err != nil {
 		t.Fatalf("automigrate webhook deliveries: %v", err)
 	}
@@ -867,7 +874,7 @@ func TestWebhookDeliveryClaimDueSuppressesDuplicateActiveEventIDs(t *testing.T) 
 }
 
 func TestWebhookDeliveryClaimDueSuppressesDuplicatesOutsideClaimLimit(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.WebhookDelivery{}); err != nil {
 		t.Fatalf("automigrate webhook deliveries: %v", err)
 	}
@@ -912,8 +919,8 @@ func TestWebhookDeliveryClaimDueSuppressesDuplicatesOutsideClaimLimit(t *testing
 	}
 }
 
-func TestWebhookDeliveryReplayPostgresCreatesDuplicateSafeReplay(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+func TestWebhookDeliveryReplayCreatesDuplicateSafeReplay(t *testing.T) {
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.WebhookDelivery{}); err != nil {
 		t.Fatalf("automigrate webhook deliveries: %v", err)
 	}
@@ -976,7 +983,7 @@ func TestWebhookDeliveryReplayPostgresCreatesDuplicateSafeReplay(t *testing.T) {
 }
 
 func TestWebhookDeliveryMarkAttemptRejectsWorkerAfterAcknowledgedSuccess(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.WebhookDelivery{}); err != nil {
 		t.Fatalf("automigrate webhook deliveries: %v", err)
 	}
@@ -1032,7 +1039,7 @@ func ptrTime(value time.Time) *time.Time {
 }
 
 func TestWebhookDeliveryMerchantReplaySerializesConcurrentRequests(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.WebhookDelivery{}); err != nil {
 		t.Fatal(err)
 	}

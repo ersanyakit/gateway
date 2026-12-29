@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +10,64 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 )
+
+func TestLocalGatewayAcceptsSharedCookiesOnOIDCReturn(t *testing.T) {
+	t.Setenv("APP_ENV", "local")
+	app := newHTTPApp(isDevelopmentEnv())
+	app.Get("/auth/oidc/callback", func(c fiber.Ctx) error {
+		return c.SendString(c.Cookies("oidc_state"))
+	})
+	req := httptest.NewRequest(http.MethodGet, "http://localhost:3001/auth/oidc/callback?code="+strings.Repeat("a", 2048), nil)
+	// Multiple local apps can each leave cookies smaller than 4 KiB.
+	for _, name := range []string{"one", "two", "three", "four", "five", "six"} {
+		req.AddCookie(&http.Cookie{Name: name, Value: strings.Repeat("x", 3072)})
+	}
+	req.AddCookie(&http.Cookie{Name: "oidc_state", Value: "local-state"})
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusOK || string(body) != "local-state" {
+		t.Fatalf("callback did not receive the last cookie: status %d, error %v", resp.StatusCode, err)
+	}
+}
+
+func TestGatewayRequestBufferPerEnvironment(t *testing.T) {
+	for env, want := range map[string]int{"local": 64 << 10, "development": 64 << 10, "staging": 8 << 10, "production": 8 << 10} {
+		t.Setenv("APP_ENV", env)
+		if got := newHTTPApp(isDevelopmentEnv()).Config().ReadBufferSize; got != want {
+			t.Errorf("APP_ENV=%s: request buffer = %d, want %d", env, got, want)
+		}
+	}
+}
+
+func TestSwaggerDoesNotPersistAuthorization(t *testing.T) {
+	t.Setenv("APP_ENV", "production")
+	router := Router{fiber: fiber.New()}
+	router.registerDocumentationRoutes()
+	for _, prefix := range []string{"/swagger/", "/docs/"} {
+		t.Run(prefix, func(t *testing.T) {
+			resp, err := router.fiber.Test(httptest.NewRequest(http.MethodGet, prefix+"index.html", nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			data, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			html := string(data)
+			if resp.StatusCode != http.StatusOK || !strings.Contains(html, "SwaggerUIBundle(config)") {
+				t.Fatal("Swagger UI not rendered")
+			}
+			if strings.Contains(html, `"persistAuthorization":true`) || strings.Contains(html, `"withCredentials":true`) {
+				t.Fatal("Swagger UI must not persist authorization or enable cross-origin credentials")
+			}
+		})
+	}
+}
 
 func TestPortalMutationJWTMountedBeforePortalPostRoutes(t *testing.T) {
 	raw, err := os.ReadFile("routes.go")
@@ -21,6 +80,7 @@ func TestPortalMutationJWTMountedBeforePortalPostRoutes(t *testing.T) {
 		t.Fatal("PortalMutationJWT construction missing")
 	}
 	for _, token := range []string{
+		`r.fiber.Get("/", portalJWT, handlers.HandleDealerHome())`,
 		`r.fiber.Use("/dealer", portalJWT)`,
 		`r.fiber.Use("/merchant", portalJWT)`,
 		`r.fiber.Use("/admin", portalJWT)`,

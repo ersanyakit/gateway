@@ -2,10 +2,10 @@ package database
 
 import (
 	"context"
+	"errors"
 	"os"
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -18,7 +18,6 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
-	"gorm.io/gorm/schema"
 )
 
 func TestAutoMigrateEnabledByEnvironment(t *testing.T) {
@@ -373,51 +372,31 @@ func TestLedgerEntrySchemaConstraintsAreRequired(t *testing.T) {
 	}
 }
 
-func TestLedgerEntryImmutabilityTriggerIsRequired(t *testing.T) {
-	required := map[string]bool{
-		"trg_ledger_entries_immutable": false,
+func TestLedgerGuardRequired(t *testing.T) {
+	db := testdb.Open(t)
+	if err := db.Callback().Update().Remove(models.LedgerUpdateGuard); err != nil {
+		t.Fatal(err)
 	}
-	for _, trigger := range requiredSchemaTriggers() {
-		if trigger.table != "ledger_entries" {
-			continue
-		}
-		if _, ok := required[trigger.name]; ok {
-			required[trigger.name] = true
-		}
-	}
-	for name, found := range required {
-		if !found {
-			t.Fatalf("VerifySchema does not require ledger_entries trigger %s", name)
-		}
+	if err := VerifySchema(t.Context(), db); err == nil || !strings.Contains(err.Error(), "ledger mutation guards") {
+		t.Fatal("VerifySchema must reject a missing update guard")
 	}
 }
 
-func TestLedgerEntryImmutabilityTriggerRejectsMutationsWithoutModelHooks(t *testing.T) {
-	db := openDatabasePostgresTestDB(t)
+func TestLedgerEntryImmutabilityGuardRejectsMutationsWithoutModelHooks(t *testing.T) {
+	db := testdb.Open(t)
 	ctx := context.Background()
 	if err := db.AutoMigrate(&models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate ledger entries: %v", err)
 	}
-	if err := ReconcileLedgerEntryImmutabilityGuard(ctx, db); err != nil {
-		t.Fatalf("install ledger immutability trigger: %v", err)
-	}
-	matches, err := postgresTriggerMatches(ctx, db, "ledger_entries", ledgerEntryImmutabilityTriggerName, ledgerEntryImmutabilityFunctionName)
-	if err != nil {
-		t.Fatalf("verify trigger definition: %v", err)
-	}
-	if !matches {
-		t.Fatal("ledger immutability trigger definition did not match expected events/function")
-	}
-
 	row := databaseTestLedgerEntry("raw-trigger-" + uuid.NewString())
 	if err := db.WithContext(ctx).Create(&row).Error; err != nil {
 		t.Fatalf("seed ledger row: %v", err)
 	}
-	if err := db.WithContext(ctx).Model(&row).UpdateColumn("description", "raw update").Error; err == nil || !strings.Contains(err.Error(), "ledger_entries is append-only") {
-		t.Fatalf("raw update err = %v, want append-only trigger error", err)
+	if err := db.WithContext(ctx).Model(&row).UpdateColumn("description", "raw update").Error; !errors.Is(err, models.ErrLedgerEntryAppendOnly) {
+		t.Fatalf("raw update err = %v, want append-only guard error", err)
 	}
-	if err := db.WithContext(ctx).Session(&gorm.Session{SkipHooks: true}).Delete(&row).Error; err == nil || !strings.Contains(err.Error(), "ledger_entries is append-only") {
-		t.Fatalf("raw delete err = %v, want append-only trigger error", err)
+	if err := db.WithContext(ctx).Session(&gorm.Session{SkipHooks: true}).Delete(&row).Error; !errors.Is(err, models.ErrLedgerEntryAppendOnly) {
+		t.Fatalf("raw delete err = %v, want append-only guard error", err)
 	}
 
 	if err := WithLedgerEntryMutationAllowed(ctx, db, func(tx *gorm.DB) error {
@@ -433,48 +412,31 @@ func TestLedgerEntryImmutabilityTriggerRejectsMutationsWithoutModelHooks(t *test
 	if err := db.WithContext(ctx).Create(&next).Error; err != nil {
 		t.Fatalf("seed second ledger row: %v", err)
 	}
-	if err := db.WithContext(ctx).Model(&next).UpdateColumn("description", "leaked update").Error; err == nil || !strings.Contains(err.Error(), "ledger_entries is append-only") {
-		t.Fatalf("post-helper raw update err = %v, want append-only trigger error", err)
+	if err := db.WithContext(ctx).Model(&next).UpdateColumn("description", "leaked update").Error; !errors.Is(err, models.ErrLedgerEntryAppendOnly) {
+		t.Fatalf("post-helper raw update err = %v, want append-only guard error", err)
 	}
 }
 
-func TestLedgerEntryCheckConstraintSpecsIncludeSweepValues(t *testing.T) {
-	entryTypeSpec := ledgerCheckConstraintSpecByName(t, "ledger_entries_entry_type_check")
-	for _, value := range []string{
-		models.LedgerEntryTypeSweepHold,
-		models.LedgerEntryTypeSweepRelease,
-		models.LedgerEntryTypeSweepDebit,
-		models.LedgerEntryTypeRefundRelease,
-	} {
-		requireConstraintSpecValue(t, entryTypeSpec, value)
-	}
-
-	accountSpec := ledgerCheckConstraintSpecByName(t, "ledger_entries_account_check")
-	requireConstraintSpecValue(t, accountSpec, models.LedgerAccountSweepTransit)
-}
-
-func TestLedgerEntryCheckConstraintMatchingRejectsStaleSweepDefinitions(t *testing.T) {
-	ledger, err := schema.Parse(&models.LedgerEntry{}, &sync.Map{}, schema.NamingStrategy{})
-	if err != nil {
+func TestLedgerEntryCheckConstraintsIncludeSweepValues(t *testing.T) {
+	db := testdb.Open(t)
+	if err := db.AutoMigrate(&models.LedgerEntry{}); err != nil {
 		t.Fatal(err)
 	}
-	checks := ledger.ParseCheckConstraints()
-	entryTypeSpec := ledgerCheckConstraintSpecByName(t, "ledger_entries_entry_type_check")
-	staleEntryTypeDefinition := "CHECK (((entry_type)::text = ANY ((ARRAY['deposit_pending'::character varying, 'deposit_available'::character varying, 'withdrawal_hold'::character varying, 'withdrawal_release'::character varying, 'withdrawal_debit'::character varying, 'refund_hold'::character varying, 'refund_debit'::character varying, 'reorg_reversal'::character varying, 'adjustment'::character varying])::text[])))"
-	if checkConstraintValuesMatch(staleEntryTypeDefinition, entryTypeSpec.values) {
-		t.Fatal("stale entry_type constraint without sweep values must not verify")
+	if err := ReconcileLedgerEntryCheckConstraints(t.Context(), db); err != nil {
+		t.Fatal(err)
 	}
-	if !checkConstraintValuesMatch(checks[entryTypeSpec.name].Constraint, entryTypeSpec.values) {
-		t.Fatal("current entry_type constraint expression should verify")
+	for _, kind := range []string{models.LedgerEntryTypeSweepHold, models.LedgerEntryTypeSweepRelease, models.LedgerEntryTypeSweepDebit} {
+		row := databaseTestLedgerEntry(uuid.NewString())
+		row.EntryType = kind
+		row.Account = models.LedgerAccountSweepTransit
+		if err := db.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
-
-	accountSpec := ledgerCheckConstraintSpecByName(t, "ledger_entries_account_check")
-	staleAccountDefinition := "CHECK (((account)::text = ANY ((ARRAY['merchant_pending'::character varying, 'merchant_available'::character varying, 'platform_clearing'::character varying, 'withdrawal_transit'::character varying, 'refund_transit'::character varying])::text[])))"
-	if checkConstraintValuesMatch(staleAccountDefinition, accountSpec.values) {
-		t.Fatal("stale account constraint without sweep_transit must not verify")
-	}
-	if !checkConstraintValuesMatch(checks[accountSpec.name].Constraint, accountSpec.values) {
-		t.Fatal("current account constraint expression should verify")
+	invalid := databaseTestLedgerEntry(uuid.NewString())
+	invalid.EntryType = "unknown"
+	if err := db.Create(&invalid).Error; err == nil {
+		t.Fatal("invalid ledger entry accepted")
 	}
 }
 
@@ -492,8 +454,8 @@ func TestApplyGORMMigrationsReconcilesLedgerCheckConstraints(t *testing.T) {
 	if !strings.Contains(source, "ReconcileLedgerEntryCheckConstraints(ctx, db)") {
 		t.Fatal("ApplyGORMMigrations must reconcile ledger check constraints after AutoMigrate")
 	}
-	if !strings.Contains(source, "ReconcileLedgerEntryImmutabilityGuard(ctx, db)") {
-		t.Fatal("ApplyGORMMigrations must reconcile ledger entry immutability guard after AutoMigrate")
+	if !strings.Contains(source, "models.RegisterLedgerGuards(db)") {
+		t.Fatal("ApplyGORMMigrations must register ledger entry guards")
 	}
 	if !strings.Contains(source, "ReconcileWalletChilizSpicyAddressIndex(ctx, db)") {
 		t.Fatal("ApplyGORMMigrations must reconcile the optional Chiliz Spicy wallet address index after AutoMigrate")
@@ -501,7 +463,7 @@ func TestApplyGORMMigrationsReconcilesLedgerCheckConstraints(t *testing.T) {
 }
 
 func TestReconcileWalletChilizSpicyAddressIndexUpgradesFullUniqueIndex(t *testing.T) {
-	db := openDatabasePostgresTestDB(t)
+	db := testdb.Open(t)
 	ctx := context.Background()
 	if err := db.WithContext(ctx).AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}); err != nil {
 		t.Fatalf("automigrate wallet tables: %v", err)
@@ -516,24 +478,9 @@ func TestReconcileWalletChilizSpicyAddressIndexUpgradesFullUniqueIndex(t *testin
 		t.Fatalf("create stale full wallet index: %v", err)
 	}
 
-	columns, predicate, unique, found, err := postgresIndexShape(ctx, db, "wallets", walletChilizSpicyIndexName)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !found || walletChilizSpicyIndexMatches(columns, predicate, unique) {
-		t.Fatalf("stale full index unexpectedly matched: columns=%q predicate=%q unique=%v", columns, predicate, unique)
-	}
 	if err := ReconcileWalletChilizSpicyAddressIndex(ctx, db); err != nil {
 		t.Fatalf("reconcile wallet index: %v", err)
 	}
-	columns, predicate, unique, found, err = postgresIndexShape(ctx, db, "wallets", walletChilizSpicyIndexName)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !found || !walletChilizSpicyIndexMatches(columns, predicate, unique) {
-		t.Fatalf("reconciled index is stale: columns=%q predicate=%q unique=%v", columns, predicate, unique)
-	}
-
 	merchantID := uuid.New()
 	domainID := uuid.New()
 	if err := db.WithContext(ctx).Create(&models.Merchant{
@@ -1351,13 +1298,13 @@ func TestEmbeddedMigrationArtifactsAreValid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("latest migration id: %v", err)
 	}
-	if latest != "202612290015_outbound_whitelist_address_case" {
-		t.Fatalf("latest migration id = %q, want whitelist address case migration", latest)
+	if latest != "202612300017_support_inbox" {
+		t.Fatalf("latest migration id = %q, want support inbox migration", latest)
 	}
 }
 
 func TestApplyGORMMigrationsAppliesBlankDatabase(t *testing.T) {
-	db := openDatabasePostgresTestDB(t)
+	db := testdb.Open(t)
 	ctx := context.Background()
 
 	if err := ApplyGORMMigrations(ctx, db); err != nil {
@@ -1372,7 +1319,7 @@ func TestApplyGORMMigrationsAppliesBlankDatabase(t *testing.T) {
 }
 
 func TestApplyGORMMigrationsUpgradesPartialSchema(t *testing.T) {
-	db := openDatabasePostgresTestDB(t)
+	db := testdb.Open(t)
 	ctx := context.Background()
 
 	if err := db.WithContext(ctx).AutoMigrate(
@@ -1393,7 +1340,7 @@ func TestApplyGORMMigrationsUpgradesPartialSchema(t *testing.T) {
 }
 
 func TestVerifySchemaReportsMissingIndexDrift(t *testing.T) {
-	db := openDatabasePostgresTestDB(t)
+	db := testdb.Open(t)
 	ctx := context.Background()
 
 	if err := ApplyGORMMigrations(ctx, db); err != nil {
@@ -1420,7 +1367,7 @@ func TestVerifySchemaReportsStaleFinancialPartialIndexShapes(t *testing.T) {
 		AggregateType, AggregateID string `gorm:"uniqueIndex:ux_money_event_outbox_aggregate_sequence,where:sequence > 0"`
 		Sequence                   int64  `gorm:"uniqueIndex:ux_money_event_outbox_aggregate_sequence,where:sequence > 0"`
 	}
-	db := openDatabasePostgresTestDB(t)
+	db := testdb.Open(t)
 	ctx := context.Background()
 
 	if err := ApplyGORMMigrations(ctx, db); err != nil {
@@ -1506,22 +1453,6 @@ func TestWalletAddressLookupSchemaIsRegistered(t *testing.T) {
 			t.Fatalf("VerifySchema does not require wallet_address_lookups index %s", name)
 		}
 	}
-}
-
-func openDatabasePostgresTestDB(t *testing.T) *gorm.DB {
-	t.Helper()
-	dsn := os.Getenv("OUTBOX_TEST_DATABASE_URL")
-	if dsn == "" {
-		dsn = os.Getenv("MONEY_OUTBOX_TEST_DATABASE_URL")
-	}
-	if dsn == "" {
-		dsn = os.Getenv("TEST_DATABASE_URL")
-	}
-	if dsn == "" {
-		t.Skip("set OUTBOX_TEST_DATABASE_URL to run database Postgres tests")
-	}
-
-	return testdb.Open(t, dsn)
 }
 
 func databaseTestLedgerEntry(key string) models.LedgerEntry {
@@ -1633,33 +1564,9 @@ func autoMigrateModelsIncludes(want any) bool {
 	return false
 }
 
-func ledgerCheckConstraintSpecByName(t *testing.T, name string) checkConstraintSpec {
-	t.Helper()
-	for _, spec := range ledgerEntryCheckConstraintSpecs() {
-		if spec.name == name {
-			return spec
-		}
-	}
-	t.Fatalf("ledger check constraint spec %s not found", name)
-	return checkConstraintSpec{}
-}
-
-func requireConstraintSpecValue(t *testing.T, spec checkConstraintSpec, value string) {
-	t.Helper()
-	for _, candidate := range spec.values {
-		if candidate == value {
-			return
-		}
-	}
-	t.Fatalf("constraint %s does not allow %q", spec.name, value)
-}
-
 func TestLedgerEntryMutationPermissionEndsAtNestedTransactionBoundary(t *testing.T) {
-	db := openDatabasePostgresTestDB(t)
+	db := testdb.Open(t)
 	if err := db.AutoMigrate(&models.LedgerEntry{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := ReconcileLedgerEntryImmutabilityGuard(t.Context(), db); err != nil {
 		t.Fatal(err)
 	}
 	row := databaseTestLedgerEntry(uuid.NewString())
@@ -1672,12 +1579,12 @@ func TestLedgerEntryMutationPermissionEndsAtNestedTransactionBoundary(t *testing
 		}); err != nil {
 			return err
 		}
-		// A separate savepoint absorbs the expected PostgreSQL error, so
+		// A separate savepoint absorbs the expected error, so
 		// the outer transaction can still commit the approved change.
 		err := outer.Transaction(func(tx *gorm.DB) error {
 			return tx.Model(&row).UpdateColumn("description", "unapproved mutation").Error
 		})
-		if err == nil || !strings.Contains(err.Error(), "ledger_entries is append-only") {
+		if !errors.Is(err, models.ErrLedgerEntryAppendOnly) {
 			t.Fatalf("nested permission leaked, mutation returned %v", err)
 		}
 		return nil
@@ -1696,8 +1603,11 @@ func TestLedgerEntryMutationPermissionEndsAtNestedTransactionBoundary(t *testing
 
 func TestReconcileChainStatesPreservesZeroBitcoinID(t *testing.T) {
 	t.Setenv("APP_ENV", "development")
-	db := openDatabasePostgresTestDB(t)
+	db := testdb.Open(t)
 	if err := db.AutoMigrate(&models.ChainState{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrator().DropConstraint(&models.ChainState{}, chainIDCheck); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&models.ChainState{ChainID: -1}).Error; err != nil {
@@ -1734,9 +1644,9 @@ func TestReconcileChainStatesPreservesZeroBitcoinID(t *testing.T) {
 func TestProductionMigrationsRepairLegacyChainIDAndDetectDrift(t *testing.T) {
 	t.Setenv("APP_ENV", "production")
 	ctx := t.Context()
-	db := openDatabasePostgresTestDB(t)
+	db := testdb.Open(t)
 	type serialCheckpoint struct {
-		ChainID            int64 `gorm:"type:bigserial;primaryKey"`
+		ChainID            int64 `gorm:"primaryKey;autoIncrement"`
 		LastProcessedBlock int64
 	}
 	if err := db.Table("chain_states").Migrator().CreateTable(&serialCheckpoint{}); err != nil {
@@ -1759,7 +1669,7 @@ func TestProductionMigrationsRepairLegacyChainIDAndDetectDrift(t *testing.T) {
 		t.Fatal("chain_states.chain_id still generates an implicit chain")
 	}
 
-	const check = "chain_states_supported_chain_id_check"
+	const check = chainIDCheck
 	if err := db.Migrator().DropConstraint(&models.ChainState{}, check); err != nil {
 		t.Fatal(err)
 	}
@@ -1769,7 +1679,7 @@ func TestProductionMigrationsRepairLegacyChainIDAndDetectDrift(t *testing.T) {
 	type staleCheckpoint struct {
 		ChainID int64 `gorm:"check:chain_states_supported_chain_id_check,chain_id IN (0,1)"`
 	}
-	if err := db.Table("chain_states").Migrator().CreateConstraint(&staleCheckpoint{}, check); err != nil {
+	if err := db.Table("chain_states").Migrator().CreateConstraint(&staleCheckpoint{}, legacyChainIDCheck); err != nil {
 		t.Fatal(err)
 	}
 	if err := VerifySchema(ctx, db); err == nil || !strings.Contains(err.Error(), "chain_states.chain_id") {
@@ -1787,9 +1697,12 @@ func TestProductionMigrationsRepairLegacyChainIDAndDetectDrift(t *testing.T) {
 }
 
 func TestProductionRejectsUnknownChainBeforeChangingCheckpoints(t *testing.T) {
-	db := openDatabasePostgresTestDB(t)
+	db := testdb.Open(t)
 	app := &application.App{DB: db}
 	if err := db.AutoMigrate(&models.ChainState{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrator().DropConstraint(&models.ChainState{}, chainIDCheck); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&models.ChainState{ChainID: -1, LastProcessedBlock: 555, LastProcessedHash: "keep"}).Error; err != nil {

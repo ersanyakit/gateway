@@ -1,0 +1,236 @@
+{{$tr := eq .Language "tr"}}
+<section id="sss" class="home-faq-section" aria-labelledby="homeFaqTitle">
+  <div class="faq-intro">
+    <div>
+      <p class="home-kicker">{{if $tr}}Sıkça sorulan sorular{{else}}Frequently asked questions{{end}}</p>
+      <h2 id="homeFaqTitle">{{if $tr}}Aklınızda bir<br><span>soru mu var?</span>{{else}}Have a<br><span>question?</span>{{end}}</h2>
+    </div>
+    <label class="faq-search" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+      <input id="faqSearch" type="search" autocomplete="off" aria-controls="faq-answers"
+             aria-label="{{if $tr}}Tüm sorularda ve yanıtlarda ara{{else}}Search all questions and answers{{end}}"
+             placeholder="{{if $tr}}WordPress, kur, iade…{{else}}WordPress, rates, refunds…{{end}}">
+    </label>
+    <img src="/assets/illustrations/support.avif" width="840" height="560" loading="lazy" alt="">
+  </div>
+  <div class="home-faq-list">
+    <div class="faq-filters" role="group" aria-label="{{if $tr}}Konu seçin{{else}}Choose a topic{{end}}" hidden>
+      <button type="button" data-faq-filter="popular">{{if $tr}}En çok sorulanlar{{else}}Popular{{end}}</button>
+      <button type="button" data-faq-filter="stores">{{if $tr}}E-ticaret{{else}}Stores{{end}}</button>
+      <button type="button" data-faq-filter="start">{{if $tr}}Başlangıç{{else}}Setup{{end}}</button>
+      <button type="button" data-faq-filter="links">{{if $tr}}Linkler{{else}}Links{{end}}</button>
+      <button type="button" data-faq-filter="pay">{{if $tr}}Ödemeler{{else}}Payments{{end}}</button>
+      <button type="button" data-faq-filter="funds">{{if $tr}}Ücret ve iade{{else}}Fees &amp; refunds{{end}}</button>
+      <button type="button" data-faq-filter="api">API</button>
+      <button type="button" data-faq-filter="all">{{if $tr}}Tümü{{else}}All{{end}}</button>
+    </div>
+    <p class="faq-count" role="status" aria-live="polite" aria-atomic="true"></p>
+    <div id="faq-answers">
+      <details id="faq-site" data-topic="stores" data-popular>
+        <summary>{{if $tr}}Web siteme kripto ödemeyi nasıl eklerim?{{else}}How do I add crypto payments to my website?{{end}}</summary>
+        {{if $tr}}<p>Sabit fiyatlı bir ürün için Gateway’de oluşturduğunuz ödeme linkini sitenizdeki “Öde” düğmesine ekleyin. Müşteri Gateway’de öder, siz panelden takip edersiniz. Sepet ve stok takibi için <a href="#guide-api">sipariş API’sini</a> kullanın.</p>
+        {{else}}<p>For a fixed price, link your site’s Pay button to the product’s Gateway URL. The customer pays on Gateway and you track it in the dashboard. Use the <a href="#guide-api">orders API</a> to connect carts and inventory.</p>{{end}}
+      </details>
+      <details id="faq-wordpress" data-topic="stores" data-popular>
+        <summary>{{if $tr}}WordPress’te eklenti kurmadan ödeme alabilir miyim?{{else}}Can I accept payments on WordPress without a plugin?{{end}}</summary>
+        {{if $tr}}<p>Evet. <a href="#guide-wordpress">Düğmeler bloğuna ödeme linki ekleyin</a>. Her ziyaretçi kendi ödeme sayfasına gider. Bu düğme sepet toplamını okuyamaz, stok düşemez veya bir WooCommerce siparişini kendiliğinden güncelleyemez.</p>
+        {{else}}<p>Yes. <a href="#guide-wordpress">Add a payment link to the Buttons block</a>. Each visitor gets a separate checkout. The button cannot read a cart total, reduce inventory or update a WooCommerce order by itself.</p>{{end}}
+      </details>
+      <details id="faq-woocommerce" data-topic="stores" data-popular>
+        <summary>{{if $tr}}WooCommerce için hazır bir ödeme eklentisi var mı?{{else}}Is there a ready-made WooCommerce plugin?{{end}}</summary>
+        {{if $tr}}<p>Evet. <a href="/products/plugins?lang=tr">Gateway Crypto eklentisi</a> klasik ödeme ekranında ve WooCommerce Ödeme bloğunda çalışır. Müşteri Gateway’de öder. Mağazanız siparişi ancak sunucudan tutarı ve ödeme durumunu doğruladıktan sonra ödendi olarak işaretler. <a href="#guide-woocommerce">Kurulum adımlarını görün</a>.</p>
+        {{else}}<p>Yes. The <a href="/products/plugins?lang=en">Gateway Crypto plugin</a> supports classic checkout and the WooCommerce Checkout Block. Customers pay on Gateway. Your store marks the order paid only after its server verifies the amount and payment status. <a href="#guide-woocommerce">See setup steps</a>.</p>{{end}}
+      </details>
+      <details id="faq-eticaret" data-topic="stores">
+        <summary>{{if $tr}}E-ticaret sitemde kargo, indirim ve vergi nasıl hesaplanır?{{else}}How do I include shipping, discounts and tax?{{end}}</summary>
+        {{if $tr}}<p>Mağazanız bu kalemleri sunucuda hesaplar. Örneğin 40 USD ürün, 5 USD kargo ve 2 USD indirim için Gateway’e aynı sipariş numarasıyla 43 USD gönderin. Ödeme onayında bu toplamı ve para birimini kayıtlı siparişle karşılaştırın.</p>
+        {{else}}<p>Your store calculates the total on its server. For a $40 product, $5 shipping and a $2 discount, request $43 with the same order ID. Compare the confirmed amount and currency with the stored order.</p>{{end}}
+      </details>
+      <details id="faq-shopify" data-topic="stores">
+        <summary>{{if $tr}}Shopify ödeme adımında Gateway’i seçebilir miyim?{{else}}Can I select Gateway at Shopify checkout?{{end}}</summary>
+        {{if $tr}}<p>Gateway’in hazır bir Shopify ödeme uygulaması yok. Ödeme adımına yeni bir sağlayıcı eklemek <a href="https://shopify.dev/docs/apps/build/payments">Shopify’ın onayladığı bir entegrasyon</a> gerektirir. Standart ödeme linki mağazanızda bir ödeme yöntemi tanımlamaz.</p>
+        {{else}}<p>Gateway does not offer a Shopify payments app. Adding a provider at checkout requires <a href="https://shopify.dev/docs/apps/build/payments">Shopify approval</a>. A standard payment link does not register a payment method in your store.</p>{{end}}
+      </details>
+      <details id="faq-platforms" data-topic="stores">
+        <summary>{{if $tr}}OpenCart, PrestaShop, Magento, İkas veya özel yazılım kullanabilir miyim?{{else}}Can I use OpenCart, PrestaShop, Magento, İkas or a custom site?{{end}}</summary>
+        {{if $tr}}<p>Bu platformlar için hazır modül sunmuyoruz. Altyapınızın özel ödeme yöntemi eklemeye, müşteriyi yönlendirmeye ve sunucudan sipariş güncellemeye izin verdiğini doğrulayın. Bunlar mümkünse geliştiriciniz <a href="#guide-api">Gateway API ile bağlantı kurabilir</a>.</p>
+        {{else}}<p>We do not ship modules for these stores. Check whether your platform permits a custom payment method, off-site checkout and server-side order updates. If it does, a developer can <a href="#guide-api">connect the Gateway API</a>.</p>{{end}}
+      </details>
+      <details id="faq-iframe" data-topic="stores">
+        <summary>{{if $tr}}Ödeme formunu siteme iframe ile gömebilir miyim?{{else}}Can I embed checkout in an iframe?{{end}}</summary>
+        {{if $tr}}<p>Hayır. Gateway ödeme sayfası iframe içinde açılmaz. Bir düğmeyle tam sayfaya yönlendirin. API ile oluşturulan ödemelerde dönüş adreslerini belirleyebilirsiniz.</p>
+        {{else}}<p>No. Gateway blocks framing. Open checkout as a full page from a button or redirect. For API payments you can provide return URLs.</p>{{end}}
+      </details>
+      <details id="faq-delivery" data-topic="stores">
+        <summary>{{if $tr}}Dijital ürün, üyelik veya lisans otomatik teslim edilir mi?{{else}}Can I deliver downloads, memberships or licences automatically?{{end}}</summary>
+        {{if $tr}}<p>Teslimi mağazanız yapar. Ödeme doğrulandığında sunucunuz siparişi bir kez tamamlayıp dosyayı veya lisansı açabilir. Aynı bildirimin tekrar gelmesi ikinci bir teslimata yol açmamalı. <a href="#faq-confirm">Teslimden önce kontrol edilecekler</a>.</p>
+        {{else}}<p>Your store handles delivery. Once payment is verified, your server can mark the order complete and unlock the download or licence. Repeated notifications must not trigger a second delivery. <a href="#faq-confirm">Check before fulfillment</a>.</p>{{end}}
+      </details>
+      <details id="faq-setup" data-topic="start" data-popular>
+        <summary>{{if $tr}}Ödeme linki oluşturmak için ne gerekiyor?{{else}}What do I need to create a payment link?{{end}}</summary>
+        {{if $tr}}<p>Aktif bir işletme hesabı ve tanımlı bir alan adı gerekir. Panelde alan adınızı eklerken bir bildirim kanalı seçin. Ardından “Payment link oluştur” ile ürün adı, tutar ve para birimini girin. <a href="#guide-link">Kurulum adımlarını görün</a>.</p>
+        {{else}}<p>You need an active merchant account and a configured domain. Choose a notification channel when adding your domain, then create a link with a product name, price and currency. <a href="#guide-link">See the setup steps</a>.</p>{{end}}
+      </details>
+      <details id="faq-social" data-topic="start">
+        <summary>{{if $tr}}Sitem olmadan WhatsApp, Instagram veya e-postayla link paylaşabilir miyim?{{else}}Can I send links by WhatsApp, Instagram or email without a store?{{end}}</summary>
+        {{if $tr}}<p>Tam bir mağaza kurmanız gerekmez. Alan adı ve bildirim kanalı kurulumu tamamlandığında ürün linkini mesajla paylaşabilirsiniz. Ödeme sayfasını Gateway sunar. Müşteri işletme panelinde hesap açmaz.</p>
+        {{else}}<p>You do not need a storefront. Once your domain and notification channel are configured, share the product link in a message. Gateway hosts checkout and the buyer needs no merchant account.</p>{{end}}
+      </details>
+      <details id="faq-notifications" data-topic="start">
+        <summary>{{if $tr}}Webhook adresim yoksa nasıl başlarım?{{else}}What if I do not have a webhook URL?{{end}}</summary>
+        {{if $tr}}<p>Her alan adı için tek kanal seçilir. Webhook kullanıyorsanız erişilebilir bir HTTPS adresi ve bildirim sırrı gerekir. NATS kullanıyorsanız sunucu ve konu bilgilerini ayarlayın. İkisi de hazır değilse kurulum için teknik destek gerekir.</p>
+        {{else}}<p>Each domain needs one channel. For a webhook, provide a reachable HTTPS endpoint and webhook secret. For NATS, configure the server and subject. If neither is available, you will need technical help with setup.</p>{{end}}
+      </details>
+      <details id="faq-test" data-topic="start" data-popular>
+        <summary>{{if $tr}}Gerçek para göndermeden nasıl test ederim?{{else}}How can I test without real funds?{{end}}</summary>
+        {{if $tr}}<p>Panelde alan adınızın “Test et” düğmesi örnek bildirim gönderir. Bu işlem bir ödeme oluşturmaz. Tüm akışı denemek için ayrı bir test ortamında açık olan test ağını ve test varlıklarını kullanın. Canlı ağa para göndermeyin.</p>
+        {{else}}<p>The domain’s test button sends a sample notification. It does not create a payment. For an end-to-end test use an enabled test network and test assets in a separate environment. Do not transfer real funds.</p>{{end}}
+      </details>
+      <details id="faq-regions" data-topic="start" data-popular>
+        <summary>{{if $tr}}Türkiye’de kripto ile ödeme kabul edebilir miyim?{{else}}Can I accept crypto payments in Türkiye?{{end}}</summary>
+        {{if $tr}}<p>Hayır. <a href="https://www.resmigazete.gov.tr/eskiler/2021/04/20210416-4.htm">TCMB yönetmeliğinin 3. maddesi</a> ödemelerde kripto varlıkların doğrudan veya dolaylı kullanımını ve buna yönelik hizmet sunulmasını yasaklar. Başka bir ülkede canlıya geçmeden önce yerel kuralları ve hizmet uygunluğunu doğrulayın.</p>
+        {{else}}<p>No. <a href="https://www.resmigazete.gov.tr/eskiler/2021/04/20210416-4.htm">Article 3 of the Turkish central bank regulation</a> prohibits direct and indirect use of crypto assets in payments and services for that purpose. Check local rules and service eligibility before launching elsewhere.</p>{{end}}
+      </details>
+      <details id="faq-link" data-topic="links">
+        <summary>{{if $tr}}Ürün linki ile tek siparişin ödeme linki arasındaki fark nedir?{{else}}How does a product link differ from a one-off checkout?{{end}}</summary>
+        {{if $tr}}<p>Ürünün <code>payment_url</code> bağlantısını tekrar paylaşabilirsiniz. Her açılışta yeni bir sipariş ve oturum oluşur. Belirli bir siparişin ödemesi için o siparişe üretilen <code>checkout_url</code> adresini yalnızca ilgili müşteriye gönderin.</p>
+        {{else}}<p>Reuse the product’s <code>payment_url</code> for many buyers. Each opening creates a separate order and session. For a specific order, send that order’s <code>checkout_url</code> only to its buyer.</p>{{end}}
+      </details>
+      <details id="faq-donation" data-topic="links">
+        <summary>{{if $tr}}Bağışta tutarı ödeyen seçebilir mi?{{else}}Can donors choose the amount?{{end}}</summary>
+        {{if $tr}}<p>Evet. Bağış linki oluşturduğunuzda bağışçı tutarı kendi cüzdanında belirler. Bağış oturumlarında standart ödeme süresi uygulanmaz. Sabit fiyatlı bir ürün satıyorsanız sabit tutarlı link kullanın.</p>
+        {{else}}<p>Yes. With a donation link, the donor enters the amount in their own wallet. Donation sessions have no standard checkout expiry. For a fixed-price item, use a fixed-amount link.</p>{{end}}
+      </details>
+      <details id="faq-language" data-topic="links">
+        <summary>{{if $tr}}Ödeme sayfasının dilini nasıl değiştiririm?{{else}}How can I change checkout language?{{end}}</summary>
+        {{if $tr}}<p>Ürün linkinde Türkçe veya İngilizce seçin. Linkin sonunda <code>?lang=tr</code> veya <code>?lang=en</code> kullanarak da dili belirleyebilirsiniz. Linkte zaten soru işareti varsa dil parametresini <code>&amp;lang=en</code> biçiminde ekleyin.</p>
+        {{else}}<p>Select Turkish or English on the product link or append <code>?lang=tr</code> or <code>?lang=en</code>. If the URL already has a query string, append <code>&amp;lang=en</code> instead.</p>{{end}}
+      </details>
+      <details id="faq-deactivate" data-topic="links">
+        <summary>{{if $tr}}Linki kapatırsam açık siparişlere ne olur?{{else}}What happens to existing orders if I disable a link?{{end}}</summary>
+        {{if $tr}}<p>Linki devre dışı bırakmak yeni oturumları durdurur. Önceden açılan oturumlar kendi tutar ve süreleriyle devam eder. Uygun, henüz ödeme almamış bir oturumu ayrıca iptal edebilirsiniz.</p>
+        {{else}}<p>Deactivating a link stops new sessions. Previously opened sessions keep their original amounts and expiry rules. You may separately cancel an eligible unpaid session.</p>{{end}}
+      </details>
+      <details id="faq-subscription" data-topic="links">
+        <summary>{{if $tr}}Abonelik ücretini her ay otomatik çekebilir miyim?{{else}}Can I charge a subscription automatically every month?{{end}}</summary>
+        {{if $tr}}<p>Hayır. Her ödemeyi müşteri cüzdanında onaylar. <a href="/products/subscriptions?lang=tr">Yenileme hatırlatıcısını</a> takviminize ekleyebilir veya her dönem için ayrı bir ödeme talebi gönderebilirsiniz.</p>
+        {{else}}<p>No. Customers approve each payment in their wallet. Add a <a href="/products/subscriptions?lang=en">renewal reminder</a> to your calendar or send a separate payment request each period.</p>{{end}}
+      </details>
+      <details id="faq-invoice" data-topic="links">
+        <summary>{{if $tr}}Ödeme özeti resmi fatura yerine geçer mi?{{else}}Does the payment summary issue a tax invoice?{{end}}</summary>
+        {{if $tr}}<p>Gateway’deki ödeme özeti işlem takibi içindir. Faturalama ve vergi kayıtlarını işletmenizin muhasebe sürecinde ayrıca yönetin.</p>
+        {{else}}<p>The Gateway summary is a transaction record. Manage invoices and tax records separately in your accounting process.</p>{{end}}
+      </details>
+      <details id="faq-networks" data-topic="pay" data-popular>
+        <summary>{{if $tr}}Hangi kripto paralar ve ağlar kullanılabilir?{{else}}Which coins and networks are available?{{end}}</summary>
+        {{if $tr}}<p>Örneğin Bitcoin ağında BTC, Ethereum ve Base’de ETH, TRON, Ethereum ve Solana’da USDT tanımlıdır. USDC de birden fazla ağda kullanılabilir. O anki seçenekleri ödeme ekranından kontrol edin. Cüzdanda hem varlığı hem de ağı birebir eşleştirin.</p>
+        {{else}}<p>Examples include BTC on Bitcoin, ETH on Ethereum and Base, and USDT on TRON, Ethereum and Solana. USDC is also available on multiple networks. Check the current options at checkout and match both asset and network in the wallet.</p>{{end}}
+      </details>
+      <details id="faq-wallet" data-topic="pay">
+        <summary>{{if $tr}}Müşterim QR kodla veya aynı telefondan nasıl öder?{{else}}How do buyers pay with a QR code or on one phone?{{end}}</summary>
+        {{if $tr}}<p>Ödeme sayfasında varlık ve ağı seçin. Başka bir cihazdan QR kodu okutun veya aynı telefonda adresi cüzdana kopyalayın. Onaylamadan önce adresi, ağı, tutarı ve varsa ek adres bilgisini kontrol edin.</p>
+        {{else}}<p>Select the asset and network at checkout. Scan the QR code from another device or copy the address into your wallet on the same phone. Check the address, network, amount and any additional address details before sending.</p>{{end}}
+      </details>
+      <details id="faq-price" data-topic="pay">
+        <summary>{{if $tr}}USD ile fiyat verebilir miyim? Kur alınamazsa ne olur?{{else}}Can I price in USD? What if a rate is unavailable?{{end}}</summary>
+        {{if $tr}}<p>Evet. Müşteri varlık seçtiğinde ödeme tutarı mevcut kurla hesaplanır. Kur alınamazsa göndermeden önce yeniden deneyin. Tahmini bir tutar göndermeyin. Oturum süresi boyunca aynı kur garanti edilmez.</p>
+        {{else}}<p>Yes. Checkout calculates the crypto amount using the available rate when the buyer selects an asset. If the rate is unavailable, retry before sending. Do not estimate the amount. Rates are not guaranteed for the full session.</p>{{end}}
+      </details>
+      <details id="faq-expiry" data-topic="pay">
+        <summary>{{if $tr}}Ödeme sayfası ne kadar açık kalır?{{else}}How long does checkout stay open?{{end}}</summary>
+        {{if $tr}}<p>Standart oturum 30 dakika sürer. Ürün linkini yeniden açmak yeni bir oturum başlatır. Para gönderdiyseniz ikinci kez göndermeden önce ilk işlemin durumunu mağazayla kontrol edin.</p>
+        {{else}}<p>A standard session lasts 30 minutes. Reopening the product link starts a new session. If you already paid, check the first transaction with the merchant before making another transfer.</p>{{end}}
+      </details>
+      <details id="faq-confirm" data-topic="pay" data-popular>
+        <summary>{{if $tr}}Siparişi ne zaman teslim edebilirim?{{else}}When can I fulfill an order?{{end}}</summary>
+        {{if $tr}}<p>Ağın gerekli onayları tamamlandığında panelde “Ödendi” durumunu arayın. Otomasyonda <code>GET /api/v1/payment/info</code> ile <code>paid</code> durumunu, sipariş numarasını, tutarı, para birimini, varlığı ve ağı doğrulayın. Başarı sayfasına dönüş veya ekran görüntüsü tek başına yeterli olmaz.</p>
+        {{else}}<p>Wait for the required network confirmations. For automation, use <code>GET /api/v1/payment/info</code> to verify <code>paid</code>, the order ID, amount, currency, asset and network. A browser redirect or screenshot alone cannot confirm payment.</p>{{end}}
+      </details>
+      <details id="faq-pending" data-topic="pay">
+        <summary>{{if $tr}}Ödeme neden hâlâ beklemede görünüyor?{{else}}Why is payment still pending?{{end}}</summary>
+        {{if $tr}}<p>Ağ yoğunluğu ve gereken onay sayısı bekleme süresini değiştirir. Cüzdanınızdan işlem kimliğini (TXID) alın. Ağ, tutar ve adresi kontrol edin. Gecikme sürerse işlem kimliğini ve sipariş numarasını mağazaya iletin. Kurtarma kelimelerinizi paylaşmayın.</p>
+        {{else}}<p>Network congestion and confirmation requirements affect timing. Find the transaction ID (TXID) in your wallet and check the network, amount and address. If the delay continues, send the merchant your order number and TXID. Never share recovery words.</p>{{end}}
+      </details>
+      <details id="faq-underpaid" data-topic="pay">
+        <summary>{{if $tr}}Eksik veya fazla ödeme yapılırsa ne olur?{{else}}What happens if the buyer sends too little or too much?{{end}}</summary>
+        {{if $tr}}<p>Eksik, kısmi ve fazla ödemeler ayrı izlenir. Varsayılan ayarda ayrı transferler otomatik toplanmaz. Satıcı işlem ve tutarları inceleyene kadar yeni bir transfer göndermeyin. Fazla tutar için otomatik iade garantisi yoktur.</p>
+        {{else}}<p>Underpayments, partial payments and overpayments are tracked separately. Separate transfers are not combined by default. Wait for the merchant to review the amounts before sending more. Excess funds are not automatically guaranteed to be returned.</p>{{end}}
+      </details>
+      <details id="faq-late" data-topic="pay">
+        <summary>{{if $tr}}Süre bittikten sonra ödeme onaylanırsa ne yapmalıyım?{{else}}What if the transfer is confirmed after expiry?{{end}}</summary>
+        {{if $tr}}<p>Geç kesinleşen işlem siparişi otomatik olarak tamamlamayabilir. İlk ödeme sayfasının sipariş numarasını, ağı ve işlem kimliğini mağazaya iletin. Satıcı transferi kontrol etmeden yeniden ödeme yapmayın.</p>
+        {{else}}<p>A late confirmation may leave the order incomplete. Give the merchant the original order number, network and transaction ID. Wait for reconciliation before paying again.</p>{{end}}
+      </details>
+      <details id="faq-wrong-network" data-topic="pay">
+        <summary>{{if $tr}}Yanlış ağa veya yanlış adrese gönderdim. Geri alabilir miyim?{{else}}I used the wrong network or address. Can funds be recovered?{{end}}</summary>
+        {{if $tr}}<p>Gateway zincirdeki bir transferi iptal edemez. Sipariş numarasını, ağ adını, varlığı ve işlem kimliğini mağazaya iletin. Kurtarma her zaman mümkün olmayabilir. Kimseye özel anahtar vermeyin.</p>
+        {{else}}<p>Gateway cannot reverse an on-chain transfer. Contact the merchant with your order number, network, asset and transaction ID. Recovery may be impossible. Never provide your private key.</p>{{end}}
+      </details>
+      <details id="faq-fees" data-topic="funds" data-popular>
+        <summary>{{if $tr}}Komisyon ve ağ ücreti ne kadar?{{else}}How much are processing and network fees?{{end}}</summary>
+        {{if $tr}}<p>Tahsilat komisyonu için işletmenize uygulanan güncel tarifeyi kullanın. Örneğin 100 USDT satışta net tutar, komisyon ve varsa işletmeye yansıtılan masraflara bağlıdır. Gönderici ayrıca cüzdanın gösterdiği ağ ücretini ve alıcıya ulaşacak tutarı kontrol etmeli.</p>
+        {{else}}<p>Check your merchant terms for processing fees. On a 100 USDT sale, net proceeds depend on the agreed fee and any charges passed on to the merchant. The sender should also check the wallet’s network fee and the amount the recipient will receive.</p>{{end}}
+      </details>
+      <details id="faq-balance" data-topic="funds">
+        <summary>{{if $tr}}Tahsilat nereye gelir? Bankaya aktarılır mı?{{else}}Where do funds go? Can I settle to a bank?{{end}}</summary>
+        {{if $tr}}<p>Gateway ödemeyi platformun yönettiği adreslerde takip eder ve işletme bakiyesine kaydeder. Panelde varlık ve ağ bazında kontrol edin. Doğrudan banka hesabına veya yerel para birimine otomatik aktarım sunulmuyor.</p>
+        {{else}}<p>Gateway tracks payments at platform-managed addresses and records them in the merchant balance. Review funds by asset and network in the dashboard. Direct bank settlement and automatic fiat payouts are unavailable.</p>{{end}}
+      </details>
+      <details id="faq-withdrawal" data-topic="funds">
+        <summary>{{if $tr}}Bakiyemi nasıl çekerim? Limit var mı?{{else}}How do I withdraw? Are there limits?{{end}}</summary>
+        {{if $tr}}<p>İşletmenin rezerv cüzdanındaki kullanılabilir bakiyeden bir çekim talebi oluşturun. Tutar ayrılır ve yönetici onayı beklenir. Hedef adres, tek işlem tutarı ve belirli süredeki toplam tutar için kısıtlar uygulanabilir.</p>
+        {{else}}<p>Request a withdrawal from the available balance in your merchant reserve wallet. The amount is held pending administrator approval. Destination address rules, per-transfer limits and time-based limits may apply.</p>{{end}}
+      </details>
+      <details id="faq-refund" data-topic="funds">
+        <summary>{{if $tr}}Tam veya kısmi iade yapabilir miyim?{{else}}Can I issue a full or partial refund?{{end}}</summary>
+        {{if $tr}}<p>Evet. Ödenmiş bir işlemde kalan iade tutarını aşmadan API üzerinden talep oluşturabilirsiniz. Yönetici onayı gerekir. Aynı ağ ve varlıktaki doğrulanmış gönderici adresi esas alınır. Birden fazla gönderici varsa ayrıca inceleme gerekir.</p>
+        {{else}}<p>Yes. Use the API to request up to the remaining refundable amount of a paid transaction. An administrator reviews the request. Refunds use the verified sender address, asset and network. Multiple senders require additional review.</p>{{end}}
+      </details>
+      <details id="faq-cancel" data-topic="funds">
+        <summary>{{if $tr}}Siparişi iptal etmekle iade yapmak arasındaki fark nedir?{{else}}How is canceling a payment different from a refund?{{end}}</summary>
+        {{if $tr}}<p>Henüz para gelmemiş ve devam eden transferi olmayan uygun bir oturumu API ile kapatabilirsiniz. İptal, zincire gönderilen parayı geri çekmez. Ödenmiş bir sipariş için <a href="#faq-refund">iade sürecini</a> izleyin.</p>
+        {{else}}<p>The API can close an eligible unpaid session with no pending transfer. Canceling it cannot reverse funds already sent. For a paid order, follow the <a href="#faq-refund">refund process</a>.</p>{{end}}
+      </details>
+      <details id="faq-create" data-topic="api">
+        <summary>{{if $tr}}API ile siparişe özel ödeme linki nasıl oluşturulur?{{else}}How can my API create a checkout for one order?{{end}}</summary>
+        {{if $tr}}<p>Sunucudan <code>POST /api/v1/payment/create</code> isteğinde benzersiz <code>order_id</code>, ondalık metin olarak <code>amount</code> ve <code>currency</code> gönderin. Örneğin <code>25.00</code> ve <code>USD</code>. Dönen takip kodunu saklayın ve müşteriyi <code>data.checkout_url</code> adresine yönlendirin. <a href="/docs/integration-guide.md">İmzalı istek örneği</a>.</p>
+        {{else}}<p>Send a unique <code>order_id</code>, a decimal string for <code>amount</code> and a <code>currency</code> such as <code>25.00</code> and <code>USD</code> to <code>POST /api/v1/payment/create</code> from your server. Store the tracking ID and redirect the buyer to <code>data.checkout_url</code>. <a href="/docs/integration-guide.md">Signed request example</a>.</p>{{end}}
+      </details>
+      <details id="faq-keys" data-topic="api">
+        <summary>{{if $tr}}API anahtarlarını WordPress sayfasına veya JavaScript’e koyabilir miyim?{{else}}Can I put API credentials in WordPress pages or browser JavaScript?{{end}}</summary>
+        {{if $tr}}<p>Hayır. Gizli bilgileri sunucuda tutun. Ödeme oluşturma için <code>payment:create</code>, sorgulama için <code>read</code> yetkisini verin. Düğmeye yalnızca paylaşılabilen ödeme adresini koyun. Açığa çıkan anahtarı panelden yenileyin.</p>
+        {{else}}<p>No. Keep credentials on the server. Use <code>payment:create</code> to create payments and <code>read</code> for lookups. Put only the shareable payment URL on the button. Rotate exposed credentials in the dashboard.</p>{{end}}
+      </details>
+      <details id="faq-return" data-topic="api">
+        <summary>{{if $tr}}Müşteriyi ödeme sonrası siteme nasıl döndürürüm?{{else}}Can I redirect buyers back to my store?{{end}}</summary>
+        {{if $tr}}<p>Ödeme oluştururken <code>success_url</code> ve <code>cancel_url</code> alanlarına sitenizin HTTPS adreslerini girin. Tarayıcı kapanabilir veya kullanıcı sayfayı kendisi açabilir. Sipariş durumunu sunucuda <a href="#faq-confirm">ödeme kaydıyla doğrulayın</a>.</p>
+        {{else}}<p>Set <code>success_url</code> and <code>cancel_url</code> to your store’s HTTPS pages when creating a payment. Visitors can close the browser or open these pages directly. <a href="#faq-confirm">Verify payment on your server</a>.</p>{{end}}
+      </details>
+      <details id="faq-webhook" data-topic="api">
+        <summary>{{if $tr}}Webhook geldiğinde sipariş durumunu nasıl güncellerim?{{else}}How should my server handle a payment webhook?{{end}}</summary>
+        {{if $tr}}<p>Bildirim sırrıyla zaman damgası ve ham gövdenin imzasını doğrulayın. Zaman damgasının güncelliğini kontrol edin. <code>event_id</code> ile tekrarları ayıklayın. Olayı kalıcı olarak kaydedince 2xx dönün. <code>payment_succeeded</code> için siparişi API ile karşılaştırıp yalnızca bir kez işleyin. <a href="/docs/money-event-catalog.md">Olay listesi</a>.</p>
+        {{else}}<p>Verify the signature over the timestamp and raw body with your webhook secret. Check timestamp freshness and deduplicate by <code>event_id</code>. Return 2xx after durable storage. For <code>payment_succeeded</code>, verify the order against the API and fulfill it once. <a href="/docs/money-event-catalog.md">Event catalog</a>.</p>{{end}}
+      </details>
+      <details id="faq-replay" data-topic="api">
+        <summary>{{if $tr}}Sunucum kapalıysa kaçırdığım bildirimleri nasıl bulurum?{{else}}Can I recover missed notifications after downtime?{{end}}</summary>
+        {{if $tr}}<p>Ödeme durumunu sipariş veya takip numarasıyla sorgulayın. <code>GET /api/v1/webhook/deliveries</code> ile teslimat geçmişini inceleyin. Otomatik denemeleri tükenen uygun kayıtlar için <code>webhook:manage</code> yetkisiyle yeniden gönderim talep edilebilir.</p>
+        {{else}}<p>Look up the payment by order or tracking ID and inspect <code>GET /api/v1/webhook/deliveries</code>. With <code>webhook:manage</code> permission, you can request a replay for eligible deliveries that exhausted retries.</p>{{end}}
+      </details>
+      <details id="faq-retry" data-topic="api">
+        <summary>{{if $tr}}İstek zaman aşımına uğrarsa iki ödeme oluşur mu?{{else}}How do I retry a request without creating a duplicate?{{end}}</summary>
+        {{if $tr}}<p>Her siparişin oluşturma isteğine ayrı bir <code>Idempotency-Key</code> verin. Yanıt gelmezse aynı anahtar ve aynı içerikle, yeni zaman damgası ve imzayla tekrar deneyin. Önce sipariş numarasıyla mevcut ödemeyi de sorgulayabilirsiniz.</p>
+        {{else}}<p>Use a unique <code>Idempotency-Key</code> for each order creation. If the response is lost, retry the same body and key with a fresh timestamp and signature. You can also look up the existing payment by order ID first.</p>{{end}}
+      </details>
+      <details id="faq-reports" data-topic="api">
+        <summary>{{if $tr}}Muhasebe için ödeme geçmişini CSV olarak alabilir miyim?{{else}}Can I export payment history for accounting?{{end}}</summary>
+        {{if $tr}}<p>Evet. <code>GET /api/v1/payment/history?format=csv</code> ile tarih, durum, ağ ve varlığa göre filtreleyebilirsiniz. Her yanıt tek sayfadır. Tüm sayfaları alın ve ödeme kimliğiyle tekrarları ayıklayın. <a href="/swagger/index.html">API belgeleri</a>.</p>
+        {{else}}<p>Yes. Filter <code>GET /api/v1/payment/history?format=csv</code> by date, status, network or asset. Each response contains one page. Fetch all pages and deduplicate using the payment ID. <a href="/swagger/index.html">API docs</a>.</p>{{end}}
+      </details>
+    </div>
+    <div id="faq-empty" hidden>
+      <h3>{{if $tr}}Eşleşen soru bulunamadı{{else}}No questions found{{end}}</h3>
+      <p>{{if $tr}}“Link”, “iade” veya “API” gibi daha kısa bir ifadeyle arayın.{{else}}Try a shorter search like “link”, “refund” or “API”.{{end}}</p>
+      <button type="button" class="home-button">{{if $tr}}Aramayı temizle{{else}}Clear search{{end}}</button>
+    </div>
+  </div>
+</section>

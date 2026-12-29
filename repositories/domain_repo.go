@@ -18,8 +18,8 @@ import (
 const domainHDAccountLockKey = "domain-hd-account-id"
 
 func natsMode() clause.Expression {
-	mode := scalarFunction{"LOWER", []any{trimmed("notification_mode")}}
-	return comparison{mode, " = ", models.DomainNotificationNATS}
+	mode := scalarFunction{scalarLower, []any{trimmed("notification_mode")}}
+	return comparison{mode, opEqual, models.DomainNotificationNATS}
 }
 
 func webhookMode() clause.Expression {
@@ -165,9 +165,6 @@ func (r *DomainRepo) getNextDomainHDIndex(ctx context.Context, db *gorm.DB) (uin
 }
 
 func (r *DomainRepo) lockDomainHDAccountID(ctx context.Context, tx *gorm.DB) error {
-	if tx == nil || tx.Dialector == nil || tx.Dialector.Name() != "postgres" {
-		return nil
-	}
 	return lockTransactionKey(ctx, tx, domainHDAccountLockKey)
 }
 

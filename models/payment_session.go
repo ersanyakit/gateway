@@ -43,7 +43,7 @@ const (
 )
 
 type PaymentSession struct {
-	ID           uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID           uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 	SessionToken string    `gorm:"size:80;uniqueIndex;not null" json:"session_token"`
 
 	MerchantID uuid.UUID `gorm:"type:uuid;not null;index" json:"merchant_id"`
@@ -59,7 +59,7 @@ type PaymentSession struct {
 	LinkType        string   `gorm:"size:32;not null;default:'fixed';index" json:"link_type"`
 	Amount          string   `gorm:"size:80;not null" json:"amount"`
 	Currency        string   `gorm:"size:20;not null;index" json:"currency"`
-	ProductSnapshot JSONData `gorm:"column:product_snapshot;type:jsonb" json:"product,omitempty"`
+	ProductSnapshot JSONData `gorm:"column:product_snapshot;type:json" json:"product,omitempty"`
 	SuccessURL      string   `gorm:"size:500" json:"success_url,omitempty"`
 	CancelURL       string   `gorm:"size:500" json:"cancel_url,omitempty"`
 	X402Enabled     bool     `gorm:"not null;default:false;index" json:"x402_enabled"`

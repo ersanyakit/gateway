@@ -95,7 +95,7 @@ func TestTransactionRepoBindWalletRejectsNilWallet(t *testing.T) {
 }
 
 func TestTransactionRepoFindFinalizedByHashRequiresFinality(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Transaction{}); err != nil {
 		t.Fatalf("automigrate transactions: %v", err)
 	}
@@ -143,7 +143,7 @@ func TestTransactionRepoFindFinalizedByHashRequiresFinality(t *testing.T) {
 }
 
 func TestTransactionRepoFindFailedByHashRequiresFailedStatus(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Transaction{}); err != nil {
 		t.Fatalf("automigrate transactions: %v", err)
 	}
@@ -204,7 +204,7 @@ func TestTransactionInitialStatusKeepsTerminalStatuses(t *testing.T) {
 }
 
 func TestTransactionRepoListByMerchantPageFiltersAndPaginates(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Transaction{}); err != nil {
 		t.Fatalf("automigrate transactions: %v", err)
 	}
@@ -287,7 +287,7 @@ func TestTransactionReorgReasonIsBounded(t *testing.T) {
 }
 
 func TestTransactionRepoReorgsFinalizedTransactionWhenBlockIdentityChanges(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(
 		&models.Block{},
 		&models.Transaction{},
@@ -379,7 +379,7 @@ func TestTransactionRepoReorgsFinalizedTransactionWhenBlockIdentityChanges(t *te
 }
 
 func TestTransactionRepoReorgCorrectionIsAtomicAndIdempotent(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(
 		&models.Merchant{},
 		&models.Domain{},
@@ -679,7 +679,7 @@ func TestTransactionRepoReorgCorrectionIsAtomicAndIdempotent(t *testing.T) {
 }
 
 func TestTransactionRepoSameHeightCanonicalReplacementReorgsOldTransactionAndOrphanFact(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(
 		&models.Block{},
 		&models.Transaction{},
@@ -800,7 +800,7 @@ func TestTransactionRepoSameHeightCanonicalReplacementReorgsOldTransactionAndOrp
 }
 
 func TestTransactionRepoAuthoritativeObservationRepairsTransactionsAfterBlockRowsAlreadyDeduplicated(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(
 		&models.Block{}, &models.Transaction{}, &models.ChainFact{}, &models.Deposit{},
 		&models.LedgerEntry{}, &models.PaymentSession{}, &models.PaymentDepositAllocation{},
@@ -850,7 +850,7 @@ func TestTransactionRepoAuthoritativeObservationRepairsTransactionsAfterBlockRow
 }
 
 func TestTransactionRepoParentHashMismatchReorgsCanonicalBlockRange(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(
 		&models.Block{},
 		&models.Transaction{},
@@ -964,7 +964,7 @@ func TestTransactionRepoParentHashMismatchReorgsCanonicalBlockRange(t *testing.T
 }
 
 func TestTransactionRepoConcurrentObserversLeaveOneCanonicalBlockPerHeight(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if sqlDB, err := db.DB(); err == nil {
 		sqlDB.SetMaxOpenConns(8)
 	}
@@ -1005,7 +1005,7 @@ func TestTransactionRepoConcurrentObserversLeaveOneCanonicalBlockPerHeight(t *te
 }
 
 func TestTransactionRepoMarkFinalityPersistsDetectedEventInSameTransaction(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Transaction{}); err != nil {
 		t.Fatalf("automigrate transaction: %v", err)
 	}
@@ -1051,7 +1051,7 @@ func TestTransactionRepoMarkFinalityPersistsDetectedEventInSameTransaction(t *te
 }
 
 func TestTransactionRepoMarkFinalityCanonicalizesUnknownHistoricalEventType(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Transaction{}); err != nil {
 		t.Fatalf("automigrate transaction: %v", err)
 	}
@@ -1199,7 +1199,7 @@ func requireTransactionRepoCount(t *testing.T, db *gorm.DB, model any, want int6
 }
 
 func TestScannedUnrelatedBlocksDoNotGrowArchive(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Block{}, &models.Transaction{}, &models.ChainFact{}, &models.Deposit{}); err != nil {
 		t.Fatal(err)
 	}
@@ -1235,7 +1235,7 @@ func TestScannedUnrelatedBlocksDoNotGrowArchive(t *testing.T) {
 }
 
 func TestOwnedBlockDelayedEventCannotReplaceCanonicalEvidence(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Block{}); err != nil {
 		t.Fatal(err)
 	}
@@ -1257,7 +1257,7 @@ func TestOwnedBlockDelayedEventCannotReplaceCanonicalEvidence(t *testing.T) {
 }
 
 func TestTransactionDepositSummariesAreExactScopedAndGrouped(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Transaction{}); err != nil {
 		t.Fatal(err)
 	}

@@ -17,7 +17,7 @@ import (
 )
 
 func TestReconciliationRepoCreateScopedOpenIfMissingDedupesActiveScope(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.ReconciliationJob{}); err != nil {
 		t.Fatalf("automigrate reconciliation jobs: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestReconciliationRepoListPageSourceContract(t *testing.T) {
 }
 
 func TestReconciliationRepoCreateScopedOpenIfMissingDedupesConcurrentActiveScope(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.ReconciliationJob{}); err != nil {
 		t.Fatalf("automigrate reconciliation jobs: %v", err)
 	}
@@ -196,7 +196,7 @@ func TestReconciliationRepoCreateScopedOpenIfMissingDedupesConcurrentActiveScope
 }
 
 func TestReconciliationRepoCreateOpenIfMissingDedupesLegacyActiveJobWithoutScopeKey(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.ReconciliationJob{}); err != nil {
 		t.Fatalf("automigrate reconciliation jobs: %v", err)
 	}
@@ -226,7 +226,7 @@ func TestReconciliationRepoCreateOpenIfMissingDedupesLegacyActiveJobWithoutScope
 }
 
 func TestReconciliationRepoEvidenceOutcomeRetryAndClaimLifecycle(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.ReconciliationJob{}); err != nil {
 		t.Fatalf("automigrate reconciliation jobs: %v", err)
 	}
@@ -325,7 +325,7 @@ func TestReconciliationRepoRejectsOversizedEvidence(t *testing.T) {
 }
 
 func TestReconciliationRepoOpensWebhookDriftAndStuckLifecycleScopes(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.ReconciliationJob{}); err != nil {
 		t.Fatalf("automigrate reconciliation jobs: %v", err)
 	}

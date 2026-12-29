@@ -8,7 +8,7 @@ This project is not just a hosted checkout page. It combines hosted checkout, st
 
 Primary search intent covered by this README: `crypto payment gateway`, `multi-chain payment gateway`, `cryptocurrency payment processor`, `wallet provider API`, `merchant crypto checkout`, `static deposit address`, `blockchain payment gateway`, `HMAC webhook payment API`, `Go payment gateway`, `PostgreSQL ledger reconciliation`.
 
-[Comparison of six payment providers and Gateway findings (Turkish)](docs/audits/kripto-odeme-karsilastirmasi.md) · [Integration guide](docs/integration-guide.md) · [Database maintenance](docs/production-migration-discipline.md)
+[Comparison of six payment providers and Gateway findings (Turkish)](docs/audits/kripto-odeme-karsilastirmasi.md) · [Integration guide](docs/integration-guide.md) · [Database maintenance](docs/production-migration-discipline.md) · [Feature coverage and limits (Turkish)](docs/feature-coverage.tr.md) · [WooCommerce plugin (Turkish)](integrations/woocommerce/README.md)
 
 ## Upgrading this release
 
@@ -149,8 +149,8 @@ Developer-focused contribution and extension notes live in [Developer Guide](doc
 
 ## Requirements
 
-- Go `1.25.4`
-- PostgreSQL
+- Go `1.25.4+`
+- A writable local directory for SQLite, or an existing PostgreSQL server
 - Node.js and npm, used for Tailwind CSS output
 - Git submodule support and Trust Wallet Core source code
 - Native Trust Wallet Core library build, including CGo, clang/cmake, and `scripts/build_wallet_core.sh`
@@ -218,7 +218,8 @@ cp .env.sample .env
 Minimal local `.env` example:
 
 ```env
-DATABASE_URL="host=127.0.0.1 port=5432 user=postgres password=postgres dbname=gateway sslmode=disable"
+DATABASE_DRIVER=sqlite
+DATABASE_URL=sqlite:///absolute/path/to/gateway-dev.db
 PORT=":3001"
 APP_ENV=development
 GATEWAY_LOG_FORMAT=text
@@ -248,6 +249,8 @@ TRON_TESTNET_HTTP_ENDPOINTS=https://nile.trongrid.io
 TRON_TESTNET_GRPC_ENDPOINTS=grpc.nile.trongrid.io:50051
 TRON_TESTNET_SWEEP_ADDRESS=
 ```
+
+Replace the sample SQLite path with an absolute path in an existing, private directory outside the web root. Run a single local writer. The standard build also accepts existing PostgreSQL URLs or keyword DSNs. For an existing server, keep its `DATABASE_URL` and clear `DATABASE_DRIVER` or set it to `postgres`. Switching the driver selects another database and leaves existing data in place.
 
 Run database migrations:
 
@@ -309,7 +312,8 @@ Required or critical variables:
 
 | Variable | Description |
 | --- | --- |
-| `DATABASE_URL` | PostgreSQL connection string. URL or `key=value` DSN format is supported. The app will not start without this value. |
+| `DATABASE_DRIVER` | Optional. Use `sqlite` for a local file or `postgres` / `postgresql` for the server driver. Omit to infer the driver from the URL. |
+| `DATABASE_URL` | Required. Use `sqlite:///absolute/path/to/gateway-dev.db`, a PostgreSQL URL, or a PostgreSQL `key=value` DSN. |
 | `PORT` | Fiber listen address. Example: `:3001`. |
 | `APP_ENV` | Runtime environment. Some security checks become stricter when set to `production`. Use `development` for local work. |
 | `ALLOW_PRIVATE_WEBHOOK_URLS` | Allows webhook delivery to `localhost`, `127.0.0.1`, or private network IPs during local development. Ignored when `APP_ENV=production`. |
@@ -438,6 +442,9 @@ Gas, fee, sweep, and prefund settings:
 Main web screens:
 
 - `/` - Merchant portal home
+- `/products/plugins` and `/downloads/gateway-crypto.zip` – WooCommerce setup and plugin package
+- `/help/guides` and `/help/status` – setup guides and payment tracking
+- `/help/contact` and `/admin/support` – public contact form and restricted support inbox
 - `/merchant/login` - Merchant portal login
 - `/merchant/register` - Merchant registration
 - `/merchant/dashboard` - Merchant dashboard
@@ -662,6 +669,8 @@ In development, migrations are managed by `AutoMigrate` in `services/database/da
 - `merchants`
 - `transactions`
 - `ledger_entries`
+- `transaction_locks`
+- `support_requests`
 - `wallets`
 - `products`
 - `payment_sessions`
@@ -678,7 +687,9 @@ In development, migrations are managed by `AutoMigrate` in `services/database/da
 - `wallet_address_lookups`
 - `admins`
 
-The PostgreSQL `uuid-ossp` extension is enabled at migration startup. When `APP_ENV=production`, startup `AutoMigrate` is disabled by default and the application only validates expected schema columns. Production schema changes must be managed through the versioned GORM artifact registry in `services/dbmigrations`, during a maintenance window, and outside the startup path. See `docs/production-migration-discipline.md`.
+Gateway generates new UUIDs in Go. The GORM driver preserves existing PostgreSQL JSON storage. The SQLite driver uses one connection per pool for local work. The `sqliteonly` build tag excludes the server driver. For a local test run, leave `TEST_DATABASE_URL` unset and use `go test -tags sqliteonly ./...`.
+
+In production, startup normally runs `VerifySchema`. Back up the database, rehearse on a copy and stop **all** writers before migrating. Old and new releases coordinate writes differently. GORM callbacks protect ledger writes within Gateway. Keep direct database writers restricted and verify any pre-existing ledger triggers separately. Follow the [migration and balance checklist](docs/production-migration-discipline.md) before restoring traffic.
 
 ## Workers
 

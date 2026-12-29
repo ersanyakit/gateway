@@ -45,9 +45,6 @@ func run(ctx context.Context, args []string) error {
 	}
 	defer pool.Close()
 	if args[0] == "migrate" {
-		if err = database.EnableExtensions(ctx, db, map[string]string{"uuid-ossp": "public"}); err != nil {
-			return err
-		}
 		if err = database.ApplyGORMMigrations(ctx, db); err != nil {
 			return err
 		}

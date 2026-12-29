@@ -1,0 +1,135 @@
+.catalog-tool {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  align-items: start;
+  gap: clamp(24px, 5vw, 80px);
+  width: min(100%, 1140px);
+  margin: 0 auto;
+  padding-block: clamp(40px, 6vw, 88px);
+  border-top: 1px solid var(--color-line);
+  color: var(--color-nav);
+  font: 400 16px/1.5 var(--font-sans);
+  overflow-wrap: anywhere;
+  scroll-margin-top: var(--header-offset, 76px);
+}
+.catalog-tool [hidden] { display: none; }
+.catalog-tool .tool-intro h2 {
+  margin: 0;
+  font-size: clamp(28px, 3vw, 40px);
+  font-weight: 550;
+  line-height: 1.12;
+  letter-spacing: -.04em;
+  text-wrap: balance;
+}
+.catalog-tool .tool-intro p {
+  max-width: 48ch;
+  margin: 16px 0 0;
+  color: var(--color-muted);
+  line-height: 1.7;
+}
+.catalog-tool .tool-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: clamp(18px, 3vw, 32px);
+  border-radius: 24px;
+  background: var(--color-surface);
+  min-width: 0;
+}
+.catalog-tool .tool-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.catalog-tool label { font-size: 15px; font-weight: 550; }
+.catalog-tool label input, .catalog-tool textarea { margin-top: 8px; }
+.catalog-tool :is(input, textarea) {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+  background: var(--paper, white);
+  color: var(--color-nav);
+  font: 400 16px/1.4 var(--font-sans);
+}
+.catalog-tool textarea {
+  font: 13px/1.6 ui-monospace, monospace;
+  resize: vertical;
+  overflow-wrap: anywhere;
+}
+.catalog-tool :is(input, textarea):focus {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+.catalog-tool :is(button, a) {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  justify-self: start;
+  margin-top: 6px;
+  min-height: 48px;
+  border: none;
+  border-radius: 12px;
+  padding: 12px 20px;
+  background: var(--color-accent);
+  color: white;
+  box-shadow: var(--shadow-action);
+  font: 550 15px/1.4 var(--font-sans);
+  text-decoration: none;
+  cursor: pointer;
+}
+.catalog-tool :is(button, a):hover { background: var(--color-accent-pressed); }
+.catalog-tool #tool-message { margin: 0; color: var(--color-accent-text); font-size: 15px; }
+.catalog-tool #tool-message:empty { display: none; }
+.catalog-tool #tool-message.tool-error { color: #b42318; }
+.night .catalog-tool #tool-message.tool-error { color: #ffb3ad; }
+.tool-preview, #tool-qr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  padding-block: 6px;
+}
+.tool-preview { justify-content: space-between; color: var(--color-muted); font-size: 14px; }
+.tool-pill, .tool-card {
+  max-width: 100%;
+  background: var(--color-accent);
+  color: white;
+  border-radius: 24px;
+  padding: 14px 22px;
+  font: 550 16px/1.4 var(--font-sans);
+}
+.tool-card {
+  display: grid;
+  gap: 8px;
+  background: var(--paper, white);
+  border: 1px solid var(--color-line);
+  border-radius: 16px;
+  padding: 20px 28px;
+  color: var(--color-accent-text);
+}
+#tool-qr { justify-content: center; }
+#tool-qr img { max-width: 100%; height: auto; background: white; }
+#tool-result { display: grid; gap: 10px; margin: 8px 0 0; font-variant-numeric: tabular-nums; }
+#tool-result div { display: flex; justify-content: space-between; gap: 16px; }
+#tool-result dt { flex: none; }
+#tool-result dd { margin: 0; text-align: right; }
+#tool-result div:last-child {
+  border-top: 1px solid var(--color-line);
+  padding-top: 10px;
+  color: var(--color-accent-text);
+  font-weight: 550;
+}
+#tool-result:not([hidden]) + #tool-message { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+@media (max-width: 780px) {
+  .catalog-tool { grid-template-columns: minmax(0, 1fr); }
+  .catalog-tool .tool-intro p { max-width: none; }
+}
+@media (max-width: 520px) {
+  .catalog-tool .tool-fields { grid-template-columns: minmax(0, 1fr); }
+  .catalog-tool :is(button, a) { width: 100%; }
+}

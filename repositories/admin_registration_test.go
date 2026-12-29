@@ -35,7 +35,7 @@ func concurrentAccountRequests(t *testing.T, db *gorm.DB, request func(int)) {
 }
 
 func TestConcurrentBootstrapCreatesOneOwnerAcrossDifferentEmails(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Admin{}); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestConcurrentBootstrapCreatesOneOwnerAcrossDifferentEmails(t *testing.T) {
 }
 
 func TestConcurrentOIDCAdminResolvesToOneAccount(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Admin{}); err != nil {
 		t.Fatal(err)
 	}
@@ -72,11 +72,11 @@ func TestConcurrentOIDCAdminResolvesToOneAccount(t *testing.T) {
 			t.Errorf("OIDC provisioning did not return the active operator: %v", err)
 		}
 	})
-	requirePostgresCount(t, db, &models.Admin{}, lowerEq("email", "admin@example.com"), 1)
+	requireRecordCount(t, db, &models.Admin{}, lowerEq("email", "admin@example.com"), 1)
 }
 
 func TestAdminRegistrationRespectsLegacyCaseAndInactiveAccounts(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Admin{}); err != nil {
 		t.Fatal(err)
 	}
@@ -102,5 +102,5 @@ func TestAdminRegistrationRespectsLegacyCaseAndInactiveAccounts(t *testing.T) {
 	if admin, err := repo.EnsureBootstrapAdmin(ctx, email, "Other", "secret"); err != nil || admin != nil {
 		t.Fatalf("unexpected inactive account promotion: %v", err)
 	}
-	requirePostgresCount(t, db, &models.Admin{}, lowerEq("email", "legacy@example.com"), 1)
+	requireRecordCount(t, db, &models.Admin{}, lowerEq("email", "legacy@example.com"), 1)
 }

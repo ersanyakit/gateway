@@ -15,7 +15,7 @@ import (
 
 func bootstrapTestRepo(t *testing.T) (*repositories.AdminRepo, string) {
 	t.Helper()
-	db := testdb.Open(t, os.Getenv("TEST_DATABASE_URL"))
+	db := testdb.Open(t)
 	if err := db.AutoMigrate(&models.Admin{}); err != nil {
 		t.Fatal(err)
 	}

@@ -64,6 +64,20 @@ type V1APIDeps struct {
 // Auth helper
 // ────────────────────────────────────────────────────────────────────────────
 
+var errInvalidAPICredentials = errors.New("invalid API credentials")
+
+// Keep lookup failures indistinguishable from an unknown key in both API versions.
+func lookupPaymentDomain(repo v1DomainLookup, params types.DomainParams) (*models.Domain, error) {
+	if repo == nil {
+		return nil, errInvalidAPICredentials
+	}
+	domain, err := repo.FindByAPIKey(params)
+	if err != nil || domain == nil {
+		return nil, errInvalidAPICredentials
+	}
+	return domain, nil
+}
+
 func v1ResolveDomain(c fiber.Ctx, domainRepo v1DomainLookup) (*models.Domain, error) {
 	return v1ResolveDomainForScope(c, domainRepo, models.DomainAPIScopeRead)
 }
@@ -81,13 +95,13 @@ func v1ResolveDomainForScope(c fiber.Ctx, domainRepo v1DomainLookup, requiredSco
 		v1LogAuthFailure(c, nil, "missing_api_key", err)
 		return nil, err
 	}
-	domain, err := domainRepo.FindByAPIKey(types.DomainParams{Context: c.Context(), APIKey: &key})
+	domain, err := lookupPaymentDomain(domainRepo, types.DomainParams{Context: c.Context(), APIKey: &key})
 	if err != nil {
 		v1LogAuthFailure(c, nil, "invalid_api_key", err)
 		return nil, err
 	}
 	if domain.APISecretRevokedAt != nil {
-		err := fmt.Errorf("invalid API credentials")
+		err := errInvalidAPICredentials
 		v1LogAuthFailure(c, domain, "api_key_revoked", err)
 		return nil, err
 	}
@@ -121,17 +135,17 @@ func v1ResolveSignedDomainForScope(c fiber.Ctx, domainRepo v1DomainLookup, requi
 	}
 	secretDomain, err := domainRepo.FindByAPISecret(types.DomainParams{Context: c.Context(), APISecret: &apiSecret})
 	if err != nil {
-		err := fmt.Errorf("invalid API credentials")
+		err := errInvalidAPICredentials
 		v1LogAuthFailure(c, domain, "invalid_api_secret", err)
 		return nil, err
 	}
-	if secretDomain.ID != domain.ID {
-		err := fmt.Errorf("invalid API credentials")
+	if secretDomain == nil || secretDomain.ID != domain.ID {
+		err := errInvalidAPICredentials
 		v1LogAuthFailure(c, domain, "api_key_secret_mismatch", err)
 		return nil, err
 	}
 	if secretDomain.APISecretRevokedAt != nil {
-		err := fmt.Errorf("invalid API credentials")
+		err := errInvalidAPICredentials
 		v1LogAuthFailure(c, domain, "api_secret_revoked", err)
 		return nil, err
 	}
@@ -617,7 +631,7 @@ func HandleV1WalletCreate(deps V1APIDeps) fiber.Handler {
 			return v1Err(c, fiber.StatusUnauthorized, err.Error())
 		}
 		if deps.WalletRepo == nil {
-			return v1Err(c, fiber.StatusInternalServerError, "wallet repository is not ready")
+			return v1Err(c, fiber.StatusInternalServerError, "wallet service unavailable")
 		}
 
 		var body types.V1WalletCreateRequest
@@ -645,11 +659,11 @@ func HandleV1WalletCreate(deps V1APIDeps) fiber.Handler {
 			UserId:     &userID,
 		})
 		if err != nil {
-			return v1Err(c, fiber.StatusInternalServerError, "wallet creation failed: "+err.Error())
+			return v1Err(c, fiber.StatusInternalServerError, "wallet creation failed")
 		}
 		if deps.Blockchains != nil {
 			if err := deps.WalletRepo.EnsureAllAddresses(c.Context(), wallet.ID, deps.Blockchains); err != nil {
-				return v1Err(c, fiber.StatusInternalServerError, "wallet address backfill failed: "+err.Error())
+				return v1Err(c, fiber.StatusInternalServerError, "wallet address unavailable")
 			}
 			if refreshed, err := deps.WalletRepo.FindByID(c.Context(), wallet.ID); err == nil {
 				wallet = refreshed
@@ -714,7 +728,7 @@ func HandleV1WalletList(deps V1APIDeps) fiber.Handler {
 			return v1Err(c, fiber.StatusUnauthorized, err.Error())
 		}
 		if deps.WalletRepo == nil {
-			return v1Err(c, fiber.StatusInternalServerError, "wallet repository is not ready")
+			return v1Err(c, fiber.StatusInternalServerError, "wallet service unavailable")
 		}
 
 		page := v1QueryInt(c, "page", 1)
@@ -862,7 +876,7 @@ func HandleV1PaymentLinkCreate(deps V1APIDeps) fiber.Handler {
 			return v1Err(c, fiber.StatusUnauthorized, err.Error())
 		}
 		if deps.ProductRepo == nil {
-			return v1Err(c, fiber.StatusInternalServerError, "product repository is not ready")
+			return v1Err(c, fiber.StatusInternalServerError, "payment link service unavailable")
 		}
 
 		var body types.V1PaymentLinkCreateRequest
@@ -883,11 +897,11 @@ func HandleV1PaymentLinkCreate(deps V1APIDeps) fiber.Handler {
 				if networkops.IsUnavailable(err) {
 					status = fiber.StatusServiceUnavailable
 				}
-				return v1Err(c, status, err.Error())
+				return v1Err(c, status, transferErrorMessage(err, "could not verify network availability"))
 			}
 		}
 		if err := deps.ProductRepo.Create(c.Context(), product); err != nil {
-			return v1Err(c, fiber.StatusInternalServerError, "payment link creation failed: "+err.Error())
+			return v1Err(c, fiber.StatusInternalServerError, "payment link creation failed")
 		}
 
 		return c.Status(fiber.StatusCreated).JSON(fiber.Map{
@@ -919,7 +933,7 @@ func HandleV1PaymentStaticAddressCreate(deps V1APIDeps) fiber.Handler {
 			return v1Err(c, fiber.StatusUnauthorized, err.Error())
 		}
 		if deps.WalletRepo == nil {
-			return v1Err(c, fiber.StatusInternalServerError, "wallet repository is not ready")
+			return v1Err(c, fiber.StatusInternalServerError, "wallet service unavailable")
 		}
 
 		var body types.V1StaticAddressRequest
@@ -935,6 +949,9 @@ func HandleV1PaymentStaticAddressCreate(deps V1APIDeps) fiber.Handler {
 		}
 		scope, err := v1ResolveStaticAddressScope(deps.AssetRegistry, body)
 		if err != nil {
+			if errors.Is(err, errStaticAssetRegistryUnavailable) {
+				return v1Err(c, fiber.StatusBadRequest, "selected asset is unavailable")
+			}
 			return v1Err(c, fiber.StatusBadRequest, err.Error())
 		}
 		if err := networkops.RequireDeposits(c.Context(), deps.NetworkOperationalStateRepo, scope.ChainID); err != nil {
@@ -942,14 +959,13 @@ func HandleV1PaymentStaticAddressCreate(deps V1APIDeps) fiber.Handler {
 			if networkops.IsUnavailable(err) {
 				status = fiber.StatusServiceUnavailable
 			}
-			return v1Err(c, status, err.Error())
+			return v1Err(c, status, transferErrorMessage(err, "could not verify network availability"))
 		}
 		if err := v1ValidateStaticAddressChainReady(deps.Blockchains, scope.ChainID); err != nil {
-			status := fiber.StatusBadRequest
-			if strings.Contains(err.Error(), "not ready") {
-				status = fiber.StatusInternalServerError
+			if deps.Blockchains == nil {
+				return v1Err(c, fiber.StatusInternalServerError, "deposit address unavailable")
 			}
-			return v1Err(c, status, err.Error())
+			return v1Err(c, fiber.StatusBadRequest, "unsupported chain_id")
 		}
 		if len(scope.ProductID) > 128 {
 			return v1Err(c, fiber.StatusBadRequest, "product_id scope must be at most 128 characters")
@@ -961,12 +977,12 @@ func HandleV1PaymentStaticAddressCreate(deps V1APIDeps) fiber.Handler {
 		}
 		wallet, err := v1CreateStaticAddressWallet(c.Context(), deps.WalletRepo, deps.Blockchains, domain, userID, scope)
 		if err != nil {
-			return v1Err(c, fiber.StatusInternalServerError, err.Error())
+			return v1Err(c, fiber.StatusInternalServerError, "deposit address unavailable")
 		}
 
 		resp, err := v1StaticAddressResponseForScope(wallet, scope, body.Label)
 		if err != nil {
-			return v1Err(c, fiber.StatusInternalServerError, err.Error())
+			return v1Err(c, fiber.StatusInternalServerError, "deposit address unavailable")
 		}
 		return v1OK(c, resp)
 	}
@@ -1510,11 +1526,8 @@ func HandleV1PayoutCreate(deps V1APIDeps) fiber.Handler {
 		}
 		idempotencyRecord, shouldCreate, err := beginV1CreateIdempotency(c.Context(), deps.IdempotencyRepo, *domain, idempotencyKey, body)
 		if err != nil {
-			status := fiber.StatusInternalServerError
-			if errors.Is(err, repositories.ErrIdempotencyConflict) {
-				status = fiber.StatusConflict
-			}
-			return v1Err(c, status, err.Error())
+			status, message := idempotencyCheckError(err)
+			return v1Err(c, status, message)
 		}
 		if !shouldCreate {
 			idempotencyRecord = repairV1PayoutRequestedLifecycleOnReplay(c.Context(), deps, *domain, idempotencyRecord)
@@ -1546,13 +1559,13 @@ func HandleV1PayoutCreate(deps V1APIDeps) fiber.Handler {
 			if networkops.IsUnavailable(err) {
 				status = fiber.StatusServiceUnavailable
 			}
-			return v1Err(c, status, err.Error())
+			return v1Err(c, status, transferErrorMessage(err, "could not verify transfer eligibility"))
 		}
 
 		wallet, err := ensureV1ReserveWallet(c.Context(), deps, domain.MerchantID)
 		if err != nil {
 			failV1CreateIdempotency(c.Context(), deps.IdempotencyRepo, idempotencyRecord, err)
-			return v1Err(c, fiber.StatusInternalServerError, "reserve wallet initialization failed: "+err.Error())
+			return v1Err(c, fiber.StatusInternalServerError, "transfer wallet unavailable")
 		}
 
 		req := &models.WithdrawalRequest{
@@ -1577,12 +1590,12 @@ func HandleV1PayoutCreate(deps V1APIDeps) fiber.Handler {
 			status := fiber.StatusInternalServerError
 			if errors.Is(err, errOutboundPolicyRejected) {
 				logV1OutboundPolicyFailure(c, deps.ActivityLogRepo, *domain, "payout.create", "payout", requestID.String(), err)
-				return v1Err(c, fiber.StatusBadRequest, err.Error())
+				return v1Err(c, fiber.StatusBadRequest, transferErrorMessage(err, "payout creation failed"))
 			}
 			if errors.Is(err, repositories.ErrInsufficientAvailableBalance) || errors.Is(err, repositories.ErrLedgerReservationRequired) {
 				status = fiber.StatusBadRequest
 			}
-			return v1Err(c, status, "payout creation failed: "+err.Error())
+			return v1Err(c, status, transferErrorMessage(err, "payout creation failed"))
 		}
 		response := fiber.Map{
 			"result": "ok",
@@ -1761,11 +1774,8 @@ func HandleV1RefundCreate(deps V1APIDeps) fiber.Handler {
 		}
 		idempotencyRecord, shouldCreate, err := beginV1CreateIdempotency(c.Context(), deps.IdempotencyRepo, *domain, idempotencyKey, body)
 		if err != nil {
-			status := fiber.StatusInternalServerError
-			if errors.Is(err, repositories.ErrIdempotencyConflict) {
-				status = fiber.StatusConflict
-			}
-			return v1Err(c, status, err.Error())
+			status, message := idempotencyCheckError(err)
+			return v1Err(c, status, message)
 		}
 		if !shouldCreate {
 			idempotencyRecord = repairV1RefundRequestedLifecycleOnReplay(c.Context(), deps, *domain, idempotencyRecord)
@@ -1811,12 +1821,12 @@ func HandleV1RefundCreate(deps V1APIDeps) fiber.Handler {
 			if networkops.IsUnavailable(err) {
 				status = fiber.StatusServiceUnavailable
 			}
-			return v1Err(c, status, err.Error())
+			return v1Err(c, status, transferErrorMessage(err, "could not verify transfer eligibility"))
 		}
 		sourceWallet, err := ensureV1ReserveWallet(c.Context(), deps, domain.MerchantID)
 		if err != nil {
 			failV1CreateIdempotency(c.Context(), deps.IdempotencyRepo, idempotencyRecord, err)
-			return v1Err(c, fiber.StatusInternalServerError, "reserve wallet initialization failed: "+err.Error())
+			return v1Err(c, fiber.StatusInternalServerError, "transfer wallet unavailable")
 		}
 		walletID := sourceWallet.ID
 		refund := &models.Refund{
@@ -1842,14 +1852,14 @@ func HandleV1RefundCreate(deps V1APIDeps) fiber.Handler {
 			switch {
 			case errors.Is(err, repositories.ErrRefundLimitExceeded), errors.Is(err, repositories.ErrRefundPaymentInvalid),
 				errors.Is(err, repositories.ErrRefundAmountInvalid), errors.Is(err, repositories.ErrRefundDestination):
-				return v1Err(c, fiber.StatusBadRequest, err.Error())
+				return v1Err(c, fiber.StatusBadRequest, transferErrorMessage(err, "refund creation failed"))
 			case errors.Is(err, errOutboundPolicyRejected):
 				logV1OutboundPolicyFailure(c, deps.ActivityLogRepo, *domain, "refund.create", "refund", requestID.String(), err)
 				status = fiber.StatusBadRequest
 			case errors.Is(err, repositories.ErrInsufficientAvailableBalance), errors.Is(err, repositories.ErrLedgerReservationRequired):
 				status = fiber.StatusBadRequest
 			}
-			return v1Err(c, status, "refund creation failed: "+err.Error())
+			return v1Err(c, status, transferErrorMessage(err, "refund creation failed"))
 		}
 		response := fiber.Map{"result": "ok", "data": v1RefundResponse(*refund)}
 		if err := completeV1CreateIdempotencyWithCompleteResource(c.Context(), deps.IdempotencyRepo, idempotencyRecord, "refund", refund.ID, response); err != nil {
@@ -1961,7 +1971,7 @@ func v1RefundResponse(r models.Refund) fiber.Map {
 		"status":          r.Status,
 		"reason":          r.Reason,
 		"tx_hash":         r.TxHash,
-		"error":           r.Error,
+		"error":           transferStatusError(r.Error, r.Status, r.TxHash),
 		"chain":           r.Chain,
 		"symbol":          r.Symbol,
 		"decimals":        r.Decimals,
@@ -2075,6 +2085,8 @@ type v1StaticWalletRepository interface {
 	FindByID(context.Context, uuid.UUID) (*models.Wallet, error)
 }
 
+var errStaticAssetRegistryUnavailable = errors.New("asset registry is not configured")
+
 func v1ResolveStaticAddressScope(registry *asset.Registry, body types.V1StaticAddressRequest) (v1StaticAddressScope, error) {
 	if body.ChainID == nil {
 		return v1StaticAddressScope{}, fmt.Errorf("chain_id is required")
@@ -2084,7 +2096,7 @@ func v1ResolveStaticAddressScope(registry *asset.Registry, body types.V1StaticAd
 		return v1StaticAddressScope{}, fmt.Errorf("unsupported chain_id")
 	}
 	if registry == nil {
-		return v1StaticAddressScope{}, fmt.Errorf("asset registry is not configured")
+		return v1StaticAddressScope{}, errStaticAssetRegistryUnavailable
 	}
 
 	symbol := strings.TrimSpace(body.Symbol)
@@ -2212,7 +2224,7 @@ func v1ValidateStaticAddressChainReady(blockchains *blockchain.ChainFactory, cha
 
 func v1CreateStaticAddressWallet(ctx context.Context, repo v1StaticWalletRepository, blockchains *blockchain.ChainFactory, domain *models.Domain, userID string, scope v1StaticAddressScope) (*models.Wallet, error) {
 	if repo == nil {
-		return nil, fmt.Errorf("wallet repository is not ready")
+		return nil, fmt.Errorf("wallet service unavailable")
 	}
 	if domain == nil {
 		return nil, fmt.Errorf("domain is required")
@@ -2251,7 +2263,7 @@ func v1StaticScopePart(value string) string {
 
 func v1FindDomainWallet(ctx context.Context, deps V1APIDeps, domain *models.Domain, c fiber.Ctx) (*models.Wallet, error) {
 	if deps.WalletRepo == nil {
-		return nil, fmt.Errorf("wallet repository is not ready")
+		return nil, fmt.Errorf("wallet service unavailable")
 	}
 	walletIDRaw := strings.TrimSpace(c.Query("wallet_id"))
 	var wallet *models.Wallet
@@ -2282,7 +2294,7 @@ func v1FindDomainWallet(ctx context.Context, deps V1APIDeps, domain *models.Doma
 	}
 	if deps.Blockchains != nil {
 		if err := deps.WalletRepo.EnsureAllAddresses(ctx, wallet.ID, deps.Blockchains); err != nil {
-			return nil, err
+			return nil, errors.New("wallet address unavailable")
 		}
 		if refreshed, err := deps.WalletRepo.FindByID(ctx, wallet.ID); err == nil {
 			wallet = refreshed
@@ -2484,7 +2496,7 @@ func normalizePaymentLinkDefaultAsset(registry *asset.Registry, product *models.
 		return nil
 	}
 	if registry == nil {
-		return fmt.Errorf("asset registry is not configured")
+		return errors.New("selected asset is unavailable")
 	}
 	token := ""
 	if product.DefaultToken != nil {
@@ -2658,7 +2670,7 @@ func v1PayoutResponse(r models.WithdrawalRequest) fiber.Map {
 		"note":            r.Note,
 		"status":          r.Status,
 		"tx_hash":         r.TxHash,
-		"error":           r.Error,
+		"error":           transferStatusError(r.Error, r.Status, r.TxHash),
 		"reviewed_at":     reviewedAt,
 		"idempotency_key": r.IdempotencyKey,
 		"correlation_id":  r.CorrelationID,

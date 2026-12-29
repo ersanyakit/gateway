@@ -9,7 +9,7 @@ import (
 )
 
 func TestAPIRateLimitRepoAllowsUntilSharedLimit(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.APIRateLimitCounter{}); err != nil {
 		t.Fatalf("automigrate api rate counters: %v", err)
 	}

@@ -20,7 +20,7 @@ function initMerchantWorkspace() {
   initRecoverFundsBalance();
   initMerchantWithdrawalBalance();
   initMerchantChainVisibility();
-  initDashboardActiveTabScroll();
+  initPanelTree();
   initMerchantRescanFeedback();
 }
 
@@ -101,6 +101,7 @@ function initMerchantFastNavigation() {
     document.querySelectorAll('.admin-rich-menu[data-floating="true"]').forEach(function (menu) {
       menu.remove();
     });
+    current.querySelector('.panel-tree')?.disposeTree?.();
     current.replaceWith(incoming);
     if (parsed.title) document.title = parsed.title;
     if (pushHistory) {
@@ -916,28 +917,80 @@ function initMerchantProductsTabs() {
   });
 }
 
-function initDashboardActiveTabScroll() {
-  var activeTab = document.querySelector('.dash-tab[aria-current="page"], .dash-tab[aria-selected="true"]');
-  if (!activeTab) return;
-
-  var scroller = activeTab.closest('.merchant-dashboard-tab-scroll') || activeTab.closest('.overflow-x-auto') || activeTab.parentElement;
-  if (!scroller) return;
-
-  var isVertical = window.getComputedStyle(scroller).flexDirection === 'column';
-  var hasOverflow = isVertical
-    ? scroller.scrollHeight > scroller.clientHeight
-    : scroller.scrollWidth > scroller.clientWidth;
-  if (!hasOverflow) return;
-
-  window.requestAnimationFrame(function () {
-    if (isVertical) {
-      var top = activeTab.offsetTop - ((scroller.clientHeight - activeTab.offsetHeight) / 2);
-      scroller.scrollTo({ top: Math.max(0, top), behavior: 'auto' });
-      return;
-    }
-    var left = activeTab.offsetLeft - ((scroller.clientWidth - activeTab.offsetWidth) / 2);
-    scroller.scrollTo({ left: Math.max(0, left), behavior: 'auto' });
+function initPanelTree() {
+  const root = document.querySelector('.panel-tree');
+  if (!root || root.dataset.ready) return;
+  root.dataset.ready = 'true';
+  const toggle = root.querySelector('.tree-toggle');
+  const body = root.querySelector('.tree-body');
+  const search = root.querySelector('.tree-search');
+  const input = search.querySelector('input');
+  const empty = body.querySelector('.tree-empty');
+  const branches = Array.from(body.querySelectorAll('details'));
+  const links = Array.from(body.querySelectorAll('a'));
+  const current = body.querySelector('[aria-current="page"]');
+  const mobile = matchMedia(root.classList.contains('admin-tree') ? '(max-width:1023px)' : '(max-width:1100px)');
+  const normalize = text => text.toLocaleLowerCase('tr').normalize('NFD')
+    .replace(/ı/g, 'i').replace(/[\u0300-\u036f\s]/g, '');
+  const labels = links.map(link => {
+    const title = link.closest('details')?.querySelector('summary').textContent || '';
+    const name = link.querySelector('span:not(.merchant-nav-badge)').textContent;
+    return { link, text: normalize(title + name) };
   });
+
+  function revealCurrent() {
+    if (!current || !current.getClientRects().length) return;
+    const box = body.getBoundingClientRect();
+    const active = current.getBoundingClientRect();
+    const bottom = Math.max(box.top + active.height, Math.min(box.bottom, window.innerHeight - 8));
+    if (active.bottom > bottom) body.scrollTop += active.bottom - bottom + 6;
+    else if (active.top < box.top) body.scrollTop -= box.top - active.top + 6;
+  }
+
+  function filter() {
+    const query = normalize(input.value);
+    if (query && !root.hasAttribute('data-filtering')) {
+      branches.forEach(item => { item.dataset.expanded = String(item.open); });
+    }
+    root.toggleAttribute('data-filtering', Boolean(query));
+    for (const { link, text } of labels) link.hidden = !text.includes(query);
+    for (const item of branches) {
+      item.hidden = !item.querySelector('a:not([hidden])');
+      if (query) item.open = !item.hidden;
+      else if (item.dataset.expanded) item.open = item.dataset.expanded === 'true';
+    }
+    empty.hidden = links.some(link => !link.hidden);
+    body.scrollTop = 0;
+    if (!query) revealCurrent();
+  }
+
+  function display(open) {
+    toggle.hidden = !mobile.matches;
+    toggle.setAttribute('aria-expanded', String(open));
+    body.hidden = search.hidden = !open;
+    if (open && mobile.matches) root.scrollIntoView({ block: 'nearest' });
+    if (open && !input.value) revealCurrent();
+  }
+
+  if (current) toggle.querySelector('span').textContent = current.querySelector('span:not(.merchant-nav-badge)').textContent;
+  input.addEventListener('input', filter);
+  toggle.addEventListener('click', () => display(body.hidden));
+  root.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    if (input.value) {
+      event.preventDefault();
+      input.value = '';
+      filter();
+      input.focus();
+    } else if (mobile.matches) {
+      display(false);
+      toggle.focus();
+    }
+  });
+  const resizeTree = () => display(!mobile.matches);
+  mobile.addEventListener('change', resizeTree);
+  root.disposeTree = () => mobile.removeEventListener('change', resizeTree);
+  resizeTree();
 }
 
 function initMerchantWithdrawalBalance() {

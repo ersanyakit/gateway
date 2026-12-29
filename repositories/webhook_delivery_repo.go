@@ -627,7 +627,7 @@ func duplicateDelivery(tx *gorm.DB, now time.Time) clause.Expression {
 		Select("id").
 		Where(in("owner.status", webhookReplayActiveStatuses())).
 		Where(nonBlank("owner.event_id")).
-		Where(comparison{trimmed("owner.event_id"), " = ", trimmed("webhook_deliveries.event_id")}).
+		Where(comparison{trimmed("owner.event_id"), opEqual, trimmed("webhook_deliveries.event_id")}).
 		Where(clause.Or(
 			earlierDelivery("owner", "webhook_deliveries"),
 			clause.And(eq("owner.status", models.WebhookDeliveryStatusProcessing), gt("owner.next_retry_at", now)),
@@ -639,7 +639,7 @@ func priorDeliveryUnacknowledged(tx *gorm.DB) clause.Expression {
 	// Replays acknowledge their original event. Historical rows without event
 	// IDs are correlated by the root delivery ID instead.
 	root := func(table string) clause.Expression {
-		return scalarFunction{"COALESCE", []any{column(table + ".original_delivery_id"), column(table + ".id")}}
+		return scalarFunction{scalarCoalesce, []any{column(table + ".original_delivery_id"), column(table + ".id")}}
 	}
 	ack := aliasedTable(tx.Model(&models.WebhookDelivery{}), "webhook_deliveries", "ack").
 		Select("id").
@@ -651,7 +651,7 @@ func priorDeliveryUnacknowledged(tx *gorm.DB) clause.Expression {
 			clause.And(nonBlank("prior.event_id"), eq("ack.event_id", column("prior.event_id"))),
 			clause.And(
 				clause.Or(eq("prior.event_id", nil), clause.Not(nonBlank("prior.event_id"))),
-				comparison{root("ack"), " = ", root("prior")},
+				comparison{root("ack"), opEqual, root("prior")},
 			),
 		))
 	prior := aliasedTable(tx.Model(&models.WebhookDelivery{}), "webhook_deliveries", "prior").

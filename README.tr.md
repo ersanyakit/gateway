@@ -8,7 +8,7 @@ Proje sadece bir checkout sayfası değildir. Hosted checkout, static deposit ad
 
 Kapsadığı ana arama niyetleri: `crypto payment gateway`, `multi-chain payment gateway`, `cryptocurrency payment processor`, `wallet provider API`, `merchant crypto checkout`, `static deposit address`, `blockchain payment gateway`, `HMAC webhook payment API`, `Go payment gateway`, `PostgreSQL ledger reconciliation`.
 
-[Altı kripto ödeme sisteminin karşılaştırması ve Gateway bulguları](docs/audits/kripto-odeme-karsilastirmasi.md) · [Entegrasyon kılavuzu](docs/integration-guide.md) · [Veritabanı bakım adımları](docs/production-migration-discipline.md)
+[Altı kripto ödeme sisteminin karşılaştırması ve Gateway bulguları](docs/audits/kripto-odeme-karsilastirmasi.md) · [Entegrasyon kılavuzu](docs/integration-guide.md) · [Veritabanı bakım adımları](docs/production-migration-discipline.md) · [Özellikler ve sınırlar](docs/feature-coverage.tr.md) · [WooCommerce eklentisi](integrations/woocommerce/README.md)
 
 ## Bu sürüme geçiş
 
@@ -149,8 +149,8 @@ Geliştirici odaklı katkı ve genişletme notları [Geliştirici Rehberi](docs/
 
 ## Gereksinimler
 
-- Go `1.25.4`
-- PostgreSQL
+- Go `1.25.4+`
+- SQLite için yazılabilir yerel bir dizin veya mevcut bir PostgreSQL sunucusu
 - Node.js ve npm (Tailwind CSS çıktısını üretmek için)
 - Git submodule desteği ve Trust Wallet Core kaynak kodu
 - Trust Wallet Core native library build'i (CGo, clang/cmake ve `scripts/build_wallet_core.sh`)
@@ -218,7 +218,8 @@ cp .env.sample .env
 Lokal minimum `.env` örneği:
 
 ```env
-DATABASE_URL="host=127.0.0.1 port=5432 user=postgres password=postgres dbname=gateway sslmode=disable"
+DATABASE_DRIVER=sqlite
+DATABASE_URL=sqlite:///tam/dizin/yolu/gateway-dev.db
 PORT=":3001"
 APP_ENV=development
 GATEWAY_LOG_FORMAT=text
@@ -248,6 +249,8 @@ TRON_TESTNET_HTTP_ENDPOINTS=https://nile.trongrid.io
 TRON_TESTNET_GRPC_ENDPOINTS=grpc.nile.trongrid.io:50051
 TRON_TESTNET_SWEEP_ADDRESS=
 ```
+
+SQLite örneğinde web kökünün dışında, mevcut ve yalnızca yetkili kullanıcıların erişebildiği bir dizinin tam yolunu kullanın. Yerel dosyaya tek süreç yazsın. Standart derleme, PostgreSQL bağlantı adreslerini ve anahtar-değer biçimli bağlantı dizelerini de kabul eder. Mevcut sunucunuzda `DATABASE_URL` değerini koruyup `DATABASE_DRIVER` ayarını kaldırın veya `postgres` yapın. Sürücüyü değiştirmek verilerinizi yeni veritabanına taşımaz.
 
 Veritabanını migrate edin:
 
@@ -309,7 +312,8 @@ Zorunlu veya kritik değişkenler:
 
 | Değişken | Açıklama |
 | --- | --- |
-| `DATABASE_URL` | PostgreSQL bağlantı adresi. URL veya `key=value` DSN formatı kullanılabilir. Uygulama bu değer olmadan başlamaz. |
+| `DATABASE_DRIVER` | İsteğe bağlı. Yerel dosya için `sqlite`, sunucu için `postgres` veya `postgresql` kullanın. Boş bırakılırsa sürücü bağlantı adresinden seçilir. |
+| `DATABASE_URL` | Zorunlu. `sqlite:///tam/dizin/yolu/gateway-dev.db`, PostgreSQL URL’si veya PostgreSQL için `anahtar=değer` biçiminde bağlantı dizesi kullanın. |
 | `PORT` | Fiber listen adresi. Örnek: `:3001`. |
 | `APP_ENV` | Çalışma ortamı. `production` değerinde bazı güvenlik kontrolleri sıkılaşır. Lokal geliştirme için `development` kullanılabilir. |
 | `ALLOW_PRIVATE_WEBHOOK_URLS` | Lokal geliştirmede `localhost`, `127.0.0.1` veya özel ağ IP'lerine webhook göndermeye izin verir. `APP_ENV=production` iken dikkate alınmaz. |
@@ -438,6 +442,9 @@ Gas, fee, sweep ve prefund ayarları:
 Ana web ekranları:
 
 - `/` - Merchant portal ana sayfası
+- `/products/plugins` ve `/downloads/gateway-crypto.zip` – WooCommerce kurulumu ve eklenti paketi
+- `/help/guides` ve `/help/status` – kurulum rehberleri ve ödeme takibi
+- `/help/contact` ve `/admin/support` – iletişim formu ve yönetici destek kutusu
 - `/merchant/login` - Merchant portal login
 - `/merchant/register` - Merchant kayıt
 - `/merchant/dashboard` - Merchant dashboard
@@ -662,6 +669,8 @@ Development ortamında migration işlemi `services/database/database.go` içinde
 - `merchants`
 - `transactions`
 - `ledger_entries`
+- `transaction_locks`
+- `support_requests`
 - `wallets`
 - `products`
 - `payment_sessions`
@@ -678,7 +687,9 @@ Development ortamında migration işlemi `services/database/database.go` içinde
 - `wallet_address_lookups`
 - `admins`
 
-Migration başında PostgreSQL `uuid-ossp` extension'ı etkinleştirilir. `APP_ENV=production` iken startup `AutoMigrate` varsayılan olarak kapalıdır; uygulama yalnızca beklenen schema kolonlarını doğrular. Production schema değişiklikleri `services/dbmigrations` içindeki versioned GORM artifact registry ile, bakım penceresinde ve startup path'inden ayrı uygulanmalıdır. Ayrıntı: `docs/production-migration-discipline.md`.
+Gateway yeni UUID’leri Go içinde üretir. GORM sürücüsü PostgreSQL’deki mevcut JSON depolama biçimini korur. Yerel SQLite sürücüsü bağlantı havuzu başına tek bağlantı açar. `sqliteonly` derleme etiketi sunucu sürücüsünü dışarıda bırakır. Yerel test için `TEST_DATABASE_URL` tanımlamadan `go test -tags sqliteonly ./...` çalıştırabilirsiniz.
+
+Üretimde başlangıçta varsayılan olarak `VerifySchema` çalışır. Geçişten önce yedek alın, bir kopyada prova yapın ve **tüm yazıcıları durdurun**. Eski ve yeni sürümler kilitleri farklı biçimde yönetir. Gateway içindeki defter kayıtlarını GORM geri çağrıları korur. Doğrudan veritabanına yazma izinlerini kısıtlayın ve önceden kurulmuş defter tetikleyicilerini ayrıca doğrulayın. Trafiği açmadan önce [geçiş ve bakiye kontrol listesini](docs/production-migration-discipline.md) tamamlayın.
 
 ## Worker'lar
 

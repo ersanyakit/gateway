@@ -10,7 +10,7 @@ import (
 )
 
 func TestProviderHealthRepoUpsertLatestReplacesProviderSnapshot(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.ProviderHealthSnapshot{}); err != nil {
 		t.Fatalf("automigrate provider health: %v", err)
 	}
@@ -69,7 +69,7 @@ func TestProviderHealthRepoUpsertLatestReplacesProviderSnapshot(t *testing.T) {
 }
 
 func TestProviderHealthRepoShortHashFallbackLabelAndInitialFailure(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.ProviderHealthSnapshot{}); err != nil {
 		t.Fatalf("automigrate provider health: %v", err)
 	}
@@ -100,7 +100,7 @@ func TestProviderHealthRepoShortHashFallbackLabelAndInitialFailure(t *testing.T)
 }
 
 func TestProviderHealthRepoCountsReachableUnhealthySnapshots(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.ProviderHealthSnapshot{}); err != nil {
 		t.Fatalf("automigrate provider health: %v", err)
 	}
@@ -151,7 +151,7 @@ func TestProviderHealthRepoCountsReachableUnhealthySnapshots(t *testing.T) {
 }
 
 func TestProviderHealthIgnoresOutOfOrderProbe(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.ProviderHealthSnapshot{}); err != nil {
 		t.Fatal(err)
 	}

@@ -11,7 +11,7 @@ import (
 var ErrActivityLogAppendOnly = errors.New("activity log is append-only")
 
 type ActivityLog struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	MerchantID *uuid.UUID `gorm:"type:uuid;index" json:"merchant_id,omitempty"`
 	Merchant   *Merchant  `gorm:"constraint:OnDelete:SET NULL;" json:"merchant,omitempty"`

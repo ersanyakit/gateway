@@ -13,14 +13,74 @@
   <span>Gateway Merchant Console</span>
   <span>Oturum etkin</span>
 </footer>
+{{else if eq .Active "home"}}
+{{$lang := or .Language "tr"}}
+{{$tr := eq $lang "tr"}}
+{{$path := or .PagePath "/"}}
+{{$sub := ne $path "/"}}
+<footer class="landing-footer">
+  <div class="home-container">
+    <div class="footer-grid">
+      <div class="footer-brand">
+        {{template "dealer/partials/brand" .}}
+        <p>{{if $tr}}Ödeme linkleri ve API ile kripto ödemelerinizi tek panelden takip edin.{{else}}Track crypto payments from payment links and API integrations in one dashboard.{{end}}</p>
+        <a class="footer-account" {{if .HasSession}}href="{{.DashboardURL}}"{{else}}href="{{.LoginURL}}" data-auth="login"{{end}}>
+          {{if .HasSession}}{{if $tr}}İşletme paneli{{else}}Merchant dashboard{{end}}{{else}}{{if $tr}}İşletme girişi{{else}}Merchant login{{end}}{{end}}
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
+        </a>
+      </div>
+      <nav aria-labelledby="footer-products">
+        <h2 id="footer-products">{{if $tr}}Ürünler{{else}}Products{{end}}</h2>
+        <a href="/products/payment-links?lang={{$lang}}">{{if $tr}}Ödeme linkleri{{else}}Payment links{{end}}</a>
+        <a href="/products/invoices?lang={{$lang}}">{{if $tr}}Faturalar{{else}}Invoices{{end}}</a>
+        <a href="/products/payment-button?lang={{$lang}}">{{if $tr}}Ödeme butonu{{else}}Payment button{{end}}</a>
+        <a href="/currencies?lang={{$lang}}">{{if $tr}}Kripto paralar{{else}}Currencies{{end}}</a>
+        <a href="/pricing?lang={{$lang}}">{{if $tr}}Fiyatlar{{else}}Pricing{{end}}</a>
+      </nav>
+      <nav aria-labelledby="footer-solutions">
+        <h2 id="footer-solutions">{{if $tr}}Çözümler{{else}}Solutions{{end}}</h2>
+        <a href="/solutions/ecommerce?lang={{$lang}}">{{if $tr}}E-ticaret{{else}}E-commerce{{end}}</a>
+        <a href="/solutions/marketplaces?lang={{$lang}}">{{if $tr}}Pazar yerleri{{else}}Marketplaces{{end}}</a>
+        <a href="/funds/mass-payouts?lang={{$lang}}">{{if $tr}}Toplu ödemeler{{else}}Mass payouts{{end}}</a>
+        <a href="/affiliate?lang={{$lang}}">{{if $tr}}Satış ortaklığı{{else}}Affiliate program{{end}}</a>
+        <a href="/solutions?lang={{$lang}}">{{if $tr}}Tüm çözümler{{else}}All solutions{{end}}</a>
+      </nav>
+      <nav aria-labelledby="footer-developers">
+        <h2 id="footer-developers">{{if $tr}}Geliştiriciler{{else}}Developers{{end}}</h2>
+        <a href="/products/api?lang={{$lang}}">{{if $tr}}Ödeme API’si{{else}}Payments API{{end}}</a>
+        <a href="/swagger/index.html?lang={{$lang}}">{{if $tr}}API belgeleri{{else}}API docs{{end}}</a>
+        <a href="{{if $sub}}/?lang={{$lang}}{{end}}#entegrasyon">{{if $tr}}Entegrasyonlar{{else}}Integrations{{end}}</a>
+        <a href="/products/plugins?lang={{$lang}}">{{if $tr}}Eklentiler{{else}}Plugins{{end}}</a>
+        <a href="/help/status?lang={{$lang}}">{{if $tr}}Ödeme takibi{{else}}Payment status{{end}}</a>
+      </nav>
+      <nav aria-labelledby="footer-resources">
+        <h2 id="footer-resources">{{if $tr}}Kaynaklar{{else}}Resources{{end}}</h2>
+        <a href="/blog?lang={{$lang}}">Blog</a>
+        <a href="/help/guides?lang={{$lang}}">{{if $tr}}Rehberler{{else}}Guides{{end}}</a>
+        <a href="{{if $sub}}/?lang={{$lang}}{{end}}#sss">{{if $tr}}Sıkça sorulan sorular{{else}}FAQ{{end}}</a>
+        <a href="/help/support?lang={{$lang}}">{{if $tr}}Destek merkezi{{else}}Support center{{end}}</a>
+        <a href="/help/contact?lang={{$lang}}">{{if $tr}}İletişim{{else}}Contact us{{end}}</a>
+      </nav>
+    </div>
+    <div class="footer-base">
+      <span>© Gateway</span>
+      {{if .HasSession}}<a href="{{.LogoutURL}}">{{if $tr}}Çıkış{{else}}Log out{{end}}</a>{{end}}
+      <nav aria-label="{{if $tr}}Dil seçimi{{else}}Language{{end}}">
+        <a href="{{$path}}?lang=tr" hreflang="tr" lang="tr" {{if $tr}}aria-current="true"{{end}}><img src="/static/icons/flags/tr.svg" width="18" height="18" alt="">Türkçe</a>
+        <a href="{{$path}}?lang=en" hreflang="en" lang="en" {{if not $tr}}aria-current="true"{{end}}><img src="/static/icons/flags/gb.svg" width="18" height="18" alt="">English</a>
+      </nav>
+    </div>
+  </div>
+</footer>
 {{else}}
-{{$en := and (eq .Active "home") (eq .Language "en")}}
 <footer>
   <div class="portal-footer-inner">
-    <span>Gateway {{if $en}}Merchant Portal{{else}}Üye İşyeri Portalı{{end}}</span>
+    <span>Gateway Üye İşyeri Portalı</span>
     <div class="portal-footer-links">
-      <a href="/swagger/index.html">{{if $en}}API docs{{else}}API belgeleri{{end}}</a>
-      <a href="{{.LoginURL}}">{{if $en}}Log in{{else}}Giriş{{end}}</a>
+      <a href="/?lang=tr#entegrasyon">Entegrasyonlar</a>
+      <a href="/?lang=tr#sss">SSS</a>
+      <a href="/swagger/index.html">API belgeleri</a>
+      <a href="{{.LoginURL}}" data-auth="login">Giriş yap</a>
     </div>
   </div>
 </footer>

@@ -1,0 +1,4 @@
+{{$tr := ne .Language "en"}}
+<a class="landing-brand" href="/?lang={{if $tr}}tr{{else}}en{{end}}" aria-label="{{if $tr}}Gateway ana sayfa{{else}}Gateway home{{end}}">
+  <img src="/assets/illustrations/gateway.avif" width="600" height="200" alt="Gateway">
+</a>

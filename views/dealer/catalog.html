@@ -1,0 +1,97 @@
+{{$tr := eq .Language "tr"}}
+<div class="home-shell catalog">
+  <section class="catalog-intro" aria-labelledby="catalog-title">
+    <div class="catalog-copy">
+      <div class="catalog-crumb"><a href="/?lang={{.Language}}">{{if $tr}}Ana sayfa{{else}}Home{{end}}</a><span aria-hidden="true">/</span>{{.Group}}</div>
+      <h1 id="catalog-title">{{.Title}}</h1>
+      <p>{{.Summary}}</p>
+      <div class="home-actions">
+        {{if .Tool}}
+          <a class="home-button home-button-primary" href="#catalog-tool">{{if eq .PagePath "/pricing"}}{{if $tr}}Hesapla{{else}}Calculate{{end}}{{else if eq .PagePath "/help/status"}}{{if $tr}}Ödemeyi kontrol et{{else}}Check payment{{end}}{{else if eq .PagePath "/products/pos"}}{{if $tr}}QR oluştur{{else}}Create QR code{{end}}{{else if eq .PagePath "/products/subscriptions"}}{{if $tr}}Hatırlatıcı oluştur{{else}}Set reminder{{end}}{{else}}{{if $tr}}Kodu oluştur{{else}}Generate code{{end}}{{end}}</a>
+        {{else if eq .PagePath "/products/plugins"}}
+          <a class="home-button home-button-primary" download href="/downloads/gateway-crypto.zip">{{if $tr}}WooCommerce eklentisini indir{{else}}Download WooCommerce plugin{{end}} ↓</a>
+        {{else if eq .PagePath "/products/api"}}
+          <a class="home-button home-button-primary" href="/docs/integration-guide.md">{{if $tr}}Entegrasyon rehberi{{else}}Integration guide{{end}}</a>
+        {{else if .Topic}}
+          <a class="home-button home-button-primary" href="#request-form">{{if $tr}}Talep oluştur{{else}}Submit a request{{end}}</a>
+        {{else if .Coins}}
+          <a class="home-button home-button-primary" href="#coins">{{if $tr}}Ağları karşılaştır{{else}}Compare networks{{end}}</a>
+        {{else if not .Steps}}
+          <a class="home-button home-button-primary" href="#related">{{if $tr}}Keşfet{{else}}Explore{{end}} ↓</a>
+        {{else if or (eq .PagePath "/products/fiat") (eq .PagePath "/funds/off-ramp") (eq .PagePath "/funds/partner-payouts")}}
+          <a class="home-button home-button-primary" href="/help/contact?lang={{.Language}}">{{if $tr}}Bize ulaşın{{else}}Contact us{{end}}</a>
+        {{else}}
+          <a class="home-button home-button-primary" {{if .HasSession}}href="{{if or (eq .PagePath "/products/payment-links") (eq .PagePath "/products/invoices")}}{{.ProductsLinksURL}}{{else}}{{.DashboardURL}}{{end}}"{{else}}href="{{.LoginURL}}" data-auth="login"{{end}}>{{if .HasSession}}{{if $tr}}Panele git{{else}}Dashboard{{end}}{{else}}{{if $tr}}Giriş yap{{else}}Log in{{end}}{{end}}</a>
+        {{end}}
+        {{if or (eq .PagePath "/products/plugins") (eq .PagePath "/products/api") (eq .PagePath "/help/guides")}}
+          <a class="home-button" href="/swagger/index.html">{{if $tr}}API belgeleri{{else}}API docs{{end}}</a>
+        {{else if .Steps}}
+          <a class="home-button" href="#steps">{{if $tr}}Ayrıntılar{{else}}Details{{end}} ↓</a>
+        {{end}}
+      </div>
+    </div>
+    <img class="catalog-hero" src="/assets/illustrations/{{.Illustration}}.avif" width="840" height="560" fetchpriority="high" alt="">
+  </section>
+
+  {{if .Tool}}{{template "dealer/partials/catalog_tool" .}}{{end}}
+
+  {{if .Coins}}
+  <section id="coins" class="catalog-coins">
+    <h2>{{if $tr}}Varlıklar ve ağlar{{else}}Assets and networks{{end}}</h2>
+    <ul>
+      {{range .Coins}}
+      <li id="asset-{{.Symbol}}">
+        <img width="38" height="38" src="{{.Logo}}" alt="" loading="lazy">
+        <div><strong>{{.Symbol}}</strong> <span>{{.Name}}</span></div>
+        <div class="network-tags">{{range .Networks}}<span>{{.}}</span>{{end}}</div>
+      </li>
+      {{end}}
+    </ul>
+  </section>
+  {{end}}
+
+  {{if .Topic}}
+  <section class="catalog-inquiry" id="request-form">
+    <div>
+      <h2>{{if $tr}}Talep formu{{else}}Request form{{end}}</h2>
+      <p>{{if $tr}}Sipariş numaranızı paylaşabilirsiniz. Parola, özel anahtar, kurtarma kelimeleri veya API sırrı göndermeyin.{{else}}You can include an order number. Never share passwords, private keys, recovery phrases or API secrets.{{end}}</p>
+    </div>
+    <form method="post" action="/help/contact">
+      {{if eq .Notice "sent"}}<p role="status">{{if $tr}}Talebiniz kaydedildi.{{else}}Your request was recorded.{{end}}</p>
+      {{else if eq .Notice "invalid"}}<p role="alert">{{if $tr}}E-posta adresini kontrol edin ve gizli bilgi içermeyen bir açıklama girin.{{else}}Check your email address and remove sensitive information from the message.{{end}}</p>
+      {{else if eq .Notice "offline"}}<p role="alert">{{if $tr}}Talebiniz kaydedilemedi. Lütfen daha sonra tekrar deneyin.{{else}}We could not save your request. Please try again later.{{end}}</p>{{end}}
+      <input type="hidden" name="lang" value="{{.Language}}">
+      <label>{{if $tr}}E-posta{{else}}Email{{end}}<input name="email" autocomplete="email" type="email" maxlength="254" required></label>
+      <label>{{if $tr}}Konu{{else}}Topic{{end}}
+        <select name="topic">
+          <option value="support">{{if $tr}}Teknik destek{{else}}Technical support{{end}}</option>
+          <option value="sales">{{if $tr}}Satış{{else}}Sales{{end}}</option>
+          <option value="listing" {{if eq .Topic "listing"}}selected{{end}}>{{if $tr}}Token listeleme{{else}}Token listing{{end}}</option>
+          <option value="affiliate" {{if eq .Topic "affiliate"}}selected{{end}}>{{if $tr}}İş ortaklığı{{else}}Partnership{{end}}</option>
+        </select>
+      </label>
+      <label>{{if $tr}}Mesajınız{{else}}Message{{end}}<textarea rows="4" name="message" minlength="10" maxlength="3000" required></textarea></label>
+      <button class="home-button home-button-primary" type="submit">{{if $tr}}Talebi gönder{{else}}Submit request{{end}}</button>
+    </form>
+  </section>
+  {{end}}
+
+  {{if .Steps}}
+  <section class="catalog-process" id="steps">
+    <h2>{{.Action}}</h2>
+    <ol>{{range .Steps}}<li>{{.}}</li>{{end}}</ol>
+  </section>
+  {{end}}
+
+  {{if .Cards}}
+  <section class="catalog-related" id="related" aria-labelledby="related-title">
+    <h2 id="related-title">{{if not .Steps}}{{.Action}}{{else if $tr}}İlgili sayfalar{{else}}Explore more{{end}}</h2>
+    <div>
+      {{range .Cards}}
+      <a href="{{.Path}}?lang={{$.Language}}"><img src="/assets/illustrations/{{.Illustration}}.avif" width="52" height="52" loading="lazy" alt=""><span>{{.Title}}</span><span aria-hidden="true">→</span></a>
+      {{end}}
+    </div>
+  </section>
+  {{end}}
+</div>
+{{if not .HasSession}}{{template "dealer/partials/auth_dialog" .}}{{end}}

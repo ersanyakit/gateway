@@ -23,7 +23,7 @@ const (
 )
 
 type ChainFact struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	EventID string            `gorm:"size:256;not null;uniqueIndex:ux_chain_facts_event_id" json:"event_id"`
 	ChainID constants.ChainID `gorm:"type:bigint;not null;index" json:"chain_id"`
@@ -52,7 +52,7 @@ type ChainFact struct {
 	SupersededByEventID   string     `gorm:"size:256;index" json:"superseded_by_event_id,omitempty"`
 	CorrectionReason      string     `gorm:"size:256" json:"correction_reason,omitempty"`
 	SourceEventType       string     `gorm:"size:80;not null;index" json:"source_event_type"`
-	RawMetadataJSON       string     `gorm:"type:jsonb" json:"raw_metadata_json,omitempty"`
+	RawMetadataJSON       string     `gorm:"type:json" json:"raw_metadata_json,omitempty"`
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`

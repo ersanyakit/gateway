@@ -15,7 +15,7 @@ const (
 )
 
 type ProviderHealthSnapshot struct {
-	ID                  uuid.UUID         `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID                  uuid.UUID         `gorm:"type:uuid;primaryKey" json:"id"`
 	ChainID             constants.ChainID `gorm:"type:bigint;not null;uniqueIndex:ux_provider_health_chain_provider;index" json:"chain_id"`
 	ChainName           string            `gorm:"size:64;not null;index" json:"chain_name"`
 	ProviderLabel       string            `gorm:"size:128;not null" json:"provider_label"`

@@ -28,7 +28,7 @@ const (
 )
 
 type Domain struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey"`
 
 	MerchantID uuid.UUID `gorm:"type:uuid;not null;index"`
 	Merchant   Merchant  `gorm:"constraint:OnDelete:CASCADE;"`
@@ -98,7 +98,7 @@ func DefaultDomainAPIScopesCSV() string {
 }
 
 type APIRateLimitCounter struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	KeyHash string    `gorm:"size:96;not null;uniqueIndex" json:"key_hash"`
 	Count   int       `gorm:"not null;default:0" json:"count"`
@@ -109,7 +109,7 @@ type APIRateLimitCounter struct {
 }
 
 type APISignedRequestReplay struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	ReplayKey string    `gorm:"size:96;not null;uniqueIndex:ux_api_signed_request_replays_key" json:"replay_key"`
 	DomainID  uuid.UUID `gorm:"type:uuid;not null;index" json:"domain_id"`

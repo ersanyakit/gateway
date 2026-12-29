@@ -606,7 +606,7 @@ func sweepRecoveryTimesEqual(left, right time.Time) bool {
 	if delta < 0 {
 		delta = -delta
 	}
-	// PostgreSQL timestamps have microsecond precision while callers commonly
+	// Persisted timestamps may have microsecond precision while callers commonly
 	// retain nanoseconds. Treat the same persisted retry instant as idempotent.
 	return delta < time.Microsecond
 }
@@ -666,6 +666,7 @@ func missingFinalizedSweeps(db *gorm.DB) *gorm.DB {
 	existing := db.Model(&models.SweepJob{}).Select("id").
 		Where(eq("transaction_unique_hash", column("transactions.unique_hash")))
 	return confirmedDeposits(db).
+		Where(ne("amount", "0")).
 		Where(ne("merchant_id", nil)).
 		Where(ne("finalized_at", nil)).
 		Where(existsQuery(userWallet)).
@@ -673,10 +674,44 @@ func missingFinalizedSweeps(db *gorm.DB) *gorm.DB {
 }
 
 func (r *SweepJobRepo) CountMissingFinalizedTransactions(ctx context.Context) (int64, error) {
+	rows, err := missingFinalizedSweeps(r.db.WithContext(ctx)).Select("amount").Rows()
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
 	var total int64
-	err := missingFinalizedSweeps(r.db.WithContext(ctx)).
-		Count(&total).Error
-	return total, err
+	for rows.Next() {
+		var amount string
+		if err := rows.Scan(&amount); err != nil {
+			return 0, err
+		}
+		if positiveRawAmount(amount) {
+			total++
+		}
+	}
+	return total, rows.Err()
+}
+
+// Validate before applying the batch limit. A malformed historical amount
+// must not prevent later valid deposits from reaching the scheduler.
+func pendingSweepTransactions(db *gorm.DB, limit int) ([]models.Transaction, error) {
+	rows, err := missingFinalizedSweeps(db).
+		Order(asc("finalized_at")).Order(asc("created_at")).Order(asc("id")).Rows()
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var txs []models.Transaction
+	for len(txs) < limit && rows.Next() {
+		var tx models.Transaction
+		if err := db.ScanRows(rows, &tx); err != nil {
+			return nil, err
+		}
+		if positiveRawAmount(tx.Amount) {
+			txs = append(txs, tx)
+		}
+	}
+	return txs, rows.Err()
 }
 
 func (r *SweepJobRepo) ListPage(ctx context.Context, page, limit int, status string) ([]models.SweepJob, int64, error) {
@@ -707,11 +742,8 @@ func (r *SweepJobRepo) EnqueueMissingFinalizedTransactions(ctx context.Context, 
 	if limit <= 0 || limit > 1000 {
 		limit = 500
 	}
-	var txs []models.Transaction
-	if err := missingFinalizedSweeps(r.db.WithContext(ctx)).
-		Order(asc("finalized_at")).Order(asc("created_at")).Order(asc("id")).
-		Limit(limit).
-		Find(&txs).Error; err != nil {
+	txs, err := pendingSweepTransactions(r.db.WithContext(ctx), limit)
+	if err != nil {
 		return nil, err
 	}
 	created := make([]models.SweepJob, 0, len(txs))

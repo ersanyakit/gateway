@@ -2,7 +2,6 @@ package repositories
 
 import (
 	"errors"
-	"os"
 	"testing"
 
 	"core/models"
@@ -13,7 +12,7 @@ import (
 )
 
 func TestMerchantLookupByIDHonorsDeactivationAndDeletion(t *testing.T) {
-	db := testdb.Open(t, os.Getenv("TEST_DATABASE_URL"))
+	db := testdb.Open(t)
 	if err := db.AutoMigrate(&models.Merchant{}); err != nil {
 		t.Fatal(err)
 	}

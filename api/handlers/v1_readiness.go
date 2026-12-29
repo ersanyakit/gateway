@@ -58,7 +58,7 @@ func (*v1TronEmptyMessage) ProtoMessage()  {}
 func HandleV1CommonReadiness(deps V1APIDeps) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		if deps.DomainRepo == nil {
-			return v1Err(c, fiber.StatusServiceUnavailable, "domain repository is not configured")
+			return v1Err(c, fiber.StatusServiceUnavailable, "readiness check unavailable")
 		}
 		if _, err := v1ResolveDomain(c, deps.DomainRepo); err != nil {
 			return v1Err(c, fiber.StatusUnauthorized, err.Error())
@@ -79,10 +79,25 @@ func HandleV1CommonReadiness(deps V1APIDeps) fiber.Handler {
 			"data": types.V1ReadinessData{
 				Ready:     ready,
 				Timestamp: time.Now().UTC().Format(time.RFC3339),
-				Checks:    checks,
+				Checks:    v1PublicReadinessChecks(checks),
 			},
 		})
 	}
+}
+
+// The operator dashboard also consumes these checks. Keep its diagnostics
+// separate from merchant responses, including on successful checks where
+// details may contain selected provider names and configuration values.
+func v1PublicReadinessChecks(checks []types.V1ReadinessCheck) []types.V1ReadinessCheck {
+	public := make([]types.V1ReadinessCheck, len(checks))
+	for i, check := range checks {
+		public[i] = types.V1ReadinessCheck{Name: check.Name, OK: check.OK, Details: "ready"}
+		if !check.OK {
+			public[i].Details = "not ready"
+			public[i].Error = "readiness check failed"
+		}
+	}
+	return public
 }
 
 func v1RunReadinessChecks(ctx context.Context, deps V1APIDeps) []types.V1ReadinessCheck {

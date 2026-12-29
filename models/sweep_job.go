@@ -42,7 +42,7 @@ const (
 )
 
 type SweepJob struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	TransactionUniqueHash string            `gorm:"size:256;not null;uniqueIndex" json:"transaction_unique_hash"`
 	TransactionHash       string            `gorm:"size:128;index" json:"transaction_hash"`

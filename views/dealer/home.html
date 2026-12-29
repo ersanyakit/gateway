@@ -1,113 +1,111 @@
 {{$tr := eq .Language "tr"}}
 <div class="home-shell" lang="{{if $tr}}tr{{else}}en{{end}}">
   <section class="home-hero" aria-labelledby="homeTitle">
-    <div class="home-hero-copy">
-      <p class="home-product-name">Gateway Checkout</p>
-      <h1 id="homeTitle">{{if $tr}}Tek linkle <span>kripto ödeme</span> alın.{{else}}Crypto payments that settle cleanly.{{end}}</h1>
-      <p class="home-lead">{{if $tr}}Ödeme linkini paylaşın. Müşteriniz kendi cüzdanıyla ödesin, siz siparişin durumunu panelden takip edin.{{else}}Share a payment link. Customers pay from their own wallet and you track each order in your dashboard.{{end}}</p>
-      <div class="home-actions">
-        <a class="home-button home-button-primary" href="{{if .HasSession}}{{.DashboardURL}}{{else}}{{.RegisterURL}}{{end}}">
+    <img class="home-hero-art" src="/assets/illustrations/crypto-checkout.avif" width="1536" height="1024" fetchpriority="high" alt="{{if $tr}}Sahildeki pastanede bir müşteri telefonundan Bitcoin ile ödeme yapıyor.{{else}}A customer pays with Bitcoin on her phone at a waterfront bakery.{{end}}">
+    <div class="hero-inner">
+      <div class="home-hero-copy">
+        <p class="home-product-name">
+          <img src="/assets/illustrations/payment-link.avif" width="24" height="24" alt="">
+          {{if $tr}}İşletmeler için kripto ödeme{{else}}Crypto checkout for businesses{{end}}
+        </p>
+        <h1 id="homeTitle">{{if $tr}}Tek linkle<br><span>kripto ödeme alın.</span>{{else}}One link for<br><span>crypto payments.</span>{{end}}</h1>
+        <p class="home-lead">{{if $tr}}Linki paylaşın veya mağazanıza ekleyin.<br>Müşteriniz ödesin, siz panelden takip edin.{{else}}Share a link or add it to your store.<br>Track payments in your dashboard.{{end}}</p>
+        <a class="home-button home-button-primary" {{if .HasSession}}href="{{.DashboardURL}}"{{else}}href="{{.RegisterURL}}" data-auth="register"{{end}}>
           {{if .HasSession}}{{if $tr}}Panele git{{else}}Dashboard{{end}}{{else}}{{if $tr}}Ödeme linki oluştur{{else}}Create payment link{{end}}{{end}}
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
         </a>
-        <a class="home-button" href="#how">{{if $tr}}Nasıl çalışır?{{else}}How it works{{end}}</a>
+        <button type="button" class="hero-more" data-demo-open aria-haspopup="dialog" hidden>
+          <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 6.5 14 10l-6 3.5Z" fill="currentColor"/></svg>
+          {{if $tr}}Para göndermeden demoyu dene{{else}}Try the demo without sending funds{{end}}
+        </button>
       </div>
     </div>
-    <img class="home-hero-art" src="/assets/illustrations/crypto-checkout.avif" width="1536" height="1024" fetchpriority="high"
-         alt="{{if $tr}}Müşteri telefondan Bitcoin gönderiyor, satıcının kasası onay fişi veriyor.{{else}}A customer pays in Bitcoin from a phone and the merchant gets a receipt.{{end}}">
-  </section>
-
-  <section id="how" aria-labelledby="homeStepsTitle" class="home-flow">
-    <h2 id="homeStepsTitle">{{if $tr}}Ödeme linkinden onaya{{else}}From payment link to confirmation{{end}}</h2>
-    <ol class="home-steps">
-      <li>
-        <img src="/assets/illustrations/payment-link.avif" width="306" height="320" alt="">
-        <h3>{{if $tr}}Linki paylaşın{{else}}Share a link{{end}}</h3>
-        <p>{{if $tr}}Ürün veya fatura tutarını girin. Bağışlarda tutarı ödeyen seçebilir.{{else}}Set the amount for an order or invoice. For donations, let the donor choose.{{end}}</p>
-      </li>
-      <li>
-        <img src="/assets/illustrations/wallet.avif" width="275" height="320" alt="">
-        <h3>{{if $tr}}Müşteriniz ödesin{{else}}Get paid{{end}}</h3>
-        <p>{{if $tr}}Müşteriniz varlığı ve ağı seçip cüzdanından ödeme yapar.{{else}}Your customer picks an asset and network, then pays from their wallet.{{end}}</p>
-      </li>
-      <li>
-        <img src="/assets/illustrations/confirmations.avif" width="320" height="270" alt="">
-        <h3>{{if $tr}}Onayları izleyin{{else}}Track confirmations{{end}}</h3>
-        <p>{{if $tr}}Gerekli ağ onayları tamamlanana kadar işlem beklemede görünür.{{else}}The payment stays pending until the network confirms it.{{end}}</p>
-      </li>
-      <li>
-        <img src="/assets/illustrations/webhook.avif" width="320" height="216" alt="">
-        <h3>{{if $tr}}Bildirim alın{{else}}Receive an update{{end}}</h3>
-        <p>{{if $tr}}Gateway, ödeme sonucunu imzalı bir webhook ile sisteminize iletir.{{else}}Gateway delivers the result to your system in a signed webhook.{{end}}</p>
-      </li>
-    </ol>
-  </section>
-
-  <section class="home-story home-scan" aria-labelledby="homeCheckoutTitle">
-    <img src="/assets/illustrations/scan.avif" width="627" height="627" loading="lazy" alt="">
-    <div class="home-story-copy">
-      <h2 id="homeCheckoutTitle">{{if $tr}}QR kodla cüzdandan ödeme{{else}}Scan to pay from a wallet{{end}}</h2>
-      <p>{{if $tr}}Müşteriniz ödeme sayfasında tutarı, ağı ve kalan süreyi görür. Başka bir cihazdan QR kodu okutabilir veya aynı telefonda adresi kopyalayabilir.{{else}}Your checkout page shows the exact amount, network and time left. Customers can scan the QR code on another device or copy the address on the same phone.{{end}}</p>
-      <a class="home-button" href="{{if .HasSession}}{{.DashboardURL}}{{else}}{{.LoginURL}}{{end}}">{{if $tr}}Üye işyeri paneli{{else}}Merchant dashboard{{end}}</a>
+    <div class="hero-bottom">
+      <a href="#how">{{if $tr}}Nasıl çalışır?{{else}}How it works{{end}}<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v16m-6-6 6 6 6-6"/></svg></a>
+      <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="2.8"/></svg>{{if $tr}}İstanbul · Türkiye{{else}}Istanbul · Türkiye{{end}}</span>
     </div>
   </section>
 
-  <section class="home-story home-networks" aria-labelledby="homeAssetsTitle">
+  <nav class="home-explore" aria-label="{{if $tr}}Ödeme adımları{{else}}Payment steps{{end}}">
+    <div>
+      <a href="#paylink"><img src="/assets/illustrations/payment-link.avif" width="38" height="38" alt=""><span>{{if $tr}}Ödeme linki{{else}}Payment link{{end}}</span><span>{{if $tr}}Link{{else}}Link{{end}}</span></a>
+      <a href="#wallet"><img src="/assets/illustrations/wallet.avif" width="38" height="38" alt=""><span>{{if $tr}}Cüzdan ve QR{{else}}Wallet &amp; QR{{end}}</span><span>{{if $tr}}Cüzdan{{else}}Wallet{{end}}</span></a>
+      <a href="#networks"><img src="/assets/illustrations/confirmations.avif" width="38" height="38" alt=""><span>{{if $tr}}Varlıklar ve ağlar{{else}}Coins &amp; networks{{end}}</span><span>{{if $tr}}Ağlar{{else}}Networks{{end}}</span></a>
+      <a href="#orders"><img src="/assets/illustrations/webhook.avif" width="38" height="38" alt=""><span>{{if $tr}}Sipariş takibi{{else}}Order tracking{{end}}</span><span>{{if $tr}}Siparişler{{else}}Orders{{end}}</span></a>
+    </div>
+  </nav>
+  {{template "dealer/partials/payment_demo" .}}
+
+  <section id="how" aria-labelledby="homeStepsTitle" class="home-flow home-container">
+    <div>
+      <p class="home-kicker">{{if $tr}}Gateway nasıl çalışır?{{else}}How Gateway works{{end}}</p>
+      <h2 id="homeStepsTitle">{{if $tr}}Siz linki paylaşın.<br><span>Müşteriniz ödesin.</span>{{else}}You send the link.<br><span>They pay from a wallet.</span>{{end}}</h2>
+    </div>
+    <p>{{if $tr}}Tek bir ürün için ödeme linki oluşturun. Sepet tutarı her siparişte değişiyorsa mağazanızı Gateway API ile bağlayın.{{else}}Use a payment link for a single product. If the total changes for every cart, connect your store through the Gateway API.{{end}}</p>
+  </section>
+
+  <section id="paylink" class="home-story" aria-labelledby="link-title">
     <div class="home-story-copy">
-      <h2 id="homeAssetsTitle">{{if $tr}}Birçok ağ, tek ödeme sayfası{{else}}One checkout for multiple networks{{end}}</h2>
-      <p>{{if $tr}}Kabul ettiğiniz varlıkları ve ağları belirleyin. Müşteriniz seçtiği varlık için kullanılabilen ağları ve doğru ödeme adresini görür.{{else}}Choose which assets and networks to accept. Customers see the available networks for their asset and the matching deposit address.{{end}}</p>
-      <div class="home-asset-grid">
-        <img src="/static/coins/btc.svg" alt="Bitcoin" title="Bitcoin" loading="lazy">
-        <img src="/static/chains/ethereumchain.svg" alt="Ethereum" title="Ethereum" loading="lazy">
-        <img src="/static/coins/usdc.svg" alt="USDC" title="USDC" loading="lazy">
-        <img src="/static/coins/usdt.svg" alt="USDT" title="USDT" loading="lazy">
-        <img src="/static/chains/tronchain.svg" alt="TRON" title="TRON" loading="lazy">
-        <img src="/static/chains/solanachain.svg" alt="Solana" title="Solana" loading="lazy">
-        <img src="/static/chains/basechain.svg" alt="Base" title="Base" loading="lazy">
-        <img src="/static/chains/bnbchain.svg" alt="BNB Chain" title="BNB Chain" loading="lazy">
+      <p class="home-kicker"><img src="/assets/illustrations/payment-link.avif" width="34" height="34" alt="">{{if $tr}}Ödeme linki{{else}}Payment link{{end}}</p>
+      <h2 id="link-title">{{if $tr}}Mesajla bile<br>ödeme alın.{{else}}Get paid with<br>a message.{{end}}</h2>
+      <p>{{if $tr}}Ürünün adını ve fiyatını girin. Oluşan bağlantıyı müşterinize mesajla gönderin veya sitenizdeki ödeme düğmesine ekleyin.{{else}}Enter the product name and price. Send your customer a link in a message or add it to a payment button on your site.{{end}}</p>
+      <ul>
+        <li>{{if $tr}}Aynı ürün linkini tekrar kullanın.{{else}}Reuse a link for the same product.{{end}}</li>
+        <li>{{if $tr}}Her ödemeyi ayrı takip edin.{{else}}Track each payment separately.{{end}}</li>
+        <li>{{if $tr}}Bağışlarda tutarı ödeyen kişi belirlesin.{{else}}Let donors choose their amount.{{end}}</li>
+      </ul>
+      <a class="home-button" href="#guide-link">{{if $tr}}Kurulum adımlarını gör{{else}}See setup steps{{end}}</a>
+    </div>
+    <div class="home-visual">
+      <img src="/assets/illustrations/get-started.avif" width="623" height="623" loading="lazy" alt="">
+      <button class="home-preview" type="button" data-demo-open hidden aria-haspopup="dialog">
+        <span>{{if $tr}}Örnek sipariş{{else}}Sample order{{end}} #1042 <strong>25 USDT</strong></span>
+        <span>{{if $tr}}Ödemeyi dene{{else}}Try checkout{{end}} <b aria-hidden="true">→</b></span>
+      </button>
+    </div>
+  </section>
+  <section id="wallet" class="home-story reversed" aria-labelledby="homeCheckoutTitle">
+    <div class="home-story-copy">
+      <p class="home-kicker"><img src="/assets/illustrations/wallet.avif" width="34" height="34" alt="">{{if $tr}}Cüzdan ve QR{{else}}Wallet &amp; QR{{end}}</p>
+      <h2 id="homeCheckoutTitle">{{if $tr}}Kodu okutun.<br>Cüzdandan ödeyin.{{else}}Scan the code.<br>Pay from a wallet.{{end}}</h2>
+      <p>{{if $tr}}Müşteriniz ödeme sayfasında tutarı, ağı ve kalan süreyi görür. Başka bir cihazdan QR kodu okutabilir veya aynı telefonda adresi kopyalayabilir.{{else}}Customers see the amount, network and time left. They can scan a QR code from another device or copy the address on the same phone.{{end}}</p>
+      <a class="home-button" href="#faq-confirm">{{if $tr}}Ödeme ne zaman onaylanır?{{else}}When is a payment confirmed?{{end}}</a>
+    </div>
+    <div class="home-visual"><img src="/assets/illustrations/scan.avif" width="623" height="623" loading="lazy" alt=""></div>
+  </section>
+  <section id="networks" class="home-story" aria-labelledby="homeAssetsTitle">
+    <div class="home-story-copy">
+      <p class="home-kicker"><img src="/assets/illustrations/confirmations.avif" width="34" height="34" alt="">{{if $tr}}Varlıklar ve ağlar{{else}}Assets and networks{{end}}</p>
+      <h2 id="homeAssetsTitle">{{if $tr}}Birden fazla ağ.<br>Tek ödeme sayfası.{{else}}Multiple networks.<br>One checkout.{{end}}</h2>
+      <p>{{if $tr}}Müşteriniz örneğin USDT’yi seçtiğinde kullanılabilir ağları görür. Gateway seçtiği ağa ait ödeme adresini ve tutarı gösterir.{{else}}When a customer picks USDT, for example, they see the available networks. Gateway shows the address and amount for the network they select.{{end}}</p>
+      <div class="asset-ribbon">
+        <img src="/static/coins/btc.svg" alt="Bitcoin"><img src="/static/chains/ethereumchain.svg" alt="Ethereum"><img src="/static/coins/usdt.svg" alt="Tether"><img src="/static/coins/usdc.svg" alt="USDC"><img src="/static/chains/solanachain.svg" alt="Solana"><img src="/static/chains/tronchain.svg" alt="TRON">
       </div>
+      <a class="home-button" href="#faq-networks">{{if $tr}}Ağları incele{{else}}Explore networks{{end}}</a>
     </div>
-    <img src="/assets/illustrations/networks.avif" width="627" height="627" loading="lazy" alt="">
+    <div class="home-visual"><img src="/assets/illustrations/networks.avif" width="623" height="623" loading="lazy" alt=""></div>
+  </section>
+  <section id="orders" class="home-story reversed" aria-labelledby="homeSecurityTitle">
+    <div class="home-story-copy">
+      <p class="home-kicker"><img src="/assets/illustrations/webhook.avif" width="34" height="34" alt="">{{if $tr}}Sipariş takibi{{else}}Order tracking{{end}}</p>
+      <h2 id="homeSecurityTitle">{{if $tr}}Hangi sipariş<br>ödendi?{{else}}Which orders<br>have been paid?{{end}}</h2>
+      <p>{{if $tr}}Gateway gelen transferi adres, ağ ve varlık bilgileriyle siparişe bağlar. Ağ onaylarını panelde izleyin veya imzalı bildirimlerle mağazanızı güncelleyin.{{else}}Gateway matches each transfer to an order by address, network and asset. Track confirmations in your dashboard or update your store with signed webhooks.{{end}}</p>
+      <a class="home-button" {{if .HasSession}}href="{{.DashboardURL}}"{{else}}href="{{.LoginURL}}" data-auth="login"{{end}}>{{if $tr}}İşletme panelini aç{{else}}Open dashboard{{end}}</a>
+    </div>
+    <div class="home-visual"><img src="/assets/illustrations/vault.avif" width="623" height="623" loading="lazy" alt=""></div>
   </section>
 
-  <section class="home-story home-security" aria-labelledby="homeSecurityTitle">
-    <img src="/assets/illustrations/vault.avif" width="627" height="627" loading="lazy" alt="">
-    <div class="home-story-copy">
-      <h2 id="homeSecurityTitle">{{if $tr}}Hangi sipariş ödendi?{{else}}Know which order was paid{{end}}</h2>
-      <p>{{if $tr}}Gateway, gelen transferi adres, ağ ve varlık bilgileriyle siparişe bağlar. Tutarı ve ödeme durumunu panelden veya API üzerinden kontrol edebilirsiniz.{{else}}Gateway matches each transfer to its order using the deposit address, network and asset. Check the amount and status in the dashboard or through the API.{{end}}</p>
+  <div class="home-container">
+    {{template "dealer/partials/integrations" .}}
+    {{template "dealer/partials/faq" .}}
+  </div>
+  <section class="home-cta-band" aria-labelledby="homeCtaTitle">
+    <img class="landing-logo" src="/assets/illustrations/gateway.avif" width="140" height="47" loading="lazy" alt="Gateway">
+    <h2 id="homeCtaTitle">{{if $tr}}İlk linkinizi oluşturun.{{else}}Create your first link.{{end}}</h2>
+    <div class="home-actions">
+      <a class="home-button home-button-primary" {{if .HasSession}}href="{{.DashboardURL}}"{{else}}href="{{.RegisterURL}}" data-auth="register"{{end}}>{{if .HasSession}}{{if $tr}}Panele git{{else}}Dashboard{{end}}{{else}}{{if $tr}}Ödeme linki oluştur{{else}}Create payment link{{end}}{{end}}</a>
       <a class="home-button" href="/swagger/index.html">{{if $tr}}API belgeleri{{else}}API docs{{end}}</a>
     </div>
   </section>
-
-  <section class="home-faq-section" aria-labelledby="homeFaqTitle">
-    <div>
-      <h2 id="homeFaqTitle">{{if $tr}}Sık sorulan sorular{{else}}Frequently asked questions{{end}}</h2>
-      <img src="/assets/illustrations/support.avif" width="480" height="480" loading="lazy" alt="">
-    </div>
-    <div class="home-faq-list">
-      <details open>
-        <summary>{{if $tr}}Ödeme linkini nasıl oluştururum?{{else}}How do I create a payment link?{{end}}</summary>
-        <p>{{if $tr}}Üye işyeri panelinde tutarı ve para birimini girip linki oluşturun. Müşteriniz linki açtığında Gateway’in ödeme sayfasına ulaşır.{{else}}Choose the amount and currency in your merchant dashboard and create a link. It opens a checkout page hosted by Gateway.{{end}}</p>
-      </details>
-      <details>
-        <summary>{{if $tr}}Bağış toplayabilir miyim?{{else}}Can I accept donations?{{end}}</summary>
-        <p>{{if $tr}}Evet. Bağış bağlantısında sabit bir tutar girmek yerine tutarı bağışçıya bırakabilirsiniz.{{else}}Yes. Donation links let donors decide how much to send from their wallet.{{end}}</p>
-      </details>
-      <details>
-        <summary>{{if $tr}}Ödemenin tamamlandığını nasıl anlarım?{{else}}How do I know a payment is complete?{{end}}</summary>
-        <p>{{if $tr}}Ağ onaylarının ardından ödeme durumunu panelden görebilirsiniz. Webhook tanımladıysanız sisteminiz de imzalı bildirim alır.{{else}}Check the final payment status in your dashboard after network confirmation. If you configure a webhook, your system also receives a signed event.{{end}}</p>
-      </details>
-    </div>
-  </section>
-
-  <section class="home-cta-band" aria-labelledby="homeCtaTitle">
-    <div>
-      <h2 id="homeCtaTitle">{{if $tr}}İlk ödeme linkinizi paylaşın{{else}}Share your first payment link{{end}}</h2>
-      <div class="home-actions">
-        <a class="home-button home-button-primary" href="{{if .HasSession}}{{.DashboardURL}}{{else}}{{.RegisterURL}}{{end}}">{{if .HasSession}}{{if $tr}}Panele git{{else}}Dashboard{{end}}{{else}}{{if $tr}}Ödeme linki oluştur{{else}}Create payment link{{end}}{{end}}</a>
-        <a class="home-button" href="/swagger/index.html">{{if $tr}}API belgeleri{{else}}API docs{{end}}</a>
-      </div>
-    </div>
-    <img src="/assets/illustrations/get-started.avif" width="768" height="512" loading="lazy" alt="">
-  </section>
 </div>
+{{if not .HasSession}}{{template "dealer/partials/auth_dialog" .}}{{end}}

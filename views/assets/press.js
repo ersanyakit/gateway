@@ -38,6 +38,8 @@
     if (reduced.matches || !(event.target instanceof Element)) return;
     const element = event.target.closest(controls);
     if (!element || !element.animate || element.closest(':disabled, [disabled], [aria-disabled="true"], [inert]')) return;
+    // FAQ rows stay fixed against their dividers. The chevron signals expansion.
+    if (element.matches('.home-faq-list summary, .panel-tree summary')) return;
     if (event.target.closest('input, select, textarea, [contenteditable="true"]')) return;
     if (event.key === ' ' && element.matches('a[href]:not([role="button"])')) return;
 

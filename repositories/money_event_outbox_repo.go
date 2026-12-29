@@ -429,10 +429,8 @@ func reserveMoneyEventOutboxSequence(ctx context.Context, tx *gorm.DB, event *mo
 		return nil, false, gorm.ErrInvalidDB
 	}
 	lockKey := fmt.Sprintf("money-event-sequence:%s:%s:%s:%s", event.MerchantID, event.DomainID, event.AggregateType, event.AggregateID)
-	if tx.Dialector != nil && tx.Dialector.Name() == "postgres" {
-		if err := lockTransactionKey(ctx, tx, lockKey); err != nil {
-			return nil, false, err
-		}
+	if err := lockTransactionKey(ctx, tx, lockKey); err != nil {
+		return nil, false, err
 	}
 	var existing models.MoneyEventOutbox
 	err := tx.WithContext(ctx).Where(eq("event_id", event.EventID)).First(&existing).Error

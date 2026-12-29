@@ -7,8 +7,8 @@ import (
 	"strings"
 )
 
-// JSONData keeps structured JSON in PostgreSQL while remaining pleasant to use
-// from Go structs. An empty value is stored as SQL NULL.
+// JSONData stores a JSON document and marshals it without double encoding.
+// An empty value is stored as SQL NULL.
 type JSONData string
 
 func (value JSONData) Value() (driver.Value, error) {

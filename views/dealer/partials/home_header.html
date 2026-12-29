@@ -1,0 +1,159 @@
+{{$lang := or .Language "tr"}}
+{{$tr := eq $lang "tr"}}
+{{$path := or .PagePath "/"}}
+{{$sub := ne $path "/"}}
+<header class="landing-header">
+  <div class="landing-bar">
+    {{template "dealer/partials/brand" .}}
+    <div class="landing-actions">
+      <details class="landing-language">
+        <summary aria-label="{{if $tr}}Dil seçimi, Türkçe{{else}}Language, English{{end}}">
+          <img width="20" height="20" alt="" src="/static/icons/flags/{{if $tr}}tr{{else}}gb{{end}}.svg">
+          <span>{{if $tr}}TR{{else}}EN{{end}}</span>
+        </summary>
+        <nav aria-label="{{if $tr}}Diller{{else}}Languages{{end}}">
+          <a lang="tr" hreflang="tr" href="{{$path}}?lang=tr" {{if $tr}}aria-current="true"{{end}}><img src="/static/icons/flags/tr.svg" width="22" height="22" alt="">Türkçe</a>
+          <a lang="en" hreflang="en" href="{{$path}}?lang=en" {{if not $tr}}aria-current="true"{{end}}><img src="/static/icons/flags/gb.svg" width="22" height="22" alt="">English</a>
+        </nav>
+      </details>
+      <button class="landing-theme" type="button" aria-label="{{if $tr}}Gece görünümü{{else}}Night mode{{end}}" aria-pressed="false" hidden>
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20.9 13.4A9 9 0 0 1 10.6 3.1 9.1 9.1 0 1 0 20.9 13.4Z"/>
+          <g><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.5 19 5"/></g>
+        </svg>
+      </button>
+      <a class="landing-primary" {{if .HasSession}}href="{{.DashboardURL}}"{{else}}href="{{.LoginURL}}" data-auth="login"{{end}}>
+        {{if .HasSession}}{{if $tr}}Panel{{else}}Dashboard{{end}}{{else}}{{if $tr}}Giriş yap{{else}}Log in{{end}}{{end}}
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
+      </a>
+    </div>
+    <button class="home-nav-toggle" type="button" aria-controls="home-nav" aria-expanded="false" aria-label="{{if $tr}}Menü{{else}}Menu{{end}}" hidden>
+      <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+        <path d="M3 6h18M3 12h18M3 18h18"/><path d="m5 5 14 14M19 5 5 19"/>
+      </svg>
+    </button>
+    <nav id="home-nav" class="home-nav" aria-label="{{if $tr}}Ana menü{{else}}Main navigation{{end}}">
+      <details class="nav-group" name="gateway-nav">
+        <summary>{{if $tr}}Ürünler{{else}}Products{{end}}</summary>
+        <div class="nav-panel nav-panel-wide">
+          <div>
+            <h2>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20M6 15h4"/></svg>
+              {{if $tr}}Ödeme araçları{{else}}Payment tools{{end}}
+            </h2>
+            <a href="/products/payment-links?lang={{$lang}}">{{if $tr}}Ödeme linkleri{{else}}Payment links{{end}}</a>
+            <a href="/products/invoices?lang={{$lang}}">{{if $tr}}Faturalar{{else}}Invoices{{end}}</a>
+            <a href="/products/subscriptions?lang={{$lang}}">{{if $tr}}Abonelikler{{else}}Subscriptions{{end}}</a>
+            <a href="/products/donations?lang={{$lang}}">{{if $tr}}Bağışlar{{else}}Donations{{end}}</a>
+            <a href="/products/pos?lang={{$lang}}">{{if $tr}}Satış noktası (POS){{else}}Point of sale (POS){{end}}</a>
+            <a href="/products/fiat?lang={{$lang}}">{{if $tr}}İtibari para ile fiyatlandırma{{else}}Fiat pricing{{end}}</a>
+          </div>
+          <div>
+            <h2>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7-5 5 5 5m10-10 5 5-5 5m-3-14-4 18"/></svg>
+              {{if $tr}}Entegrasyon{{else}}Integration{{end}}
+            </h2>
+            <a href="/products/api?lang={{$lang}}">{{if $tr}}Ödeme API’si{{else}}Payments API{{end}}</a>
+            <a href="/products/payment-button?lang={{$lang}}">{{if $tr}}Ödeme butonu{{else}}Payment button{{end}}</a>
+            <a href="/products/plugins?lang={{$lang}}">{{if $tr}}Eklentiler{{else}}Plugins{{end}}</a>
+            <a href="/products/widget?lang={{$lang}}">{{if $tr}}Ödeme bileşeni{{else}}Payment widget{{end}}</a>
+            <a href="/products/white-label?lang={{$lang}}">{{if $tr}}Kendi markanızla ödeme{{else}}White label{{end}}</a>
+          </div>
+          <a class="nav-more" href="{{if $sub}}/?lang={{$lang}}{{end}}#how">{{if $tr}}Gateway nasıl çalışır?{{else}}How Gateway works{{end}}</a>
+        </div>
+      </details>
+      <details class="nav-group" name="gateway-nav">
+        <summary>{{if $tr}}Çözümler{{else}}Solutions{{end}}</summary>
+        <div class="nav-panel nav-panel-wide">
+          <div>
+            <h2>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v10h16V10M2 9l2-6h16l2 6a3 3 0 0 1-5 2 4 4 0 0 1-5 0 4 4 0 0 1-5 0 3 3 0 0 1-5-2ZM9 20v-5h6v5"/></svg>
+              {{if $tr}}Ticaret ve hizmetler{{else}}Commerce &amp; services{{end}}
+            </h2>
+            <a href="/solutions/ecommerce?lang={{$lang}}">{{if $tr}}E-ticaret{{else}}E-commerce{{end}}</a>
+            <a href="/solutions/marketplaces?lang={{$lang}}">{{if $tr}}Pazar yerleri{{else}}Marketplaces{{end}}</a>
+            <a href="/solutions/travel?lang={{$lang}}">{{if $tr}}Seyahat ve konaklama{{else}}Travel &amp; hospitality{{end}}</a>
+            <a href="/solutions/affiliate-networks?lang={{$lang}}">{{if $tr}}Satış ortaklığı ağları{{else}}Affiliate networks{{end}}</a>
+            <a href="/solutions/payroll?lang={{$lang}}">{{if $tr}}Maaş ödemeleri{{else}}Payroll{{end}}</a>
+            <a href="/solutions/individuals?lang={{$lang}}">{{if $tr}}Bireysel kullanım{{else}}Individuals{{end}}</a>
+            <a href="/solutions/charity?lang={{$lang}}">{{if $tr}}Yardım kuruluşları{{else}}Charities{{end}}</a>
+          </div>
+          <div>
+            <h2>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="3"/><path d="M12 17v4m-5 0h10M2 8h20"/></svg>
+              {{if $tr}}Dijital platformlar{{else}}Digital platforms{{end}}
+            </h2>
+            <a href="/solutions/saas?lang={{$lang}}">{{if $tr}}SaaS ve web hizmetleri{{else}}SaaS &amp; web services{{end}}</a>
+            <a href="/solutions/ai?lang={{$lang}}">{{if $tr}}Yapay zekâ{{else}}Artificial intelligence{{end}}</a>
+            <a href="/solutions/gaming?lang={{$lang}}">{{if $tr}}Oyunlar{{else}}Gaming{{end}}</a>
+            <a href="/solutions/trading?lang={{$lang}}">{{if $tr}}Alım satım platformları{{else}}Trading platforms{{end}}</a>
+            <a href="/solutions/token-sales?lang={{$lang}}">{{if $tr}}Token satışları{{else}}Token sales{{end}}</a>
+            <a href="/solutions/casinos?lang={{$lang}}">{{if $tr}}Casinolar{{else}}Casinos{{end}}</a>
+            <a href="/solutions/adult?lang={{$lang}}">{{if $tr}}Yetişkin platformları{{else}}Adult platforms{{end}}</a>
+          </div>
+          <a class="nav-more" href="/solutions?lang={{$lang}}">{{if $tr}}Tüm çözümler{{else}}All solutions{{end}}</a>
+        </div>
+      </details>
+      <details class="nav-group" name="gateway-nav">
+        <summary>{{if $tr}}Fon yönetimi{{else}}Funds{{end}}</summary>
+        <div class="nav-panel">
+          <a href="/funds/mass-payouts?lang={{$lang}}">{{if $tr}}Toplu ödemeler{{else}}Mass payouts{{end}}</a>
+          <a href="/funds/partner-payouts?lang={{$lang}}">{{if $tr}}İş ortağı ödemeleri{{else}}Partner payouts{{end}}</a>
+          <a href="/funds/custody?lang={{$lang}}">{{if $tr}}Varlık saklama{{else}}Custody{{end}}</a>
+          <a href="/funds/off-ramp?lang={{$lang}}">{{if $tr}}İtibari paraya dönüşüm{{else}}Off-ramp payouts{{end}}</a>
+          <a href="/funds/customer-operations?lang={{$lang}}">{{if $tr}}Müşteri işlemleri{{else}}Customer operations{{end}}</a>
+        </div>
+      </details>
+      <details class="nav-group" name="gateway-nav">
+        <summary>{{if $tr}}Varlıklar{{else}}Currencies{{end}}</summary>
+        <div class="nav-panel nav-panel-wide nav-coins">
+          <div>
+            <h2>{{if $tr}}Varlık rehberi{{else}}Asset guide{{end}}</h2>
+            <a href="/currencies?lang={{$lang}}">{{if $tr}}Kripto paralar ve ağlar{{else}}Coins &amp; networks{{end}}</a>
+            <a href="/currencies/stablecoins?lang={{$lang}}">{{if $tr}}Sabit kripto paralar{{else}}Stablecoins{{end}}</a>
+            <a href="/currencies/listing?lang={{$lang}}">{{if $tr}}Token listeleme{{else}}Token listing{{end}}</a>
+          </div>
+          <div>
+            <h2>{{if $tr}}Ağları görüntüle{{else}}View networks{{end}}</h2>
+            <a href="/currencies?lang={{$lang}}#asset-BTC"><img width="20" height="20" src="/static/coins/btc.svg" alt="">Bitcoin <span>BTC</span></a>
+            <a href="/currencies?lang={{$lang}}#asset-ETH"><img width="20" height="20" src="/static/coins/eth.svg" alt="">Ethereum <span>ETH</span></a>
+            <a href="/currencies?lang={{$lang}}#asset-USDT"><img width="20" height="20" src="/static/coins/usdt.svg" alt="">Tether <span>USDT</span></a>
+            <a href="/currencies?lang={{$lang}}#asset-USDC"><img width="20" height="20" src="/static/coins/usdc.svg" alt="">USD Coin <span>USDC</span></a>
+            <a href="/currencies?lang={{$lang}}#asset-BNB"><img width="20" height="20" src="/static/coins/bnb.svg" alt="">BNB <span>BNB</span></a>
+            <a href="/currencies?lang={{$lang}}#asset-TRX"><img width="20" height="20" src="/static/coins/trx.svg" alt="">TRON <span>TRX</span></a>
+            <a href="/currencies?lang={{$lang}}#asset-SOL"><img width="20" height="20" src="/static/coins/sol.svg" alt="">Solana <span>SOL</span></a>
+          </div>
+        </div>
+      </details>
+      <a href="/pricing?lang={{$lang}}">{{if $tr}}Fiyatlar{{else}}Pricing{{end}}</a>
+      <details class="nav-group" name="gateway-nav">
+        <summary>{{if $tr}}Kaynaklar{{else}}Resources{{end}}</summary>
+        <div class="nav-panel nav-panel-wide">
+          <div>
+            <h2>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>
+              {{if $tr}}Keşfedin{{else}}Explore{{end}}
+            </h2>
+            <a href="/blog?lang={{$lang}}">Blog</a>
+            <a href="/help/guides?lang={{$lang}}">{{if $tr}}Rehberler{{else}}Guides{{end}}</a>
+            <a href="{{if $sub}}/?lang={{$lang}}{{end}}#entegrasyon">{{if $tr}}Entegrasyonlar{{else}}Integrations{{end}}</a>
+            <a href="/swagger/index.html?lang={{$lang}}">{{if $tr}}API belgeleri{{else}}API docs{{end}}</a>
+            <a href="/affiliate?lang={{$lang}}">{{if $tr}}Satış ortaklığı{{else}}Affiliate program{{end}}</a>
+          </div>
+          <div>
+            <h2>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14v-2a9 9 0 0 1 18 0v5c0 3-3 4-7 4"/><rect x="3" y="11" width="4" height="7" rx="2"/><rect x="17" y="11" width="4" height="7" rx="2"/></svg>
+              {{if $tr}}Yardım{{else}}Help{{end}}
+            </h2>
+            <a href="{{if $sub}}/?lang={{$lang}}{{end}}#sss">{{if $tr}}Sıkça sorulan sorular{{else}}Frequently asked questions{{end}}</a>
+            <a href="/help/support?lang={{$lang}}">{{if $tr}}Destek merkezi{{else}}Support center{{end}}</a>
+            <a href="/help/status?lang={{$lang}}">{{if $tr}}Ödeme takibi{{else}}Payment status{{end}}</a>
+            <a href="/help/contact?lang={{$lang}}">{{if $tr}}İletişim{{else}}Contact us{{end}}</a>
+          </div>
+        </div>
+      </details>
+      <button class="mobile-theme" type="button" hidden><span>{{if $tr}}Gece görünümü{{else}}Night mode{{end}}</span><span>{{if $tr}}Gündüz görünümü{{else}}Day mode{{end}}</span></button>
+      {{if .HasSession}}<a class="mobile-link" href="{{.LogoutURL}}">{{if $tr}}Çıkış{{else}}Log out{{end}}</a>{{end}}
+    </nav>
+  </div>
+</header>

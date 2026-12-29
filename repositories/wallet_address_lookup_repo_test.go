@@ -15,7 +15,7 @@ import (
 )
 
 func TestWalletAddressLookupBackfillAndFindWallet(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.WalletAddressLookup{}); err != nil {
 		t.Fatalf("automigrate wallet lookup: %v", err)
 	}
@@ -49,7 +49,7 @@ func TestWalletAddressLookupBackfillAndFindWallet(t *testing.T) {
 }
 
 func TestWalletAddressLookupRejectsConflictingOwnership(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.WalletAddressLookup{}); err != nil {
 		t.Fatalf("automigrate wallet lookup: %v", err)
 	}
@@ -68,7 +68,7 @@ func TestWalletAddressLookupRejectsConflictingOwnership(t *testing.T) {
 }
 
 func TestWalletRepoFindByChainAddressBackfillsLookup(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.WalletAddressLookup{}); err != nil {
 		t.Fatalf("automigrate wallet lookup: %v", err)
 	}

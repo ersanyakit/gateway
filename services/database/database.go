@@ -5,21 +5,19 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"regexp"
 	"strings"
 	"time"
 
 	"core/application"
 	"core/constants"
 	"core/models"
+	"core/services/dbdriver"
 	"core/services/dbmigrations"
-	pgmigrate "core/services/dbmigrations/postgres"
+	"core/services/dbschema"
 
 	"github.com/joho/godotenv"
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
-	"gorm.io/gorm/logger"
 )
 
 var DB *gorm.DB
@@ -42,36 +40,13 @@ type requiredSchemaConstraint struct {
 	name  string
 }
 
-type requiredSchemaTrigger struct {
-	table string
-	name  string
-}
-
-type checkConstraintSpec struct {
-	table  string
-	name   string
-	column string
-	values []string
-}
-
 const (
-	ledgerEntryImmutabilityFunctionName  = "fn_reject_ledger_entries_mutation"
-	ledgerEntryImmutabilityTriggerName   = "trg_ledger_entries_immutable"
+	chainIDCheck                         = "chain_states_supported_chain_id_check_v2"
+	legacyChainIDCheck                   = "chain_states_supported_chain_id_check"
 	walletChilizSpicyIndexName           = "idx_wallets_chiliz_spicy_address"
 	canonicalBlockHeightIndexName        = "ux_blocks_one_canonical_height"
 	moneyEventAggregateSequenceIndexName = "ux_money_event_outbox_aggregate_sequence"
 )
-
-var postgresStringLiteralPattern = compilePostgresStringLiteralPattern()
-
-func compilePostgresStringLiteralPattern() *regexp.Regexp {
-	pattern, err := regexp.Compile(`'((?:''|[^'])*)'`)
-	if err != nil {
-		log.Printf("postgres constraint string-literal validator error=%v", err)
-		return nil
-	}
-	return pattern
-}
 
 func normalizedAppEnv() string {
 	return strings.ToLower(strings.TrimSpace(os.Getenv("APP_ENV")))
@@ -98,18 +73,6 @@ func AutoMigrateEnabled() bool {
 	return !IsProductionEnv() || AllowAutoMigrateInProduction()
 }
 
-func EnableExtensions(ctx context.Context, db *gorm.DB, extensions map[string]string) error {
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		for name, schema := range extensions {
-			if err := pgmigrate.EnableExtension(tx, name, schema); err != nil {
-				return fmt.Errorf("failed to enable extension %s: %w", name, err)
-			}
-		}
-
-		return nil
-	})
-}
-
 func InitDB() error {
 	_ = godotenv.Load()
 
@@ -118,33 +81,23 @@ func InitDB() error {
 		return fmt.Errorf("DATABASE_URL is required")
 	}
 
-	errorOnlyLogger := logger.New(
-		log.New(os.Stderr, "\r\n", log.LstdFlags),
-		logger.Config{
-			LogLevel:                  logger.Error, // sadece Error
-			IgnoreRecordNotFoundError: true,         // record not found'u loglama
-			Colorful:                  false,
-		},
-	)
+	errorOnlyLogger := newDatabaseLogger(log.New(os.Stderr, "\r\n", log.LstdFlags))
 
-	// AutoMigrate can change SELECT * result shapes during startup; avoid stale pgx cached plans.
-	db, err := gorm.Open(postgres.New(postgres.Config{
-		DSN:                  dsn,
-		PreferSimpleProtocol: true,
-	}), &gorm.Config{Logger: errorOnlyLogger})
+	db, err := dbdriver.Open(os.Getenv("DATABASE_DRIVER"), dsn, &gorm.Config{Logger: errorOnlyLogger})
 	if err != nil {
-		return fmt.Errorf("failed to connect database: %w", err)
+		return fmt.Errorf("failed to connect database: %w", databaseDiagnostic{err})
 	}
 
 	sqlDB, err := db.DB()
 	if err != nil {
-		return fmt.Errorf("failed to get sql db: %w", err)
+		return fmt.Errorf("failed to get sql db: %w", databaseDiagnostic{err})
 	}
 
-	sqlDB.SetMaxIdleConns(10)
-	sqlDB.SetMaxOpenConns(25)
-	sqlDB.SetConnMaxLifetime(time.Hour)
-
+	if !dbdriver.SingleWriter(db) {
+		sqlDB.SetMaxIdleConns(10)
+		sqlDB.SetMaxOpenConns(25)
+		sqlDB.SetConnMaxLifetime(time.Hour)
+	}
 	DB = db
 	return nil
 }
@@ -157,14 +110,6 @@ func Migrate(app *application.App) error {
 	}
 	if IsProductionEnv() {
 		log.Println("Migration: WARNING AutoMigrate is enabled in production by ALLOW_AUTOMIGRATE_IN_PRODUCTION=true")
-	}
-
-	extensions := map[string]string{
-		"uuid-ossp": "public",
-	}
-
-	if err := EnableExtensions(ctx, app.DB, extensions); err != nil {
-		return err
 	}
 
 	return applyGORMMigrations(ctx, app.DB, !IsProductionEnv())
@@ -180,16 +125,22 @@ func applyGORMMigrations(ctx context.Context, db *gorm.DB, cleanupUnsupported bo
 	if db == nil {
 		return gorm.ErrInvalidDB
 	}
-	if !cleanupUnsupported && db.WithContext(ctx).Migrator().HasTable(&models.ChainState{}) {
+	if err := models.RegisterLedgerGuards(db); err != nil {
+		return err
+	}
+	if db.WithContext(ctx).Migrator().HasTable(&models.ChainState{}) {
 		var unknown []int64
 		if err := db.WithContext(ctx).Model(&models.ChainState{}).
 			Where(clause.Neq{Column: "chain_id", Value: supportedChainIDs()}).
 			Limit(1).Pluck("chain_id", &unknown).Error; err != nil {
 			return err
 		}
-		if len(unknown) > 0 {
+		if len(unknown) > 0 && !cleanupUnsupported {
 			return fmt.Errorf("chain_states contains unsupported chain ID %d, review the checkpoint before migrating", unknown[0])
 		}
+	}
+	if err := configureChainStates(ctx, db, cleanupUnsupported); err != nil {
+		return err
 	}
 	// Some invariants need deterministic legacy-data reconciliation before
 	// GORM can safely create their indexes. This must remain before AutoMigrate.
@@ -199,16 +150,10 @@ func applyGORMMigrations(ctx context.Context, db *gorm.DB, cleanupUnsupported bo
 	if err := db.WithContext(ctx).AutoMigrate(autoMigrateModels()...); err != nil {
 		return err
 	}
-	if err := configureChainStates(ctx, db, cleanupUnsupported); err != nil {
-		return err
-	}
 	if err := ReconcileWalletChilizSpicyAddressIndex(ctx, db); err != nil {
 		return err
 	}
 	if err := ReconcileLedgerEntryCheckConstraints(ctx, db); err != nil {
-		return err
-	}
-	if err := ReconcileLedgerEntryImmutabilityGuard(ctx, db); err != nil {
 		return err
 	}
 	return VerifySchema(ctx, db)
@@ -223,15 +168,14 @@ func WithLedgerEntryMutationAllowed(ctx context.Context, db *gorm.DB, fn func(*g
 	}
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		tx = tx.Set(models.LedgerEntryMutationContextKey, true).Session(&gorm.Session{})
-		if tx.Dialector != nil && tx.Dialector.Name() == "postgres" {
-			return pgmigrate.WithLedgerMutation(tx, fn)
-		}
 		return fn(tx)
 	})
 }
 
 func autoMigrateModels() []any {
 	return []any{
+		&models.TransactionLock{},
+		&models.SupportRequest{},
 		&models.ChainState{},
 		&models.Block{},
 		&models.ChainFact{},
@@ -276,6 +220,18 @@ func autoMigrateModels() []any {
 
 func requiredSchemaColumns() []requiredSchemaColumn {
 	return []requiredSchemaColumn{
+		{table: "support_requests", model: &models.SupportRequest{}, field: "ID"},
+		{table: "support_requests", model: &models.SupportRequest{}, field: "Topic"},
+		{table: "support_requests", model: &models.SupportRequest{}, field: "Language"},
+		{table: "support_requests", model: &models.SupportRequest{}, field: "Email"},
+		{table: "support_requests", model: &models.SupportRequest{}, field: "Message"},
+		{table: "support_requests", model: &models.SupportRequest{}, field: "Status"},
+		{table: "support_requests", model: &models.SupportRequest{}, field: "CreatedAt"},
+		{table: "support_requests", model: &models.SupportRequest{}, field: "UpdatedAt"},
+		{table: "support_requests", model: &models.SupportRequest{}, field: "ClosedAt"},
+		{table: "support_requests", model: &models.SupportRequest{}, field: "ClosedBy"},
+
+		{table: "transaction_locks", model: &models.TransactionLock{}, field: "Key"},
 		{table: "chain_states", model: &models.ChainState{}, field: "ChainID"},
 		{table: "chain_states", model: &models.ChainState{}, field: "LastProcessedBlock"},
 		{table: "chain_states", model: &models.ChainState{}, field: "LastProcessedHash"},
@@ -748,6 +704,7 @@ func requiredSchemaColumns() []requiredSchemaColumn {
 
 func requiredSchemaIndexes() []requiredSchemaIndex {
 	return []requiredSchemaIndex{
+		{table: "support_requests", model: &models.SupportRequest{}, name: "idx_support_requests_status_created"},
 		{table: "wallets", model: &models.Wallet{}, name: walletChilizSpicyIndexName},
 		{table: "money_event_outboxes", model: &models.MoneyEventOutbox{}, name: "ux_money_event_outboxes_event_id"},
 		{table: "money_event_outboxes", model: &models.MoneyEventOutbox{}, name: "ux_money_event_outboxes_idempotency_scope"},
@@ -874,138 +831,61 @@ func requiredSchemaConstraints() []requiredSchemaConstraint {
 	}
 }
 
-func requiredSchemaTriggers() []requiredSchemaTrigger {
-	return []requiredSchemaTrigger{
-		{table: "ledger_entries", name: ledgerEntryImmutabilityTriggerName},
-	}
-}
-
-func ledgerEntryCheckConstraintSpecs() []checkConstraintSpec {
-	return []checkConstraintSpec{
-		{
-			table:  "ledger_entries",
-			name:   "ledger_entries_entry_type_check",
-			column: "entry_type",
-			values: []string{
-				models.LedgerEntryTypeDepositPending,
-				models.LedgerEntryTypeDepositAvailable,
-				models.LedgerEntryTypeWithdrawalHold,
-				models.LedgerEntryTypeWithdrawalRelease,
-				models.LedgerEntryTypeWithdrawalDebit,
-				models.LedgerEntryTypeRefundHold,
-				models.LedgerEntryTypeRefundRelease,
-				models.LedgerEntryTypeRefundDebit,
-				models.LedgerEntryTypeSweepHold,
-				models.LedgerEntryTypeSweepRelease,
-				models.LedgerEntryTypeSweepDebit,
-				models.LedgerEntryTypeReorgReversal,
-				models.LedgerEntryTypeAdjustment,
-			},
-		},
-		{
-			table:  "ledger_entries",
-			name:   "ledger_entries_account_check",
-			column: "account",
-			values: []string{
-				models.LedgerAccountMerchantPending,
-				models.LedgerAccountMerchantAvailable,
-				models.LedgerAccountPlatformClearing,
-				models.LedgerAccountWithdrawalTransit,
-				models.LedgerAccountRefundTransit,
-				models.LedgerAccountSweepTransit,
-			},
-		},
-		{
-			table:  "ledger_entries",
-			name:   "ledger_entries_direction_check",
-			column: "direction",
-			values: []string{
-				models.LedgerDirectionCredit,
-				models.LedgerDirectionDebit,
-			},
-		},
-		{
-			table:  "ledger_entries",
-			name:   "ledger_entries_status_check",
-			column: "status",
-			values: []string{
-				models.LedgerStatusPending,
-				models.LedgerStatusPosted,
-				models.LedgerStatusVoided,
-			},
-		},
-	}
-}
-
+// ReconcileLedgerEntryCheckConstraints upgrades the pre-sweep check sets.
+// A versioned guard prevents repeated table rebuilds. All definitions are
+// taken from GORM model tags, not parsed from a driver's DDL.
 func ReconcileLedgerEntryCheckConstraints(ctx context.Context, db *gorm.DB) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		for _, spec := range ledgerEntryCheckConstraintSpecs() {
-			definition, found, err := postgresConstraintDefinition(ctx, tx, spec.table, spec.name)
-			if err != nil {
-				return err
-			}
-			if found && checkConstraintValuesMatch(definition, spec.values) {
+		m := tx.Migrator()
+		model := &models.LedgerEntry{}
+		if m.HasConstraint(model, ledgerCheckVersion) {
+			return nil
+		}
+		for _, spec := range requiredSchemaConstraints() {
+			if spec.table != "ledger_entries" {
 				continue
 			}
-			migrator := tx.Migrator()
-			ledger := &models.LedgerEntry{}
-			if migrator.HasConstraint(ledger, spec.name) {
-				if err := migrator.DropConstraint(ledger, spec.name); err != nil {
+			if m.HasConstraint(model, spec.name) {
+				if err := m.DropConstraint(model, spec.name); err != nil {
 					return err
 				}
 			}
-			if err := migrator.CreateConstraint(ledger, spec.name); err != nil {
+			if err := m.CreateConstraint(model, spec.name); err != nil {
 				return err
 			}
 		}
-		return nil
+		// A table rebuild can remove secondary indexes on some engines.
+		if err := m.CreateConstraint(&ledgerGuardVersion{}, ledgerCheckVersion); err != nil {
+			return err
+		}
+		return tx.AutoMigrate(model)
 	})
 }
+
+const ledgerCheckVersion = "ledger_entries_amount_present_v2"
+
+type ledgerGuardVersion struct {
+	AmountRaw string `gorm:"check:ledger_entries_amount_present_v2,amount_raw <> ''"`
+}
+
+func (ledgerGuardVersion) TableName() string { return "ledger_entries" }
 
 func ReconcileWalletChilizSpicyAddressIndex(ctx context.Context, db *gorm.DB) error {
 	if db == nil {
 		return gorm.ErrInvalidDB
 	}
-	if db.Dialector == nil || db.Dialector.Name() != "postgres" {
-		return nil
-	}
-	columns, predicate, unique, found, err := postgresIndexShape(
-		ctx,
-		db,
-		"wallets",
-		walletChilizSpicyIndexName,
-	)
-	if err != nil {
-		return err
-	}
-	if found && walletChilizSpicyIndexMatches(columns, predicate, unique) {
-		return nil
-	}
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		migrator := tx.Migrator()
-		wallet := &models.Wallet{}
-		if migrator.HasIndex(wallet, walletChilizSpicyIndexName) {
-			if err := migrator.DropIndex(wallet, walletChilizSpicyIndexName); err != nil {
-				return err
-			}
-		}
-		return migrator.CreateIndex(wallet, walletChilizSpicyIndexName)
-	})
-}
-
-func ReconcileLedgerEntryImmutabilityGuard(ctx context.Context, db *gorm.DB) error {
-	if db == nil {
-		return gorm.ErrInvalidDB
-	}
-	if db.Dialector == nil || db.Dialector.Name() != "postgres" {
-		return nil
-	}
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return pgmigrate.InstallLedgerGuard(tx, ledgerEntryImmutabilityTriggerName, ledgerEntryImmutabilityFunctionName)
+		return dbschema.EnsureIndex(tx, &models.Wallet{}, walletChilizSpicyIndexName)
 	})
 }
 
 func VerifySchema(ctx context.Context, db *gorm.DB) error {
+	if db == nil {
+		return gorm.ErrInvalidDB
+	}
+	if db.Callback().Create().Get(models.LedgerCreateGuard) == nil || db.Callback().Update().Get(models.LedgerUpdateGuard) == nil || db.Callback().Delete().Get(models.LedgerDeleteGuard) == nil {
+		return fmt.Errorf("schema check failed: ledger mutation guards are missing")
+	}
 	requiredColumns := requiredSchemaColumns()
 
 	migrator := db.WithContext(ctx).Migrator()
@@ -1024,148 +904,56 @@ func VerifySchema(ctx context.Context, db *gorm.DB) error {
 			return fmt.Errorf("schema check failed: %s constraint %s is missing", constraint.table, constraint.name)
 		}
 	}
-	for _, trigger := range requiredSchemaTriggers() {
-		found, err := postgresTriggerMatches(ctx, db, trigger.table, trigger.name, ledgerEntryImmutabilityFunctionName)
-		if err != nil {
-			return err
-		}
-		if !found {
-			return fmt.Errorf("schema check failed: %s trigger %s is missing or stale", trigger.table, trigger.name)
-		}
+	if !migrator.HasConstraint(&ledgerGuardVersion{}, ledgerCheckVersion) {
+		return fmt.Errorf("schema check failed: ledger checks are outdated")
 	}
-	for _, spec := range ledgerEntryCheckConstraintSpecs() {
-		definition, found, err := postgresConstraintDefinition(ctx, db, spec.table, spec.name)
-		if err != nil {
-			return err
-		}
-		if !found {
-			return fmt.Errorf("schema check failed: %s constraint %s is missing", spec.table, spec.name)
-		}
-		if !checkConstraintValuesMatch(definition, spec.values) {
-			return fmt.Errorf("schema check failed: %s constraint %s allowed values are stale", spec.table, spec.name)
-		}
+	if !migrator.HasConstraint(&models.ChainState{}, chainIDCheck) || migrator.HasConstraint(&models.ChainState{}, legacyChainIDCheck) {
+		return fmt.Errorf("schema check failed: chain_states.chain_id check is missing or stale")
 	}
-	if db.Dialector != nil && db.Dialector.Name() == "postgres" {
-		current, err := pgmigrate.ChainIDsCurrent(db.WithContext(ctx), supportedChainIDs())
+	col, err := keyColumn(db.WithContext(ctx), &models.ChainState{}, "chain_id")
+	if err != nil {
+		return err
+	}
+	auto, _ := col.AutoIncrement()
+	nullable, _ := col.Nullable()
+	_, hasDefault := col.DefaultValue()
+	if auto || nullable || hasDefault {
+		return fmt.Errorf("schema check failed: chain_states.chain_id must be explicit and non-null")
+	}
+	lock, err := keyColumn(db.WithContext(ctx), &models.TransactionLock{}, "key")
+	if err != nil {
+		return err
+	}
+	if pk, ok := lock.PrimaryKey(); !ok || !pk {
+		return fmt.Errorf("schema check failed: transaction_locks.key must be a primary key")
+	}
+	for _, spec := range []requiredSchemaIndex{
+		{"wallets", &models.Wallet{}, walletChilizSpicyIndexName},
+		{"blocks", &models.Block{}, canonicalBlockHeightIndexName},
+		{"money_event_outboxes", &models.MoneyEventOutbox{}, moneyEventAggregateSequenceIndexName},
+	} {
+		ok, err := dbschema.IndexMatches(db.WithContext(ctx), spec.model, spec.name)
 		if err != nil {
 			return err
 		}
-		if !current {
-			return fmt.Errorf("schema check failed: chain_states.chain_id must be a non-generated bigint without a default and with the current supported chain check")
-		}
-		columns, predicate, unique, found, err := postgresIndexShape(ctx, db, "wallets", walletChilizSpicyIndexName)
-		if err != nil {
-			return err
-		}
-		if !found || !walletChilizSpicyIndexMatches(columns, predicate, unique) {
-			return fmt.Errorf("schema check failed: wallets index %s is missing or stale", walletChilizSpicyIndexName)
-		}
-		for _, invariant := range []struct {
-			table     string
-			name      string
-			columns   []string
-			predicate string
-		}{
-			{
-				table:     "blocks",
-				name:      canonicalBlockHeightIndexName,
-				columns:   []string{"chain_id", "number"},
-				predicate: "canonical = true",
-			},
-			{
-				table:     "money_event_outboxes",
-				name:      moneyEventAggregateSequenceIndexName,
-				columns:   []string{"merchant_id", "domain_id", "aggregate_type", "aggregate_id", "sequence"},
-				predicate: "sequence > 0",
-			},
-		} {
-			columns, predicate, unique, found, err := postgresIndexShape(ctx, db, invariant.table, invariant.name)
-			if err != nil {
-				return err
-			}
-			if !found || !postgresIndexShapeMatches(columns, predicate, unique, invariant.columns, invariant.predicate) {
-				return fmt.Errorf("schema check failed: %s index %s is missing or stale", invariant.table, invariant.name)
-			}
+		if !ok {
+			return fmt.Errorf("schema check failed: %s index %s is missing or stale", spec.table, spec.name)
 		}
 	}
 	return nil
 }
 
-func postgresIndexShape(ctx context.Context, db *gorm.DB, tableName, indexName string) (columns string, predicate string, unique bool, found bool, err error) {
-	index, found, err := pgmigrate.LookupIndex(db.WithContext(ctx), tableName, indexName)
-	return index.Columns, index.Predicate, index.Unique, found, err
-}
-
-func postgresIndexShapeMatches(columns, predicate string, unique bool, expectedColumns []string, expectedPredicate string) bool {
-	if !unique {
-		return false
+func keyColumn(db *gorm.DB, model any, name string) (gorm.ColumnType, error) {
+	columns, err := db.Migrator().ColumnTypes(model)
+	if err != nil {
+		return nil, err
 	}
-	actualColumns := strings.Split(strings.ToLower(strings.TrimSpace(columns)), ",")
-	if len(actualColumns) != len(expectedColumns) {
-		return false
-	}
-	for index := range actualColumns {
-		if strings.TrimSpace(actualColumns[index]) != strings.ToLower(strings.TrimSpace(expectedColumns[index])) {
-			return false
+	for _, col := range columns {
+		if col.Name() == name {
+			return col, nil
 		}
 	}
-	return normalizePostgresIndexExpression(predicate) == normalizePostgresIndexExpression(expectedPredicate)
-}
-
-func walletChilizSpicyIndexMatches(columns string, predicate string, unique bool) bool {
-	return postgresIndexShapeMatches(columns, predicate, unique, []string{"chiliz_spicy_address"}, "chiliz_spicy_address <> ''")
-}
-
-func normalizePostgresIndexExpression(value string) string {
-	value = strings.ToLower(value)
-	value = strings.ReplaceAll(value, `"`, "")
-	value = strings.ReplaceAll(value, "::character varying", "")
-	value = strings.ReplaceAll(value, "::text", "")
-	value = strings.ReplaceAll(value, "(", "")
-	value = strings.ReplaceAll(value, ")", "")
-	return strings.Join(strings.Fields(value), "")
-}
-
-func postgresConstraintDefinition(ctx context.Context, db *gorm.DB, tableName, constraintName string) (string, bool, error) {
-	return pgmigrate.ConstraintDefinition(db.WithContext(ctx), tableName, constraintName)
-}
-
-func postgresTriggerMatches(ctx context.Context, db *gorm.DB, tableName, triggerName string, functionName string) (bool, error) {
-	if db == nil {
-		return false, gorm.ErrInvalidDB
-	}
-	if db.Dialector == nil || db.Dialector.Name() != "postgres" {
-		return true, nil
-	}
-	return pgmigrate.TriggerMatches(db.WithContext(ctx), tableName, triggerName, functionName)
-}
-
-func checkConstraintValuesMatch(definition string, expectedValues []string) bool {
-	actual := postgresConstraintStringLiterals(definition)
-	if len(actual) != len(expectedValues) {
-		return false
-	}
-	for _, value := range expectedValues {
-		if _, ok := actual[value]; !ok {
-			return false
-		}
-	}
-	return true
-}
-
-func postgresConstraintStringLiterals(definition string) map[string]struct{} {
-	if postgresStringLiteralPattern == nil {
-		return map[string]struct{}{}
-	}
-	matches := postgresStringLiteralPattern.FindAllStringSubmatch(definition, -1)
-	values := make(map[string]struct{}, len(matches))
-	for _, match := range matches {
-		if len(match) < 2 {
-			continue
-		}
-		values[strings.ReplaceAll(match[1], "''", "'")] = struct{}{}
-	}
-	return values
+	return nil, fmt.Errorf("missing %T.%s", model, name)
 }
 
 func supportedChainIDs() []int64 {
@@ -1184,6 +972,10 @@ func ReconcileChainStates(ctx context.Context, db *gorm.DB) error {
 }
 
 func configureChainStates(ctx context.Context, db *gorm.DB, cleanupUnsupported bool) error {
+	model := &models.ChainState{}
+	if !db.WithContext(ctx).Migrator().HasTable(model) {
+		return nil
+	}
 	values := supportedChainIDs()
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if cleanupUnsupported {
@@ -1191,7 +983,33 @@ func configureChainStates(ctx context.Context, db *gorm.DB, cleanupUnsupported b
 				return err
 			}
 		}
-		return pgmigrate.ConfigureChainIDs(tx, values)
+		m := tx.Migrator()
+		col, err := keyColumn(tx, model, "chain_id")
+		if err != nil {
+			return err
+		}
+		auto, _ := col.AutoIncrement()
+		_, hasDefault := col.DefaultValue()
+		if auto || hasDefault || (!strings.EqualFold(col.DatabaseTypeName(), "bigint") && !strings.EqualFold(col.DatabaseTypeName(), "int8")) {
+			if driver, ok := tx.Dialector.(interface {
+				DropGeneratedKey(*gorm.DB, any, string) error
+			}); ok && auto {
+				if err := driver.DropGeneratedKey(tx, model, "chain_id"); err != nil {
+					return err
+				}
+			} else if err := m.AlterColumn(model, "ChainID"); err != nil {
+				return err
+			}
+		}
+		if m.HasConstraint(model, legacyChainIDCheck) {
+			if err := m.DropConstraint(model, legacyChainIDCheck); err != nil {
+				return err
+			}
+		}
+		if !m.HasConstraint(model, chainIDCheck) {
+			return m.CreateConstraint(model, chainIDCheck)
+		}
+		return nil
 	})
 }
 

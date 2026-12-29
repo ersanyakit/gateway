@@ -13,7 +13,7 @@ import (
 )
 
 func TestNetworkOperationalStateRepoDefaultsMissingChainsToActive(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.NetworkOperationalState{}); err != nil {
 		t.Fatalf("automigrate network operational states: %v", err)
 	}
@@ -43,7 +43,7 @@ func TestNetworkOperationalStateRepoDefaultsMissingChainsToActive(t *testing.T) 
 }
 
 func TestNetworkOperationalStateRepoUpsertNormalizesAndUpdatesSingleRow(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.NetworkOperationalState{}); err != nil {
 		t.Fatalf("automigrate network operational states: %v", err)
 	}
@@ -114,7 +114,7 @@ func TestNetworkOperationalStateRepoUpsertNormalizesAndUpdatesSingleRow(t *testi
 }
 
 func TestNetworkOperationalStateRepoRejectsInvalidInput(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.NetworkOperationalState{}); err != nil {
 		t.Fatalf("automigrate network operational states: %v", err)
 	}

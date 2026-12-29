@@ -1,0 +1,63 @@
+{{$tr := eq .Language "tr"}}
+<section class="home-integrations" id="entegrasyon" aria-labelledby="integration-title">
+  <div class="guide-intro">
+    <h2 id="integration-title">{{if $tr}}Sitenize nasıl eklersiniz?{{else}}How can you connect your site?{{end}}</h2>
+    <p>{{if $tr}}Sabit fiyatlı satışlar için bir ödeme linki yeterli. Sepet tutarı her siparişte değişiyorsa mağazanızı API ile bağlayın.{{else}}A link works for a fixed price. If the cart total changes with each order, connect your store through the API.{{end}}</p>
+    <div class="guide-choices" role="group" aria-label="{{if $tr}}Entegrasyon yöntemi{{else}}Integration method{{end}}" hidden>
+      <button type="button" data-guide="link" aria-controls="guide-link">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2m3 6a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2"/></svg>
+        {{if $tr}}Ödeme linki{{else}}Payment link{{end}}
+      </button>
+      <button type="button" data-guide="wordpress" aria-controls="guide-wordpress">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m5.5 8 3.8 10L12 10l3 8 3-10M5 8h3m2 0h3m4 0h2"/></svg>
+        WordPress
+      </button>
+      <button type="button" data-guide="woocommerce" aria-controls="guide-woocommerce">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 3h3l3 13h11l3-10H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg>
+        WooCommerce
+      </button>
+      <button type="button" data-guide="api" aria-controls="guide-api">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>
+        {{if $tr}}Özel site / API{{else}}Custom / API{{end}}
+      </button>
+    </div>
+  </div>
+  <div class="guide-content">
+    <article id="guide-link">
+      <h3>{{if $tr}}Linkle satış veya bağış{{else}}Sales and donations by link{{end}}</h3>
+      <ol>
+        <li>{{if $tr}}İşletme panelinde alan adınızı ekleyin. Bildirim için webhook veya NATS ayarlayın.{{else}}Add a domain in the merchant dashboard. Configure a webhook or NATS for notifications.{{end}}</li>
+        <li>{{if $tr}}“Payment link oluştur” seçeneğiyle ürün adını ve fiyatını girin. Bağış için tutarı ödeyene bırakın.{{else}}Create a payment link with a product name and price, or let donors choose their amount.{{end}}</li>
+        <li>{{if $tr}}Ürünün ödeme adresini (Payment URL) mesajla gönderin veya sitenizde bir düğmeye bağlayın. Her açılış ayrı izlenir.{{else}}Send the product’s Payment URL in a message or add it to a button on your site. Each visit creates its own session.{{end}}</li>
+      </ol>
+      <a href="#faq-link">{{if $tr}}Hangi linki paylaşmalıyım?{{else}}Which link should I share?{{end}}</a>
+    </article>
+    <article id="guide-wordpress">
+      <h3>{{if $tr}}WordPress’e ödeme düğmesi ekleyin{{else}}Add a WordPress payment button{{end}}</h3>
+      <ol>
+        <li>{{if $tr}}Gateway panelinden ürününüzün “Payment URL” bağlantısını kopyalayın.{{else}}Copy the product’s Payment URL from the Gateway dashboard.{{end}}</li>
+        <li>{{if $tr}}WordPress’te sayfayı düzenleyin. “Düğmeler” bloğu ekleyip düğmeye “Kripto ile öde” yazın.{{else}}Edit your page, insert a Buttons block and label the button “Pay with crypto”.{{end}}</li>
+        <li>{{if $tr}}Bağlantıyı düğmenin URL alanına yapıştırın. Kaydedip ziyaretçi olarak ürün ve tutarı kontrol edin. Bu adım için eklenti gerekmez.{{else}}Paste the link into the URL field, save and check the item and price as a visitor. No plugin is needed for this step.{{end}}</li>
+      </ol>
+      <a href="#faq-wordpress">{{if $tr}}Düğme siparişimi günceller mi?{{else}}Will the button update my orders?{{end}}</a>
+    </article>
+    <article id="guide-woocommerce">
+      <h3>{{if $tr}}WooCommerce eklentisini kurun{{else}}Install the WooCommerce plugin{{end}}</h3>
+      <ol>
+        <li>{{if $tr}}<a href="/downloads/gateway-crypto.zip" download>Gateway Crypto’yu indirin (ZIP)</a>. WordPress’te Eklentiler bölümünden paketi yükleyip etkinleştirin.{{else}}<a href="/downloads/gateway-crypto.zip" download>Download Gateway Crypto (ZIP)</a>. Upload and activate it under Plugins in WordPress.{{end}}</li>
+        <li>{{if $tr}}WooCommerce → Ayarlar → Ödemeler altında Gateway Crypto’yu açın. Gateway adresini, API anahtarını, API sırrını ve webhook sırrını kaydedin.{{else}}Go to WooCommerce → Settings → Payments → Gateway Crypto. Save the Gateway URL, API key, API secret and webhook secret.{{end}}</li>
+        <li>{{if $tr}}Eklentinin gösterdiği webhook adresini Gateway’de mağazanızın alan adına ekleyin. Bildirimleri açıp test siparişi verin.{{else}}Add the plugin’s webhook URL to your store’s domain in Gateway. Enable notifications and place a test order.{{end}}</li>
+      </ol>
+      <a href="#faq-woocommerce">{{if $tr}}Klasik ödeme ve Bloklar desteği{{else}}Classic checkout and Checkout Blocks{{end}}</a>
+    </article>
+    <article id="guide-api">
+      <h3>{{if $tr}}Her siparişe özel ödeme sayfası{{else}}A checkout for each order{{end}}</h3>
+      <ol>
+        <li>{{if $tr}}Sunucunuzdan sipariş numarası ve tutarla imzalı <code>POST /api/v1/payment/create</code> isteği gönderin.{{else}}On the server, sign a <code>POST /api/v1/payment/create</code> request with the order ID and total.{{end}}</li>
+        <li>{{if $tr}}Dönen <code>data.track_id</code> değerini siparişe kaydedin. Müşteriyi <code>data.checkout_url</code> adresine yönlendirin.{{else}}Save <code>data.track_id</code> with the order. Redirect your buyer to <code>data.checkout_url</code>.{{end}}</li>
+        <li>{{if $tr}}Webhook imzasını doğrulayın. Teslimden önce ödeme durumunu, siparişi, tutarı ve para birimini API’den kontrol edin.{{else}}Verify the webhook signature. Check payment status, order ID, amount and currency through the API before fulfillment.{{end}}</li>
+      </ol>
+      <a href="/docs/integration-guide.md">{{if $tr}}Örnek istekleri inceleyin (İngilizce){{else}}See sample requests{{end}}</a>
+    </article>
+  </div>
+</section>

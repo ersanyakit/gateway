@@ -1,13 +1,16 @@
 package dbmigrations
 
 import (
-	"os"
+	"fmt"
+	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	pgmigrate "core/services/dbmigrations/postgres"
+	"core/models"
 	"core/services/dbmigrations/testdb"
+	"core/services/dbschema"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -102,8 +105,8 @@ func legacyEvent(id, merchant string, day int) oldEvent {
 	return oldEvent{ID: id, MerchantID: merchant, DomainID: "domain-a", AggregateType: "transaction", AggregateID: "aggregate-a", CreatedAt: legacyDay(day)}
 }
 
-func TestCanonicalBlockMoneyEventSequencePreflightUpgradesLegacyPostgres(t *testing.T) {
-	db := openDBMigrationPostgresTestDB(t)
+func TestCanonicalBlockMoneyEventSequencePreflightUpgradesLegacyTables(t *testing.T) {
+	db := testdb.Open(t)
 	seedLegacy(t, db, "blocks", legacyBlock("older", 100, true, 1), legacyBlock("winner", 100, true, 2), legacyBlock("single", 101, true, 3), legacyBlock("older-two", 102, false, 1), legacyBlock("winner-two", 102, true, 2))
 	seedLegacy(t, db, "chain_states", oldCheckpoint{ChainID: 1, LastProcessedBlock: 150, LastProcessedHash: "0xtip", LastProcessedParentHash: "0xparent", LastConfirmedBlock: 145, ContinuityStatus: "ok"})
 	seedLegacy(t, db, "chain_facts",
@@ -227,8 +230,8 @@ func TestCanonicalBlockMoneyEventSequencePreflightUpgradesLegacyPostgres(t *test
 		operationalGate.CreatedAt.IsZero() || operationalGate.UpdatedAt.IsZero() {
 		t.Fatalf("migration maintenance gate = %#v", operationalGate)
 	}
-	assertMigrationIndex(t, db, "ux_network_operational_states_chain_id", true, "chain_id")
-	assertMigrationIndex(t, db, "idx_network_operational_states_mode", false, "mode")
+	assertMigrationIndex(t, db, &migrationGate{}, "ux_network_operational_states_chain_id")
+	assertMigrationIndex(t, db, &migrationGate{}, "idx_network_operational_states_mode")
 
 	var sequences []struct {
 		ID       string
@@ -244,39 +247,8 @@ func TestCanonicalBlockMoneyEventSequencePreflightUpgradesLegacyPostgres(t *test
 		}
 	}
 
-	var sequenceColumn struct {
-		DataType      string
-		IsNullable    string
-		ColumnDefault *string
-	}
-	if err := db.Table("information_schema.columns").Where(map[string]any{"table_schema": pgmigrate.CurrentSchema(), "table_name": "money_event_outboxes", "column_name": "sequence"}).Take(&sequenceColumn).Error; err != nil {
-		t.Fatalf("inspect sequence column: %v", err)
-	}
-	if sequenceColumn.DataType != "bigint" || sequenceColumn.IsNullable != "NO" || sequenceColumn.ColumnDefault == nil || !strings.Contains(*sequenceColumn.ColumnDefault, "0") {
-		t.Fatalf("sequence column metadata = %#v", sequenceColumn)
-	}
-	var moneyEventLeaseTokenColumn struct {
-		DataType   string
-		IsNullable string
-	}
-	if err := db.Table("information_schema.columns").Where(map[string]any{"table_schema": pgmigrate.CurrentSchema(), "table_name": "money_event_outboxes", "column_name": "lease_token"}).Take(&moneyEventLeaseTokenColumn).Error; err != nil {
-		t.Fatalf("inspect money-event lease token: %v", err)
-	}
-	if moneyEventLeaseTokenColumn.DataType != "uuid" || moneyEventLeaseTokenColumn.IsNullable != "YES" {
-		t.Fatalf("money-event lease token metadata = %#v", moneyEventLeaseTokenColumn)
-	}
-	assertMigrationColumn(t, db, "webhook_deliveries", "notification_mode", "character varying", 16, "''")
-	assertMigrationColumn(t, db, "webhook_deliveries", "target_subject", "character varying", 255, "''")
-	var leaseTokenColumn struct {
-		DataType   string
-		IsNullable string
-	}
-	if err := db.Table("information_schema.columns").Where(map[string]any{"table_schema": pgmigrate.CurrentSchema(), "table_name": "webhook_deliveries", "column_name": "lease_token"}).Take(&leaseTokenColumn).Error; err != nil {
-		t.Fatalf("inspect webhook lease token: %v", err)
-	}
-	if leaseTokenColumn.DataType != "uuid" || leaseTokenColumn.IsNullable != "YES" {
-		t.Fatalf("webhook lease token metadata = %#v", leaseTokenColumn)
-	}
+	assertMigrationColumns(t, db, &models.MoneyEventOutbox{}, "sequence", "lease_token")
+	assertMigrationColumns(t, db, &models.WebhookDelivery{}, "notification_mode", "target_subject", "lease_token")
 	var targetSnapshot struct {
 		NotificationMode string
 		TargetSubject    string
@@ -294,9 +266,9 @@ func TestCanonicalBlockMoneyEventSequencePreflightUpgradesLegacyPostgres(t *test
 		t.Fatalf("legacy NATS target snapshot = %#v", targetSnapshot)
 	}
 
-	assertMigrationIndex(t, db, "idx_money_event_outbox_aggregate_sequence", false, "merchant_id", "domain_id", "aggregate_type", "aggregate_id", "sequence")
-	assertMigrationIndex(t, db, "ux_money_event_outbox_aggregate_sequence", true, "merchant_id", "domain_id", "aggregate_type", "aggregate_id", "sequence", "sequence > 0")
-	assertMigrationIndex(t, db, "ux_blocks_one_canonical_height", true, "chain_id", "number", "canonical")
+	assertMigrationIndex(t, db, &models.MoneyEventOutbox{}, "idx_money_event_outbox_aggregate_sequence")
+	assertMigrationIndex(t, db, &models.MoneyEventOutbox{}, "ux_money_event_outbox_aggregate_sequence")
+	assertMigrationIndex(t, db, &models.Block{}, "ux_blocks_one_canonical_height")
 	if err := db.Table("money_event_outboxes").Create(map[string]any{
 		"id": "duplicate-sequence", "merchant_id": "merchant-a", "domain_id": "domain-a", "aggregate_type": "transaction", "aggregate_id": "aggregate-a", "sequence": 1, "created_at": time.Now(),
 	}).Error; err == nil {
@@ -327,7 +299,7 @@ func TestCanonicalBlockMoneyEventSequencePreflightUpgradesLegacyPostgres(t *test
 }
 
 func TestCanonicalBlockMigrationFailsClosedForIncompatiblePartialGateSchema(t *testing.T) {
-	db := openDBMigrationPostgresTestDB(t)
+	db := testdb.Open(t)
 	seedLegacy(t, db, "blocks", legacyBlock("a", 10, false, 1), legacyBlock("b", 10, false, 1))
 	type partialGate struct {
 		ID      uuid.UUID `gorm:"type:uuid;primaryKey"`
@@ -348,8 +320,8 @@ func TestCanonicalBlockMigrationFailsClosedForIncompatiblePartialGateSchema(t *t
 	}
 }
 
-func TestCanonicalBlockMigrationGatesExistingOperationalStateIncrementalPostgres(t *testing.T) {
-	db := openDBMigrationPostgresTestDB(t)
+func TestCanonicalBlockMigrationGatesExistingOperationalStateIncrementally(t *testing.T) {
+	db := testdb.Open(t)
 	existingID := uuid.New()
 	seedLegacy(t, db, "blocks", legacyBlock("old", 44, false, 1), legacyBlock("new", 44, true, 2))
 	type oldGate struct {
@@ -400,64 +372,50 @@ func TestCanonicalBlockMigrationGatesExistingOperationalStateIncrementalPostgres
 	}
 }
 
-func assertMigrationColumn(t *testing.T, db *gorm.DB, table, name, dataType string, maxLength int64, defaultFragment string) {
+func assertMigrationColumns(t *testing.T, db *gorm.DB, model any, names ...string) {
 	t.Helper()
-	var column struct {
-		DataType               string
-		IsNullable             string
-		CharacterMaximumLength *int64
-		ColumnDefault          *string
+	m := db.Migrator()
+	stmt := &gorm.Statement{DB: db}
+	if err := stmt.Parse(model); err != nil {
+		t.Fatal(err)
 	}
-	if err := db.Table("information_schema.columns").Where(map[string]any{"table_schema": pgmigrate.CurrentSchema(), "table_name": table, "column_name": name}).Take(&column).Error; err != nil {
-		t.Fatalf("inspect %s.%s: %v", table, name, err)
+	columns, err := m.ColumnTypes(model)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if column.DataType != dataType || column.IsNullable != "NO" || column.CharacterMaximumLength == nil || *column.CharacterMaximumLength != maxLength || column.ColumnDefault == nil || !strings.Contains(*column.ColumnDefault, defaultFragment) {
-		t.Fatalf("%s.%s metadata = %#v", table, name, column)
-	}
-}
-
-func assertMigrationIndex(t *testing.T, db *gorm.DB, name string, wantUnique bool, fragments ...string) {
-	t.Helper()
-	table := "network_operational_states"
-	if strings.Contains(name, "money_event_outbox") {
-		table = "money_event_outboxes"
-	}
-	if strings.Contains(name, "blocks") {
-		table = "blocks"
-	}
-	index, found, err := pgmigrate.LookupIndex(db, table, name)
-	if err != nil || !found {
-		t.Fatalf("inspect index %s: found=%v err=%v", name, found, err)
-	}
-	if index.Definition == "" || index.Unique != wantUnique {
-		t.Fatalf("index %s metadata = %#v, want unique=%t", name, index, wantUnique)
-	}
-	combined := strings.ToLower(index.Definition + " " + index.Predicate)
-	for _, fragment := range fragments {
-		if !strings.Contains(combined, strings.ToLower(fragment)) {
-			t.Fatalf("index %s definition %q missing %q", name, combined, fragment)
+	for _, name := range names {
+		i := slices.IndexFunc(columns, func(col gorm.ColumnType) bool { return col.Name() == name })
+		if i < 0 {
+			t.Fatalf("missing %s.%s", stmt.Table, name)
+		}
+		col := columns[i]
+		field := stmt.Schema.LookUpField(name)
+		actual := strings.ToLower(col.DatabaseTypeName())
+		expected, _, _ := strings.Cut(strings.ToLower(db.Dialector.DataTypeOf(field)), "(")
+		if actual != expected && !slices.Contains(m.GetTypeAliases(actual), expected) {
+			t.Errorf("%s.%s type=%s, want %s", stmt.Table, name, actual, expected)
+		}
+		if nullable, known := col.Nullable(); !known || nullable == field.NotNull {
+			t.Errorf("%s.%s nullable=%v known=%v, want %v", stmt.Table, name, nullable, known, !field.NotNull)
+		}
+		if value, set := col.DefaultValue(); set != field.HasDefaultValue || strings.Trim(value, `'"`) != field.DefaultValue {
+			t.Errorf("%s.%s default=%q set=%v, want %q set=%v", stmt.Table, name, value, set, field.DefaultValue, field.HasDefaultValue)
+		}
+		if size, known := col.Length(); known && field.Size > 0 && size != int64(field.Size) {
+			t.Errorf("%s.%s size=%d, want %d", stmt.Table, name, size, field.Size)
 		}
 	}
 }
 
-func openDBMigrationPostgresTestDB(t *testing.T) *gorm.DB {
+func assertMigrationIndex(t *testing.T, db *gorm.DB, model any, name string) {
 	t.Helper()
-	dsn := strings.TrimSpace(os.Getenv("OUTBOX_TEST_DATABASE_URL"))
-	if dsn == "" {
-		dsn = strings.TrimSpace(os.Getenv("MONEY_OUTBOX_TEST_DATABASE_URL"))
+	if ok, err := dbschema.IndexMatches(db, model, name); err != nil || !ok {
+		t.Fatalf("index %s does not match declared columns and uniqueness: %v", name, err)
 	}
-	if dsn == "" {
-		dsn = strings.TrimSpace(os.Getenv("TEST_DATABASE_URL"))
-	}
-	if dsn == "" {
-		t.Skip("set OUTBOX_TEST_DATABASE_URL to run dbmigration PostgreSQL tests")
-	}
-
-	return testdb.Open(t, dsn)
 }
 
 func TestSequenceMigrationPreservesPublishedNumbersAfterRetention(t *testing.T) {
-	db := openDBMigrationPostgresTestDB(t)
+	db := testdb.Open(t)
 	const table = "money_event_outboxes"
 	seedLegacy(t, db, table, legacyEvent("first", "merchant", 1), legacyEvent("second", "merchant", 2))
 	if err := Prepare(t.Context(), db); err != nil {
@@ -500,7 +458,7 @@ func assertSequences(t *testing.T, db *gorm.DB, expected map[string]int64) {
 }
 
 func TestSequenceMigrationOnlyRepairsCollidingRows(t *testing.T) {
-	db := openDBMigrationPostgresTestDB(t)
+	db := testdb.Open(t)
 	type partialEvent struct {
 		Event    oldEvent `gorm:"embedded"`
 		Sequence *int64
@@ -515,4 +473,71 @@ func TestSequenceMigrationOnlyRepairsCollidingRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertSequences(t, db, map[string]int64{"retained": 7, "duplicate": 8, "missing": 9, "other": 42})
+}
+
+func TestSequenceMigrationReconcilesAcrossPageBoundaries(t *testing.T) {
+	db := testdb.Open(t)
+	events := make([]oldEvent, 0, legacyBatchSize+2)
+	want := make(map[string]int64)
+	for i := 0; i < legacyBatchSize; i++ {
+		id := fmt.Sprintf("event-%04d", i)
+		events = append(events, legacyEvent(id, "merchant-a", 2))
+		want[id] = int64(i) + 2
+	}
+	// The earliest event is in the next page of immutable keys.
+	events = append(events, legacyEvent("last", "merchant-a", 1), legacyEvent("other", "merchant-b", 1))
+	want["last"], want["other"] = 1, 1
+	seedLegacy(t, db.Session(&gorm.Session{CreateBatchSize: 100}), "money_event_outboxes", events...)
+	for range 2 {
+		if err := Prepare(t.Context(), db); err != nil {
+			t.Fatal(err)
+		}
+		assertSequences(t, db, want)
+	}
+}
+
+func TestSequenceMigrationOverflowRollsBackEarlierRepairs(t *testing.T) {
+	db := testdb.Open(t)
+	seedLegacy(t, db, "blocks", legacyBlock("a", 100, true, 1), legacyBlock("b", 100, true, 2))
+	type event struct {
+		Event    oldEvent `gorm:"embedded"`
+		Sequence int64
+	}
+	seedLegacy(t, db, "money_event_outboxes", event{legacyEvent("max", "merchant", 1), math.MaxInt64}, event{legacyEvent("new", "merchant", 2), 0})
+	if err := Prepare(t.Context(), db); err == nil || !strings.Contains(err.Error(), "sequence exhausted") {
+		t.Fatalf("expected sequence exhaustion, got %v", err)
+	}
+	var count int64
+	if err := db.Table("blocks").Where(clause.Eq{Column: "canonical", Value: true}).Count(&count).Error; err != nil || count != 2 {
+		t.Fatalf("incomplete rollback, canonical count=%d err=%v", count, err)
+	}
+	if db.Migrator().HasTable("network_operational_states") || db.Migrator().HasColumn("money_event_outboxes", "lease_token") {
+		t.Fatal("migration schema changes survived rollback")
+	}
+}
+
+func TestCanonicalBlockMigrationRepairsStalePartialIndex(t *testing.T) {
+	db := testdb.Open(t)
+	first := legacyBlock("a", 9, true, 1)
+	second := legacyBlock("b", 9, true, 1)
+	original := legacyDay(2)
+	second.ReorgedAt = &original
+	seedLegacy(t, db, "blocks", first, second, legacyBlock("c", 9, true, 1))
+	type staleBlock struct {
+		ChainID int64 `gorm:"uniqueIndex:ux_blocks_one_canonical_height,priority:1,where:canonical = false"`
+		Number  int64 `gorm:"uniqueIndex:ux_blocks_one_canonical_height,priority:2,where:canonical = false"`
+	}
+	if err := db.Table("blocks").Migrator().CreateIndex(&staleBlock{}, "ux_blocks_one_canonical_height"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Prepare(t.Context(), db); err != nil {
+		t.Fatal(err)
+	}
+	var rows []oldBlock
+	if err := db.Table("blocks").Order(clause.OrderByColumn{Column: clause.Column{Name: "id"}}).Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 || !rows[0].Canonical || rows[1].Canonical || rows[2].Canonical || rows[1].ReorgedAt == nil || !rows[1].ReorgedAt.Equal(original) || rows[2].ReorgedAt == nil {
+		t.Fatalf("incorrect reconciliation: %+v", rows)
+	}
 }

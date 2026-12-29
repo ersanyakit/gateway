@@ -126,18 +126,85 @@ func TestGatewaySharedTheme(t *testing.T) {
 }
 
 func TestHomeIllustrations(t *testing.T) {
-	body, err := os.ReadFile("views/dealer/home.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"crypto-checkout", "payment-link", "wallet", "confirmations", "webhook", "scan", "networks", "vault", "support", "get-started"} {
-		filename := "/assets/illustrations/" + name + ".avif"
-		if !bytes.Contains(body, []byte(filename)) {
-			t.Errorf("home missing illustration %s", name)
+	engine := html.New("./views", ".html")
+	for page, names := range map[string][]string{
+		"home":     {"crypto-checkout", "payment-link", "wallet", "confirmations", "webhook", "scan", "networks", "vault", "support", "get-started"},
+		"login":    {"merchant-login"},
+		"register": {"merchant-register"},
+	} {
+		var body bytes.Buffer
+		if err := engine.Render(&body, "dealer/"+page, handlers.DealerPageData{Active: page, Language: "tr"}, "dealer/layout"); err != nil {
+			t.Fatal(err)
 		}
-		data, err := os.ReadFile("views" + filename)
-		if err != nil || len(data) < 12 || string(data[4:12]) != "ftypavif" {
-			t.Errorf("missing or invalid AVIF %s", filename)
+		for _, name := range names {
+			filename := "/assets/illustrations/" + name + ".avif"
+			if !strings.Contains(body.String(), filename) {
+				t.Errorf("%s missing illustration %s", page, name)
+			}
+			data, err := os.ReadFile("views" + filename)
+			if err != nil || len(data) < 12 || string(data[4:12]) != "ftypavif" {
+				t.Errorf("missing or invalid AVIF %s", filename)
+			}
+		}
+	}
+}
+
+func TestPublicHomeAccountAndLanguageControls(t *testing.T) {
+	engine := html.New("./views", ".html")
+	for lang, flag := range map[string]string{"tr": "tr", "en": "gb"} {
+		data := handlers.DealerPageData{
+			Active: "home", Language: lang,
+			LoginURL: "/merchant/login", RegisterURL: "/merchant/register",
+		}
+		var buf bytes.Buffer
+		if err := engine.Render(&buf, "dealer/home", data, "dealer/layout"); err != nil {
+			t.Fatal(err)
+		}
+		body := buf.String()
+		header, _, ok := strings.Cut(body, "</header>")
+		if !ok || strings.Count(header, `href="/merchant/login"`) != 1 ||
+			strings.Contains(header, data.RegisterURL) || !strings.Contains(header, `data-auth="login"`) {
+			t.Errorf("%s: expected a single login action in the guest header", lang)
+		}
+		summary, _, ok := strings.Cut(header, "</summary>")
+		if !ok || !strings.Contains(summary, "/static/icons/flags/"+flag+".svg") {
+			t.Errorf("%s: incorrect current language flag", lang)
+		}
+		for _, option := range []string{`hreflang="tr"`, `hreflang="en"`, "/static/icons/flags/tr.svg", "/static/icons/flags/gb.svg"} {
+			if !strings.Contains(header, option) {
+				t.Errorf("%s: missing language option %q", lang, option)
+			}
+		}
+		for _, part := range []string{`id="home-auth"`, `id="auth-login"`, `id="auth-register"`, `data-auth="register"`, `src="/assets/home-auth.js"`} {
+			if !strings.Contains(body, part) {
+				t.Errorf("%s: missing account dialog element %q", lang, part)
+			}
+		}
+	}
+}
+
+func TestPublicHomeIntegrationGuides(t *testing.T) {
+	engine := html.New("./views", ".html")
+	for language, heading := range map[string]string{"tr": "Sıkça sorulan sorular", "en": "Frequently asked questions"} {
+		var buf bytes.Buffer
+		data := handlers.DealerPageData{Active: "home", Language: language, LoginURL: "/merchant/login", RegisterURL: "/merchant/register"}
+		if err := engine.Render(&buf, "dealer/home", data, "dealer/layout"); err != nil {
+			t.Fatal(err)
+		}
+		body := buf.String()
+		for _, want := range []string{heading, `id="payment-demo"`, `src="/assets/home.js"`, `id="faqSearch"`, `id="guide-api"`, `id="guide-wordpress"`, `id="guide-woocommerce"`, `id="faq-shopify"`, `id="faq-woocommerce"`, `id="faq-wordpress"`, `id="faq-eticaret"`, `href="/docs/integration-guide.md"`} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s missing %q", language, want)
+			}
+		}
+		if n := strings.Count(body, `<details id="faq-`); n < 40 {
+			t.Errorf("%s only rendered %d answers", language, n)
+		}
+		for _, part := range strings.Split(body, `href="#`)[1:] {
+			target, _, _ := strings.Cut(part, `"`)
+			if strings.Count(body, `id="`+target+`"`) != 1 {
+				t.Errorf("%s missing or ambiguous fragment %q", language, target)
+			}
 		}
 	}
 }
@@ -249,7 +316,6 @@ func TestDealerViewsRender(t *testing.T) {
 		"dealer/admin_login",
 		"dealer/admin_dashboard",
 		"dealer/onboarding",
-		"dealer/oidc_missing",
 	} {
 		var buf bytes.Buffer
 		if err := engine.Render(&buf, view, data, "dealer/layout"); err != nil {
@@ -294,12 +360,12 @@ func TestDealerHomeKeepsPublicStylesWithSession(t *testing.T) {
 		t.Fatalf("dealer/home render failed: %v", err)
 	}
 	output := buf.String()
-	for _, expected := range []string{`href="/assets/home.css"`, "home-public-body", "Dashboard", "Crypto payments that settle cleanly."} {
+	for _, expected := range []string{`href="/assets/home.css"`, "home-public-body", "Dashboard", "One link for<br><span>crypto payments.</span>"} {
 		if !strings.Contains(output, expected) {
 			t.Fatalf("home output missing %q", expected)
 		}
 	}
-	for _, unexpected := range []string{`href="/assets/admin.css"`, "admin-vscode-root", "merchant-titlebar"} {
+	for _, unexpected := range []string{`href="/assets/admin.css"`, "admin-vscode-root", "merchant-titlebar", `id="home-auth"`, `data-auth="register"`} {
 		if strings.Contains(output, unexpected) {
 			t.Fatalf("home output unexpectedly contains %q", unexpected)
 		}

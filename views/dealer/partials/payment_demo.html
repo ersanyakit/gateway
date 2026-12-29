@@ -1,0 +1,34 @@
+{{$tr := eq .Language "tr"}}
+<dialog id="payment-demo" class="payment-demo" aria-labelledby="demo-title" aria-describedby="demo-note">
+  <div class="demo-header">
+    <span>Gateway Checkout</span>
+    <button type="button" data-demo-close aria-label="{{if $tr}}Kapat{{else}}Close{{end}}">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+    </button>
+  </div>
+  <div class="demo-order">
+    <img src="/assets/illustrations/get-started.avif" width="1080" height="720" alt="" loading="lazy">
+    <div>
+      <p>{{if $tr}}Örnek sipariş{{else}}Sample order{{end}} #1042</p>
+      <h2 id="demo-title">{{if $tr}}Seramik kupa{{else}}Ceramic mug{{end}}</h2>
+    </div>
+    <strong>25 USDT</strong>
+  </div>
+  <form id="demo-form">
+    <fieldset>
+      <legend>{{if $tr}}Cüzdanınızdaki ağı seçin{{else}}Select your wallet network{{end}}</legend>
+      <label><img src="/static/chains/tronchain.svg" alt="" width="28" height="28">TRON <input type="radio" name="network" value="TRON" checked></label>
+      <label><img src="/static/chains/ethereumchain.svg" alt="" width="28" height="28">Ethereum <input type="radio" name="network" value="Ethereum"></label>
+      <label><img src="/static/chains/solanachain.svg" alt="" width="28" height="28">Solana <input type="radio" name="network" value="Solana"></label>
+    </fieldset>
+    <button type="submit" class="home-button home-button-primary">{{if $tr}}Ödemeyi simüle et{{else}}Simulate payment{{end}}</button>
+  </form>
+  <div id="demo-receipt" hidden>
+    <div class="demo-check" aria-hidden="true">✓</div>
+    <h3 tabindex="-1">{{if $tr}}Örnek sipariş ödendi{{else}}Sample order paid{{end}}</h3>
+    <p>25 USDT · <span id="demo-network"></span></p>
+    <p>{{if $tr}}Ağ onayları tamamlanınca mağazanız siparişi panelde “Ödendi” olarak görür.{{else}}After network confirmations, the merchant sees this order as paid in the dashboard.{{end}}</p>
+    <button type="button" class="home-button" data-demo-reset>{{if $tr}}Başka bir ağ dene{{else}}Try another network{{end}}</button>
+  </div>
+  <p id="demo-note">{{if $tr}}Bu bir demodur. Cüzdan bağlanmaz, para gönderilmez.{{else}}This is a demo. No wallet connection or funds are involved.{{end}}</p>
+</dialog>

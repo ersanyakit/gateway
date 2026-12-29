@@ -1,75 +1,68 @@
 <section class="merchant-workbench grid gap-4">
-  <nav class="merchant-dashboard-tabs" aria-label="Dashboard bölümleri">
-    <div class="merchant-dashboard-tab-scroll">
-      <div class="merchant-sidebar-intro">
-        <span class="merchant-sidebar-kicker"><i aria-hidden="true"></i> Merchant workspace</span>
-        <strong>Ödeme Operasyonları</strong>
-        <small>Finans, müşteri ve entegrasyon yönetimi</small>
-      </div>
-
+  <nav class="merchant-dashboard-tabs panel-tree" aria-label="Üye işyeri menüsü">
+    {{template "dealer/partials/tree_header" .}}
+    <div class="tree-body" id="panel-tree-links">
       <div class="merchant-nav-sections">
-        <section class="merchant-nav-group" aria-labelledby="merchant-nav-general">
-          <h2 class="merchant-nav-group-label" id="merchant-nav-general">Genel</h2>
-          <a class="dash-tab" href="{{.DashboardURL}}"{{if or (eq .ActivePanel "") (eq .ActivePanel "overview")}} aria-current="page"{{end}}>
+        <a class="dash-tab" href="{{.DashboardURL}}"{{if or (eq .ActivePanel "") (eq .ActivePanel "overview")}} aria-current="page"{{end}}>
             <svg class="merchant-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect></svg>
             <span class="merchant-nav-label">Genel Bakış</span>
           </a>
-        </section>
-
-        <section class="merchant-nav-group" aria-labelledby="merchant-nav-money">
-          <h2 class="merchant-nav-group-label" id="merchant-nav-money">Para Hareketleri</h2>
-          <a class="dash-tab" href="{{.TreasuryURL}}"{{if eq .ActivePanel "treasury"}} aria-current="page"{{end}}>
+        <details class="tree-branch"{{if or (eq .ActivePanel "treasury") (eq .ActivePanel "transactions") (eq .ActivePanel "withdrawals")}} open{{end}}>
+          <summary><img width="30" height="30" alt="" src="/assets/illustrations/wallet.avif">Para Hareketleri</summary>
+          <div class="tree-children">
+            <a class="dash-tab" href="{{.TreasuryURL}}"{{if eq .ActivePanel "treasury"}} aria-current="page"{{end}}>
             <svg class="merchant-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 9h18"></path><path d="M5 9v9"></path><path d="M9.5 9v9"></path><path d="M14.5 9v9"></path><path d="M19 9v9"></path><path d="M3 18h18"></path><path d="m12 3 9 4H3l9-4Z"></path></svg>
             <span class="merchant-nav-label">Hazine</span>
           </a>
-          <a class="dash-tab" href="{{.TransactionsURL}}"{{if eq .ActivePanel "transactions"}} aria-current="page"{{end}}>
+            <a class="dash-tab" href="{{.TransactionsURL}}"{{if eq .ActivePanel "transactions"}} aria-current="page"{{end}}>
             <svg class="merchant-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 7h14"></path><path d="m15 4 3 3-3 3"></path><path d="M20 17H6"></path><path d="m9 14-3 3 3 3"></path></svg>
             <span class="merchant-nav-label">İşlemler</span>
           </a>
-          <a class="dash-tab" href="{{.WithdrawalsURL}}"{{if eq .ActivePanel "withdrawals"}} aria-current="page"{{end}}>
+            <a class="dash-tab" href="{{.WithdrawalsURL}}"{{if eq .ActivePanel "withdrawals"}} aria-current="page"{{end}}>
             <svg class="merchant-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 21V7"></path><path d="m7 12 5-5 5 5"></path><path d="M5 3h14"></path></svg>
             <span class="merchant-nav-label">Çekimler</span>
             {{if gt .WithdrawalCount 0}}<span class="merchant-nav-badge" aria-label="{{.WithdrawalCount}} bekleyen çekim talebi">{{.WithdrawalCount}}</span>{{end}}
           </a>
-        </section>
-
-        <section class="merchant-nav-group" aria-labelledby="merchant-nav-operations">
-          <h2 class="merchant-nav-group-label" id="merchant-nav-operations">Operasyon</h2>
-          <a class="dash-tab" href="{{.ActivityURL}}"{{if eq .ActivePanel "activity"}} aria-current="page"{{end}}>
+          </div>
+        </details>
+        <details class="tree-branch"{{if or (eq .ActivePanel "activity") (eq .ActivePanel "users")}} open{{end}}>
+          <summary><img width="30" height="30" alt="" src="/assets/illustrations/confirmations.avif">Operasyon</summary>
+          <div class="tree-children">
+            <a class="dash-tab" href="{{.ActivityURL}}"{{if eq .ActivePanel "activity"}} aria-current="page"{{end}}>
             <svg class="merchant-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>
             <span class="merchant-nav-label">Aktivite</span>
           </a>
-          <a class="dash-tab" href="{{.UsersURL}}"{{if eq .ActivePanel "users"}} aria-current="page"{{end}}>
+            <a class="dash-tab" href="{{.UsersURL}}"{{if eq .ActivePanel "users"}} aria-current="page"{{end}}>
             <svg class="merchant-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3"></circle><path d="M3.5 19a5.5 5.5 0 0 1 11 0"></path><path d="M16 5.5a3 3 0 0 1 0 5"></path><path d="M17 14a5 5 0 0 1 3.5 5"></path></svg>
             <span class="merchant-nav-label">Kullanıcılar</span>
           </a>
-        </section>
-
-        <section class="merchant-nav-group" aria-labelledby="merchant-nav-developer">
-          <h2 class="merchant-nav-group-label" id="merchant-nav-developer">Geliştirici</h2>
-          <a class="dash-tab" href="{{.IntegrationsURL}}"{{if or (eq .ActivePanel "products") (eq .ActivePanel "domains")}} aria-current="page"{{end}}>
+          </div>
+        </details>
+        <details class="tree-branch"{{if or (or (eq .ActivePanel "products") (eq .ActivePanel "domains")) (eq .ActivePanel "rescan")}} open{{end}}>
+          <summary><img width="30" height="30" alt="" src="/assets/illustrations/webhook.avif">Geliştirici</summary>
+          <div class="tree-children">
+            <a class="dash-tab" href="{{.IntegrationsURL}}"{{if or (eq .ActivePanel "products") (eq .ActivePanel "domains")}} aria-current="page"{{end}}>
             <svg class="merchant-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m8 8-4 4 4 4"></path><path d="m16 8 4 4-4 4"></path><path d="m14 4-4 16"></path></svg>
             <span class="merchant-nav-label">Entegrasyonlar</span>
           </a>
-          <a class="dash-tab" href="{{.RescanURL}}"{{if eq .ActivePanel "rescan"}} aria-current="page"{{end}}>
+            <a class="dash-tab" href="{{.RescanURL}}"{{if eq .ActivePanel "rescan"}} aria-current="page"{{end}}>
             <svg class="merchant-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 7v5h-5"></path><path d="M4 17v-5h5"></path><path d="M6.1 8.5A7 7 0 0 1 18.5 7L20 12"></path><path d="M4 12l1.5 5A7 7 0 0 0 18 15.5"></path></svg>
             <span class="merchant-nav-label">Yeniden İşle</span>
           </a>
-        </section>
-      </div>
-
-      <section class="merchant-nav-group merchant-nav-group-utility" aria-labelledby="merchant-nav-account">
-        <h2 class="merchant-nav-group-label" id="merchant-nav-account">Hesap</h2>
-        <a class="dash-tab" href="{{.SettingsPanelURL}}"{{if eq .ActivePanel "settings"}} aria-current="page"{{end}}>
+          </div>
+        </details>
+        <div class="merchant-nav-group merchant-nav-group-utility">
+          <a class="dash-tab" href="{{.SettingsPanelURL}}"{{if eq .ActivePanel "settings"}} aria-current="page"{{end}}>
           <svg class="merchant-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21h-4v-.09A1.7 1.7 0 0 0 8.6 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H3v-4h.09A1.7 1.7 0 0 0 4.6 8.6a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1V3h4v.09A1.7 1.7 0 0 0 15.4 4.6a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.4 9c.2.37.55.7 1 .9.35.18.72.25 1.1.2h.09v4h-.09a1.7 1.7 0 0 0-1.1.4c-.45.22-.8.55-1 1Z"></path></svg>
           <span class="merchant-nav-label">Ayarlar</span>
         </a>
-      </section>
-
-      <div class="merchant-sidebar-meta">
-        <span><i aria-hidden="true"></i> Canlı ortam</span>
-        <a href="/swagger/index.html">API dokümantasyonu <span aria-hidden="true">↗</span></a>
+        </div>
       </div>
+      <p class="tree-empty" role="status" hidden>Sonuç bulunamadı.</p>
+    </div>
+    <div class="merchant-sidebar-meta">
+      <span><i aria-hidden="true"></i> Canlı ortam</span>
+      <a href="/swagger/index.html">API dokümantasyonu <span aria-hidden="true">↗</span></a>
     </div>
   </nav>
 

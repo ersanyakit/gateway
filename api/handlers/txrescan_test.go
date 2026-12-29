@@ -74,12 +74,12 @@ func TestTxRescanMessages(t *testing.T) {
 		t.Fatalf("unmatched success message = %q, want %q", got, want)
 	}
 	tests := map[error]string{
-		txrescan.ErrTransactionNotFound: "Tx blockchain üzerinde bulunamadı.",
-		txrescan.ErrUnauthorizedTx:      "Bu tx üye işyeri wallet adresleriyle eşleşmiyor.",
-		txrescan.ErrUnsupportedChain:    "Bu blockchain için rescan desteklenmiyor.",
-		context.DeadlineExceeded:        "Rescan zaman aşımına uğradı. İstek gönderildi ancak blockchain RPC yanıtı süresi doldu; tamamlandığı doğrulanamadı. Biraz sonra tekrar dene.",
-		context.Canceled:                "Rescan tamamlanmadan iptal edildi. İşlemin tamamlandığı doğrulanamadı.",
-		errors.New("custom error"):      "custom error",
+		txrescan.ErrTransactionNotFound:        "Tx blockchain üzerinde bulunamadı.",
+		txrescan.ErrUnauthorizedTx:             "Bu tx üye işyeri wallet adresleriyle eşleşmiyor.",
+		txrescan.ErrUnsupportedChain:           "Bu blockchain için rescan desteklenmiyor.",
+		context.DeadlineExceeded:               "Rescan zaman aşımına uğradı. İstek gönderildi ancak blockchain RPC yanıtı süresi doldu; tamamlandığı doğrulanamadı. Biraz sonra tekrar dene.",
+		context.Canceled:                       "Rescan tamamlanmadan iptal edildi. İşlemin tamamlandığı doğrulanamadı.",
+		errors.New("private upstream failure"): "İşlem yeniden taranamadı. Lütfen daha sonra tekrar deneyin.",
 	}
 	for err, expected := range tests {
 		if got := txRescanErrorMessage(err); got != expected {

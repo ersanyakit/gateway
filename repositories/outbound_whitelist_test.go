@@ -11,7 +11,7 @@ import (
 )
 
 func TestOutboundWhitelistLegacyRowsNeedExplicitNonEVMReentry(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.OutboundAddressWhitelist{}); err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestOutboundWhitelistLegacyRowsNeedExplicitNonEVMReentry(t *testing.T) {
 }
 
 func TestOutboundWhitelistExactTokenGrantsKeepLegacyTokenLimits(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.OutboundPolicySetting{}, &models.OutboundAddressWhitelist{}); err != nil {
 		t.Fatal(err)
 	}

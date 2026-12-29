@@ -12,7 +12,7 @@ import (
 )
 
 func TestDomainRepoCreateAllocatesHDAccountIDGlobally(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}); err != nil {
 		t.Fatalf("automigrate domain tables: %v", err)
 	}
@@ -49,7 +49,7 @@ func TestDomainRepoCreateAllocatesHDAccountIDGlobally(t *testing.T) {
 }
 
 func TestDomainRepoRotateAPISecretRecordsImmediateRevocationPolicy(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}); err != nil {
 		t.Fatalf("automigrate domain tables: %v", err)
 	}
@@ -83,7 +83,7 @@ func TestDomainRepoRotateAPISecretRecordsImmediateRevocationPolicy(t *testing.T)
 }
 
 func TestDomainRepoAcceptSignedRequestReplayIsDurableAndTTLBound(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.APISignedRequestReplay{}); err != nil {
 		t.Fatalf("automigrate signed replay table: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestDomainRepoAcceptSignedRequestReplayIsDurableAndTTLBound(t *testing.T) {
 }
 
 func TestDomainRepoNATSUniquenessUsesActiveURLAndSubject(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}); err != nil {
 		t.Fatalf("automigrate domain tables: %v", err)
 	}

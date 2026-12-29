@@ -8,7 +8,7 @@ import (
 )
 
 type WalletAddressLookup struct {
-	ID uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
 	ChainID           constants.ChainID `gorm:"type:bigint;not null;uniqueIndex:ux_wallet_address_lookup_chain_address,priority:1;index" json:"chain_id"`
 	ChainName         string            `gorm:"size:64;not null;index" json:"chain_name"`

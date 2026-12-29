@@ -2,11 +2,13 @@ package dbmigrations
 
 import (
 	"fmt"
+	"math"
+	"slices"
 	"strings"
 	"time"
 
 	"core/models"
-	pgmigrate "core/services/dbmigrations/postgres"
+	"core/services/dbschema"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -24,18 +26,17 @@ const (
 
 func canonicalBlockMoneyEventSequencePreflight() []GORMStep {
 	return []GORMStep{
-		{"ensure_network_operational_state_gate_schema", "postgres", []string{"blocks"}, ensureNetworkGate},
-		{"gate_ambiguous_chains_for_authoritative_replay", "postgres", []string{"blocks", "network_operational_states"}, gateAmbiguousChains},
-		{"reconcile_duplicate_canonical_heights", "postgres", []string{"blocks"}, reconcileCanonicalHeights},
-		{"quarantine_duplicate_branch_chain_facts", "postgres", []string{"blocks", "chain_facts"}, quarantineOrphanFacts},
-		{"quarantine_duplicate_branch_deposit_inbox", "postgres", []string{"chain_facts", "money_event_inboxes"}, quarantineOrphanInbox},
-		{"backfill_money_event_aggregate_sequence", "postgres", []string{"money_event_outboxes"}, backfillOutboxSequences},
-		{"snapshot_webhook_delivery_targets", "postgres", []string{"webhook_deliveries"}, snapshotWebhookTargets},
+		{Name: "ensure_network_operational_state_gate_schema", RequiredTables: []string{"blocks"}, Apply: ensureNetworkGate},
+		{Name: "gate_ambiguous_chains_for_authoritative_replay", RequiredTables: []string{"blocks", "network_operational_states"}, Apply: gateAmbiguousChains},
+		{Name: "reconcile_duplicate_canonical_heights", RequiredTables: []string{"blocks"}, Apply: reconcileCanonicalHeights},
+		{Name: "quarantine_duplicate_branch_chain_facts", RequiredTables: []string{"blocks", "chain_facts"}, Apply: quarantineOrphanFacts},
+		{Name: "quarantine_duplicate_branch_deposit_inbox", RequiredTables: []string{"chain_facts", "money_event_inboxes"}, Apply: quarantineOrphanInbox},
+		{Name: "backfill_money_event_aggregate_sequence", RequiredTables: []string{"money_event_outboxes"}, Apply: backfillOutboxSequences},
+		{Name: "snapshot_webhook_delivery_targets", RequiredTables: []string{"webhook_deliveries"}, Apply: snapshotWebhookTargets},
 	}
 }
 
-// The migration must also work before the UUID extension and the rest of
-// the application's models have been installed.
+// The gate must be available before reconciliation, even on a partial schema.
 type migrationGate struct {
 	ID        uuid.UUID `gorm:"type:uuid;primaryKey"`
 	ChainID   int64     `gorm:"not null;uniqueIndex:ux_network_operational_states_chain_id"`
@@ -49,9 +50,6 @@ type migrationGate struct {
 func (migrationGate) TableName() string { return "network_operational_states" }
 
 func ensureNetworkGate(tx *gorm.DB) error {
-	if err := pgmigrate.LockWriters(tx, "blocks"); err != nil {
-		return err
-	}
 	gate := &migrationGate{}
 	m := tx.Migrator()
 	if !m.HasTable(gate) {
@@ -65,20 +63,11 @@ func ensureNetworkGate(tx *gorm.DB) error {
 		}
 	}
 	for _, index := range []string{"ux_network_operational_states_chain_id", "idx_network_operational_states_mode"} {
-		if !m.HasIndex(gate, index) {
-			if err := m.CreateIndex(gate, index); err != nil {
-				return err
-			}
+		if err := dbschema.EnsureIndex(tx, gate, index); err != nil {
+			return err
 		}
 	}
 	return nil
-}
-
-type duplicateGroup struct{}
-
-func (duplicateGroup) Build(b clause.Builder) {
-	b.WriteString("COUNT(*) > ")
-	b.AddVar(b, 1)
 }
 
 type blockHeight struct {
@@ -86,23 +75,34 @@ type blockHeight struct {
 	Number  int64
 }
 
-func duplicateHeights(tx *gorm.DB) ([]blockHeight, error) {
-	// Repeating a successful preparation must not rescan millions of blocks.
-	if current, err := migrationIndexCurrent(tx, &models.Block{}, "ux_blocks_one_canonical_height"); err != nil || current {
-		return nil, err
+// A partial index can have the expected name and columns but an obsolete
+// predicate. Check the rows themselves before enforcing the model's index.
+// Comparing primary keys in one direction avoids counting each pair twice.
+func duplicateRows(tx *gorm.DB, table string, keys ...string) *gorm.DB {
+	join := clause.Join{Type: clause.InnerJoin, Table: clause.Table{Name: table, Alias: "other"}}
+	for _, name := range keys {
+		join.ON.Exprs = append(join.ON.Exprs, clause.Eq{
+			Column: clause.Column{Table: "other", Name: name}, Value: clause.Column{Table: table, Name: name},
+		})
 	}
+	join.ON.Exprs = append(join.ON.Exprs, clause.Gt{
+		Column: clause.Column{Table: "other", Name: "id"}, Value: clause.Column{Table: table, Name: "id"},
+	})
+	return tx.Table(table).Clauses(clause.From{Joins: []clause.Join{join}})
+}
+
+func duplicateHeights(tx *gorm.DB) ([]blockHeight, error) {
+	chain := clause.Column{Table: "blocks", Name: "chain_id"}
+	number := clause.Column{Table: "blocks", Name: "number"}
 	var rows []blockHeight
-	group := clause.GroupBy{Columns: []clause.Column{{Name: "chain_id"}, {Name: "number"}}, Having: []clause.Expression{duplicateGroup{}}}
-	err := tx.Table("blocks").Select("chain_id", "number").Where(clause.Eq{Column: "canonical", Value: true}).
-		Clauses(group).Order(clause.OrderByColumn{Column: clause.Column{Name: "chain_id"}}).
-		Order(clause.OrderByColumn{Column: clause.Column{Name: "number"}}).Find(&rows).Error
+	err := duplicateRows(tx, "blocks", "chain_id", "number", "canonical").
+		Clauses(clause.Select{Distinct: true, Columns: []clause.Column{chain, number}}).
+		Where(clause.Eq{Column: clause.Column{Table: "blocks", Name: "canonical"}, Value: true}).
+		Order(clause.OrderByColumn{Column: chain}).Order(clause.OrderByColumn{Column: number}).Find(&rows).Error
 	return rows, err
 }
 
 func gateAmbiguousChains(tx *gorm.DB) error {
-	if err := pgmigrate.LockWriters(tx, "network_operational_states"); err != nil {
-		return err
-	}
 	dups, err := duplicateHeights(tx)
 	if err != nil {
 		return err
@@ -160,48 +160,63 @@ func gateAmbiguousChains(tx *gorm.DB) error {
 	return nil
 }
 
-// PostgreSQL orders nulls first for DESC. Explicitly put missing data last
-// when choosing the deterministic replay candidate for a duplicate height.
-type canonicalOrder struct{}
-
-func (canonicalOrder) Build(b clause.Builder) {
+// Sort missing attributes last on every driver. The same input must select
+// the same candidate after a restart, including when timestamps are tied.
+func canonicalOrder() clause.OrderBy {
+	var terms []clause.Expression
 	for _, name := range []string{"processed", "updated_at", "created_at"} {
-		b.WriteQuoted(name)
-		b.WriteString(" DESC NULLS LAST, ")
+		col := clause.Column{Name: name}
+		terms = append(terms, clause.Eq{Column: col, Value: nil}, clause.OrderBy{
+			Columns: []clause.OrderByColumn{{Column: col, Desc: true}},
+		})
 	}
-	clause.OrderBy{Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "hash"}}, {Column: clause.Column{Name: "id"}}}}.Build(b)
+	terms = append(terms, clause.OrderBy{Columns: []clause.OrderByColumn{
+		{Column: clause.Column{Name: "hash"}}, {Column: clause.Column{Name: "id"}},
+	}})
+	return clause.OrderBy{Expression: clause.CommaExpression{Exprs: terms}}
 }
 
-type reorgTime struct{ now time.Time }
-
-func (r reorgTime) Build(b clause.Builder) {
-	b.WriteString("COALESCE(")
-	b.AddVar(b, clause.Column{Name: "reorged_at"}, r.now)
-	b.WriteByte(')')
+// Keep the original reorg time for previously observed reorganizations.
+// The two disjoint updates run inside the same migration transaction.
+func markReorged(rows *gorm.DB, updates map[string]any) error {
+	now := rows.NowFunc()
+	updates["updated_at"] = now
+	if err := rows.Session(&gorm.Session{}).Where(clause.Neq{Column: "reorged_at", Value: nil}).
+		UpdateColumns(updates).Error; err != nil {
+		return err
+	}
+	updates["reorged_at"] = now
+	return rows.Where(clause.Eq{Column: "reorged_at", Value: nil}).UpdateColumns(updates).Error
 }
 
 func reconcileCanonicalHeights(tx *gorm.DB) error {
+	const index = "ux_blocks_one_canonical_height"
+	model := &models.Block{}
 	dups, err := duplicateHeights(tx)
 	if err != nil {
 		return err
+	}
+	if len(dups) > 0 && tx.Migrator().HasIndex(model, index) {
+		if err := tx.Migrator().DropIndex(model, index); err != nil {
+			return err
+		}
 	}
 	for _, height := range dups {
 		filter := map[string]any{"canonical": true, "chain_id": height.ChainID, "number": height.Number}
 		var winner struct{ ID, Hash string }
 		if err := tx.Table("blocks").Select("id", "hash").Where(filter).
-			Order(clause.OrderBy{Expression: canonicalOrder{}}).Take(&winner).Error; err != nil {
+			Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).Order(canonicalOrder()).Take(&winner).Error; err != nil {
 			return err
 		}
-		now := tx.NowFunc()
-		if err := tx.Table("blocks").Where(filter).Where(clause.Neq{Column: "id", Value: winner.ID}).
-			UpdateColumns(map[string]any{
-				"canonical": false, "status": models.BlockStatusReorged, "reorged_at": reorgTime{now},
-				"superseded_by_hash": winner.Hash, "correction_reason": orphanBlockPrefix + winner.Hash, "updated_at": now,
-			}).Error; err != nil {
+		losers := tx.Table("blocks").Where(filter).Where(clause.Neq{Column: "id", Value: winner.ID})
+		if err := markReorged(losers, map[string]any{
+			"canonical": false, "status": models.BlockStatusReorged,
+			"superseded_by_hash": winner.Hash, "correction_reason": orphanBlockPrefix + winner.Hash,
+		}); err != nil {
 			return err
 		}
 	}
-	return ensureMigrationIndex(tx, &models.Block{}, "ux_blocks_one_canonical_height")
+	return dbschema.EnsureIndex(tx, model, index)
 }
 
 func quarantineOrphanFacts(tx *gorm.DB) error {
@@ -209,16 +224,23 @@ func quarantineOrphanFacts(tx *gorm.DB) error {
 		ID                     string
 		ChainID, Number        int64
 		Hash, SupersededByHash string
+		CorrectionReason       string
 	}
-	return tx.Table("blocks").Select("id", "chain_id", "number", "hash", "superseded_by_hash").
+	return tx.Table("blocks").Select("id", "chain_id", "number", "hash", "superseded_by_hash", "correction_reason").
 		Where(map[string]any{"canonical": false, "status": models.BlockStatusReorged}).
-		Where(clause.Like{Column: "correction_reason", Value: strings.ReplaceAll(orphanBlockPrefix, "_", `\_`) + "%"}).
+		Where(clause.Like{Column: "correction_reason", Value: orphanBlockPrefix + "%"}).
 		FindInBatches(&blocks, legacyBatchSize, func(batch *gorm.DB, _ int) error {
 			for _, block := range blocks {
-				now := batch.NowFunc()
-				if err := batch.Table("chain_facts").Where(map[string]any{"chain_id": block.ChainID, "block_number": block.Number, "block_hash": block.Hash}).
-					Where(clause.Or(clause.Eq{Column: "status", Value: nil}, clause.Neq{Column: "status", Value: []string{"reorged", "superseded"}})).
-					UpdateColumns(map[string]any{"status": "reorged", "reorged_at": reorgTime{now}, "updated_at": now, "correction_reason": orphanFactPrefix + block.SupersededByHash}).Error; err != nil {
+				// LIKE can treat underscores as wildcards or fold case. Only an
+				// exact migration marker authorizes changing related records.
+				if !strings.HasPrefix(block.CorrectionReason, orphanBlockPrefix) {
+					continue
+				}
+				facts := batch.Table("chain_facts").Where(map[string]any{"chain_id": block.ChainID, "block_number": block.Number, "block_hash": block.Hash}).
+					Where(clause.Or(clause.Eq{Column: "status", Value: nil}, clause.Neq{Column: "status", Value: []string{"reorged", "superseded"}}))
+				if err := markReorged(facts, map[string]any{
+					"status": "reorged", "correction_reason": orphanFactPrefix + block.SupersededByHash,
+				}); err != nil {
 					return err
 				}
 			}
@@ -227,53 +249,25 @@ func quarantineOrphanFacts(tx *gorm.DB) error {
 }
 
 func quarantineOrphanInbox(tx *gorm.DB) error {
-	var facts []struct{ ID, EventID string }
-	return tx.Table("chain_facts").Select("id", "event_id").Where(clause.Eq{Column: "status", Value: "reorged"}).
-		Where(clause.Like{Column: "correction_reason", Value: strings.ReplaceAll(orphanFactPrefix, "_", `\_`) + "%"}).
+	var facts []struct{ ID, EventID, CorrectionReason string }
+	return tx.Table("chain_facts").Select("id", "event_id", "correction_reason").Where(clause.Eq{Column: "status", Value: "reorged"}).
+		Where(clause.Like{Column: "correction_reason", Value: orphanFactPrefix + "%"}).
 		FindInBatches(&facts, legacyBatchSize, func(batch *gorm.DB, _ int) error {
-			ids, events := make([]string, len(facts)), make([]string, len(facts))
-			for i, fact := range facts {
-				ids[i] = fact.ID
-				events[i] = fact.EventID
+			var ids, events []string
+			for _, fact := range facts {
+				if strings.HasPrefix(fact.CorrectionReason, orphanFactPrefix) {
+					ids = append(ids, fact.ID)
+					events = append(events, fact.EventID)
+				}
+			}
+			if len(ids) == 0 {
+				return nil
 			}
 			return batch.Table("money_event_inboxes").Where(clause.Eq{Column: "consumer_name", Value: "deposit_fact_processor"}).
 				Where(clause.Neq{Column: "status", Value: "dead_letter"}).
 				Where(clause.Or(clause.Eq{Column: "event_id", Value: events}, clause.Eq{Column: "resource_id", Value: ids})).
 				UpdateColumns(map[string]any{"status": "dead_letter", "locked_until": nil, "last_error": "canonical block migration quarantined an orphan branch chain fact", "failure_category": "migration_orphan_branch", "updated_at": batch.NowFunc()}).Error
 		}).Error
-}
-
-func migrationIndexCurrent(tx *gorm.DB, model any, name string) (bool, error) {
-	stmt := &gorm.Statement{DB: tx}
-	if err := stmt.Parse(model); err != nil {
-		return false, err
-	}
-	spec := stmt.Schema.LookIndex(name)
-	if spec == nil {
-		return false, fmt.Errorf("missing GORM index %s", name)
-	}
-	index, found, err := pgmigrate.LookupIndex(tx, stmt.Table, name)
-	if err != nil || !found {
-		return false, err
-	}
-	cols := make([]string, len(spec.Fields))
-	for i, f := range spec.Fields {
-		cols[i] = f.DBName
-	}
-	return index.Unique == (spec.Class == "UNIQUE") && index.Columns == strings.Join(cols, ", ") && strings.Trim(index.Predicate, "()") == spec.Where, nil
-}
-
-func ensureMigrationIndex(tx *gorm.DB, model any, name string) error {
-	if current, err := migrationIndexCurrent(tx, model, name); err != nil || current {
-		return err
-	}
-	m := tx.Migrator()
-	if m.HasIndex(model, name) {
-		if err := m.DropIndex(model, name); err != nil {
-			return err
-		}
-	}
-	return m.CreateIndex(model, name)
 }
 
 func addLegacyColumns(tx *gorm.DB, model any, names ...string) error {
@@ -288,111 +282,189 @@ func addLegacyColumns(tx *gorm.DB, model any, names ...string) error {
 	return nil
 }
 
-func aggregateColumns() []clause.Column {
-	return []clause.Column{{Name: "merchant_id"}, {Name: "domain_id"}, {Name: "aggregate_type"}, {Name: "aggregate_id"}}
-}
-
-// aggregateRank is a GORM projection for the PostgreSQL window function.
-// A single set-based update keeps historical outboxes out of Go memory.
-// Already published sequence numbers must survive retries and retention.
-type aggregateRank struct{ repairDuplicates bool }
-
-func (r aggregateRank) Build(b clause.Builder) {
-	partition := clause.GroupBy{Columns: aggregateColumns()}
-	if r.repairDuplicates {
-		partition.Columns = append(partition.Columns, clause.Column{Name: "sequence"})
-	} else {
-		b.WriteString("GREATEST(MAX(")
-		b.WriteQuoted("sequence")
-		b.WriteString(") OVER (PARTITION BY ")
-		partition.Build(b)
-		b.WriteString("), 0) + ")
+// Tighten partially installed columns only after their nulls are repaired.
+// Avoid unconditional AlterColumn, which can rebuild tables on some drivers.
+func migrateLegacyColumns(tx *gorm.DB, model any, names ...string) error {
+	m := tx.Migrator()
+	stmt := &gorm.Statement{DB: tx}
+	if err := stmt.Parse(model); err != nil {
+		return err
 	}
-	b.WriteString("ROW_NUMBER() OVER (PARTITION BY ")
-	partition.Build(b)
-	b.WriteString(" ORDER BY ")
-	if !r.repairDuplicates {
-		// Number missing rows first, appending them after the existing max.
-		b.WriteString("COALESCE(")
-		b.WriteQuoted("sequence")
-		b.WriteString(", 0) > 0, ")
+	columns, err := m.ColumnTypes(model)
+	if err != nil {
+		return err
 	}
-	b.WriteQuoted("created_at")
-	b.WriteString(", ")
-	b.WriteQuoted("id")
-	b.WriteString(") AS ")
-	b.WriteQuoted("position")
+	for _, name := range names {
+		field := stmt.Schema.LookUpField(name)
+		if field == nil {
+			return fmt.Errorf("unknown migration field %s", name)
+		}
+		found := slices.IndexFunc(columns, func(col gorm.ColumnType) bool { return col.Name() == field.DBName })
+		if found < 0 {
+			return fmt.Errorf("missing migration column %s.%s", stmt.Table, field.DBName)
+		}
+		column := columns[found]
+		// AutoMigrate does not always tighten a nullable column to NOT NULL.
+		if nullable, known := column.Nullable(); known && nullable && field.NotNull {
+			if err := m.AlterColumn(model, name); err != nil {
+				return err
+			}
+		} else if err := m.MigrateColumn(model, field, column); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-type rankedEvents struct{ query *gorm.DB }
-
-func (rankedEvents) Name() string                   { return "FROM" }
-func (r rankedEvents) MergeClause(c *clause.Clause) { c.Expression = r }
-func (r rankedEvents) Build(b clause.Builder) {
-	b.WriteByte('(')
-	b.AddVar(b, r.query)
-	b.WriteString(") AS ")
-	b.WriteQuoted("ranked")
+type sequenceScope struct {
+	MerchantID, DomainID, AggregateType, AggregateID string
 }
 
-// rankOutboxRows identifies collisions within a scope or assigns missing
-// sequences. No event payload or delivery state is read into the application.
-func rankOutboxRows(tx *gorm.DB, repairDuplicates bool) *gorm.DB {
+type sequenceCandidate struct {
+	ID        string
+	CreatedAt *time.Time
+	Sequence  int64
+}
+
+// The input is already in primary-key order. Preserve that tie-breaker for
+// simultaneous events, including legacy events with no creation timestamp.
+func collectSequenceChanges(events []sequenceCandidate, changes map[int64][]string) error {
+	slices.SortStableFunc(events, func(a, b sequenceCandidate) int {
+		switch {
+		case a.CreatedAt == nil && b.CreatedAt == nil:
+			return 0
+		case a.CreatedAt == nil:
+			return 1
+		case b.CreatedAt == nil:
+			return -1
+		default:
+			return a.CreatedAt.Compare(*b.CreatedAt)
+		}
+	})
+	var highest int64
+	for _, event := range events {
+		highest = max(highest, event.Sequence)
+	}
+	seen := make(map[int64]bool)
+	for _, event := range events {
+		// Retention can leave gaps. Keep the first occurrence of every
+		// positive number and append missing or colliding events after the max.
+		if event.Sequence > 0 && !seen[event.Sequence] {
+			seen[event.Sequence] = true
+			continue
+		}
+		if highest == math.MaxInt64 {
+			return fmt.Errorf("outbox aggregate sequence exhausted")
+		}
+		highest++
+		changes[highest] = append(changes[highest], event.ID)
+	}
+	return nil
+}
+
+// Page on immutable columns so writing sequences cannot move the cursor.
+// Keep only the current aggregate and a batch of keys in memory. No event
+// payload or delivery state is needed to reconcile historical ordering.
+func rankOutboxRows(tx *gorm.DB) error {
 	const table = "money_event_outboxes"
-	projection := clause.CommaExpression{Exprs: []clause.Expression{
-		clause.Select{Columns: []clause.Column{{Name: "id"}}}, aggregateRank{repairDuplicates: repairDuplicates},
-	}}
-	ranked := tx.Table(table).Clauses(clause.Select{Expression: projection})
-	if repairDuplicates {
-		ranked = ranked.Where(clause.Gt{Column: "sequence", Value: 0})
+	key := []clause.Column{{Name: "merchant_id"}, {Name: "domain_id"}, {Name: "aggregate_type"}, {Name: "aggregate_id"}, {Name: "id"}}
+	var order clause.OrderBy
+	for _, column := range key {
+		order.Columns = append(order.Columns, clause.OrderByColumn{Column: column})
 	}
-	return tx.Table(table).Clauses(rankedEvents{ranked}).
-		Where(clause.Eq{Column: clause.Column{Table: table, Name: "id"}, Value: clause.Column{Table: "ranked", Name: "id"}})
+	var after []any
+	var scope sequenceScope
+	var events []sequenceCandidate
+	for {
+		var rows []struct {
+			Scope sequenceScope     `gorm:"embedded"`
+			Event sequenceCandidate `gorm:"embedded"`
+		}
+		query := tx.Table(table).Select("merchant_id", "domain_id", "aggregate_type", "aggregate_id", "id", "created_at", "sequence").
+			Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).Order(order).Limit(legacyBatchSize)
+		if after != nil {
+			query = query.Where(clause.Gt{Column: key, Value: after})
+		}
+		if err := query.Find(&rows).Error; err != nil {
+			return err
+		}
+
+		changes := make(map[int64][]string)
+		for _, row := range rows {
+			if len(events) > 0 && scope != row.Scope {
+				if err := collectSequenceChanges(events, changes); err != nil {
+					return err
+				}
+				events = events[:0]
+			}
+			scope = row.Scope
+			events = append(events, row.Event)
+		}
+		lastPage := len(rows) < legacyBatchSize
+		if lastPage {
+			if err := collectSequenceChanges(events, changes); err != nil {
+				return err
+			}
+		}
+		// Aggregates usually share the same small sequence numbers. Write
+		// one batch per assigned number instead of issuing one update per row.
+		for number, ids := range changes {
+			if err := tx.Table(table).Where(clause.Eq{Column: "id", Value: ids}).UpdateColumn("sequence", number).Error; err != nil {
+				return err
+			}
+		}
+		if lastPage {
+			return nil
+		}
+		after = []any{scope.MerchantID, scope.DomainID, scope.AggregateType, scope.AggregateID, rows[len(rows)-1].Event.ID}
+	}
 }
 
 func backfillOutboxSequences(tx *gorm.DB) error {
 	const table = "money_event_outboxes"
+	const index = "idx_money_event_outbox_aggregate_sequence"
 	const uniqueIndex = "ux_money_event_outbox_aggregate_sequence"
-	if err := pgmigrate.LockWriters(tx, table); err != nil {
-		return err
-	}
 	model := &models.MoneyEventOutbox{}
 	if err := addLegacyColumns(tx, model, "Sequence", "LeaseToken"); err != nil {
 		return err
 	}
 
-	position := clause.Column{Table: "ranked", Name: "position"}
-	// In interrupted upgrades keep the first occurrence of every positive
-	// sequence, and only reassign duplicate rows. Leave other scopes intact.
-	current, err := migrationIndexCurrent(tx, model, uniqueIndex)
+	current, err := dbschema.IndexMatches(tx, model, uniqueIndex)
 	if err != nil {
 		return err
 	}
-	if !current {
-		if tx.Migrator().HasIndex(model, uniqueIndex) {
-			if err := tx.Migrator().DropIndex(model, uniqueIndex); err != nil {
-				return err
-			}
-		}
-		if err := rankOutboxRows(tx, true).Where(clause.Gt{Column: position, Value: 1}).UpdateColumn("sequence", 0).Error; err != nil {
+	if !current && tx.Migrator().HasIndex(model, uniqueIndex) {
+		if err := tx.Migrator().DropIndex(model, uniqueIndex); err != nil {
 			return err
 		}
 	}
-	missing := clause.Or(clause.Lte{Column: "sequence", Value: 0}, clause.Eq{Column: "sequence", Value: nil})
+	if err := dbschema.EnsureIndex(tx, model, index); err != nil {
+		return err
+	}
 	var pending []struct{ ID string }
-	if err := tx.Table(table).Select("id").Where(missing).Limit(1).Find(&pending).Error; err != nil {
-		return err
-	}
-	if len(pending) > 0 {
-		if err := rankOutboxRows(tx, false).Where(missing).UpdateColumn("sequence", position).Error; err != nil {
+	if current {
+		missing := clause.Or(clause.Lte{Column: "sequence", Value: 0}, clause.Eq{Column: "sequence", Value: nil})
+		if err := tx.Table(table).Select("id").Where(missing).Limit(1).Find(&pending).Error; err != nil {
 			return err
 		}
 	}
-	if err := tx.Migrator().AlterColumn(model, "Sequence"); err != nil {
+	if current && len(pending) == 0 {
+		collisions := duplicateRows(tx, table, "merchant_id", "domain_id", "aggregate_type", "aggregate_id", "sequence")
+		if err := collisions.Clauses(clause.Select{Columns: []clause.Column{{Table: table, Name: "id"}}}).
+			Limit(1).Find(&pending).Error; err != nil {
+			return err
+		}
+	}
+	if !current || len(pending) > 0 {
+		if err := rankOutboxRows(tx); err != nil {
+			return err
+		}
+	}
+	if err := migrateLegacyColumns(tx, model, "Sequence"); err != nil {
 		return err
 	}
-	for _, index := range []string{"idx_money_event_outbox_aggregate_sequence", uniqueIndex} {
-		if err := ensureMigrationIndex(tx, model, index); err != nil {
+	for _, name := range []string{index, uniqueIndex} {
+		if err := dbschema.EnsureIndex(tx, model, name); err != nil {
 			return err
 		}
 	}
@@ -407,9 +479,6 @@ type legacyDelivery struct {
 
 func snapshotWebhookTargets(tx *gorm.DB) error {
 	const table = "webhook_deliveries"
-	if err := pgmigrate.LockWriters(tx, table); err != nil {
-		return err
-	}
 	model := &models.WebhookDelivery{}
 	if err := addLegacyColumns(tx, model, "NotificationMode", "TargetSubject", "LeaseToken"); err != nil {
 		return err
@@ -420,61 +489,56 @@ func snapshotWebhookTargets(tx *gorm.DB) error {
 	missing := clause.Or(clause.Eq{Column: "notification_mode", Value: nil}, clause.Eq{Column: "target_subject", Value: nil},
 		clause.Eq{Column: "notification_mode", Value: ""}, clause.And(clause.Eq{Column: "notification_mode", Value: models.DomainNotificationNATS}, clause.Eq{Column: "target_subject", Value: ""}))
 	err := tx.Table(table).Select("id", "domain_id", "target_url", "notification_mode", "target_subject").Where(missing).
-		FindInBatches(&deliveries, legacyBatchSize, func(batch *gorm.DB, _ int) error {
-			domains := make(map[string]models.Domain)
-			if haveDomains {
-				ids := make([]string, 0, len(deliveries))
-				for _, delivery := range deliveries {
-					if delivery.DomainID != "" {
-						ids = append(ids, delivery.DomainID)
-					}
-				}
-				var snapshots []struct{ ID, NotificationMode, NatsSubject string }
-				if err := batch.Table("domains").Select("id", "notification_mode", "nats_subject").
-					Where(clause.Eq{Column: "id", Value: ids}).Find(&snapshots).Error; err != nil {
-					return err
-				}
-				for _, d := range snapshots {
-					domains[d.ID] = models.Domain{NotificationMode: d.NotificationMode, NATSSubject: d.NatsSubject}
-				}
-			}
-			updates := make(map[targetSnapshot][]string)
+		Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).FindInBatches(&deliveries, legacyBatchSize, func(batch *gorm.DB, _ int) error {
+		domains := make(map[string]models.Domain)
+		if haveDomains {
+			ids := make([]string, 0, len(deliveries))
 			for _, delivery := range deliveries {
-				domain, known := domains[delivery.DomainID]
-				target := targetSnapshot{delivery.NotificationMode, delivery.TargetSubject}
-				// The persisted URL is the source of truth. Domain settings can
-				// change between dispatch and migration.
-				if target.NotificationMode == "" {
-					url := strings.ToLower(strings.TrimSpace(delivery.TargetURL))
-					switch {
-					case strings.HasPrefix(url, "http://"), strings.HasPrefix(url, "https://"):
-						target.NotificationMode = models.DomainNotificationWebhook
-					case strings.HasPrefix(url, "tls://"), strings.HasPrefix(url, "nats://"):
-						target.NotificationMode = models.DomainNotificationNATS
-					case known:
-						target.NotificationMode = domain.EffectiveNotificationMode()
-					}
-				}
-				if known && target.NotificationMode == models.DomainNotificationNATS && target.TargetSubject == "" {
-					target.TargetSubject = domain.EffectiveNATSSubject()
-				}
-				updates[target] = append(updates[target], delivery.ID)
-			}
-			for target, ids := range updates {
-				if err := batch.Table(table).Where(clause.Eq{Column: "id", Value: ids}).
-					UpdateColumns(map[string]any{"notification_mode": target.NotificationMode, "target_subject": target.TargetSubject}).Error; err != nil {
-					return err
+				if delivery.DomainID != "" {
+					ids = append(ids, delivery.DomainID)
 				}
 			}
-			return nil
-		}).Error
+			var snapshots []struct{ ID, NotificationMode, NatsSubject string }
+			if err := batch.Table("domains").Select("id", "notification_mode", "nats_subject").
+				Where(clause.Eq{Column: "id", Value: ids}).Find(&snapshots).Error; err != nil {
+				return err
+			}
+			for _, d := range snapshots {
+				domains[d.ID] = models.Domain{NotificationMode: d.NotificationMode, NATSSubject: d.NatsSubject}
+			}
+		}
+		updates := make(map[targetSnapshot][]string)
+		for _, delivery := range deliveries {
+			domain, known := domains[delivery.DomainID]
+			target := targetSnapshot{delivery.NotificationMode, delivery.TargetSubject}
+			// The persisted URL is the source of truth. Domain settings can
+			// change between dispatch and migration.
+			if target.NotificationMode == "" {
+				url := strings.ToLower(strings.TrimSpace(delivery.TargetURL))
+				switch {
+				case strings.HasPrefix(url, "http://"), strings.HasPrefix(url, "https://"):
+					target.NotificationMode = models.DomainNotificationWebhook
+				case strings.HasPrefix(url, "tls://"), strings.HasPrefix(url, "nats://"):
+					target.NotificationMode = models.DomainNotificationNATS
+				case known:
+					target.NotificationMode = domain.EffectiveNotificationMode()
+				}
+			}
+			if known && target.NotificationMode == models.DomainNotificationNATS && target.TargetSubject == "" {
+				target.TargetSubject = domain.EffectiveNATSSubject()
+			}
+			updates[target] = append(updates[target], delivery.ID)
+		}
+		for target, ids := range updates {
+			if err := batch.Table(table).Where(clause.Eq{Column: "id", Value: ids}).
+				UpdateColumns(map[string]any{"notification_mode": target.NotificationMode, "target_subject": target.TargetSubject}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}).Error
 	if err != nil {
 		return err
 	}
-	for _, field := range []string{"NotificationMode", "TargetSubject"} {
-		if err := m.AlterColumn(model, field); err != nil {
-			return err
-		}
-	}
-	return nil
+	return migrateLegacyColumns(tx, model, "NotificationMode", "TargetSubject")
 }

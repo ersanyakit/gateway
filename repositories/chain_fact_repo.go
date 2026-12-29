@@ -558,7 +558,7 @@ func (r *ChainFactRepo) listOwnedForDepositProcessing(ctx context.Context, limit
 		Where(clause.Or(eq("chain_facts.status", nil), in("chain_facts.status", []string{"", models.ChainFactStatusObserved}))).
 		Where(eq("chain_facts.direction", models.ChainFactDirectionTo)).
 		Where(nonBlank("chain_facts.amount_raw")).
-		Where(comparison{trimmed("chain_facts.amount_raw"), " <> ", "0"}).
+		Where(comparison{trimmed("chain_facts.amount_raw"), opNotEqual, "0"}).
 		Where(clause.Not(existsQuery(inbox))).
 		Where(retryable).
 		// Oldest-first ordering guarantees that a continuous stream of new facts

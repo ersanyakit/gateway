@@ -225,9 +225,6 @@ func (r *WalletAddressRepo) PeekNextHDIndex(ctx context.Context, tx *gorm.DB, me
 }
 
 func (r *WalletAddressRepo) lockReservationScope(ctx context.Context, tx *gorm.DB, req WalletAddressReservationRequest) error {
-	if tx.Dialector == nil || tx.Dialector.Name() != "postgres" {
-		return nil
-	}
 	key := fmt.Sprintf("wallet-address-reservation:%s:%s:%d", req.MerchantID, req.DomainID, req.HDAccountID)
 	return lockTransactionKey(ctx, tx, key)
 }

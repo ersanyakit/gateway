@@ -126,9 +126,6 @@ func (r *ReconciliationRepo) CreateScopedOpenIfMissing(ctx context.Context, scop
 }
 
 func lockReconciliationScope(ctx context.Context, tx *gorm.DB, scopeKey string) error {
-	if tx == nil || tx.Dialector == nil || tx.Dialector.Name() != "postgres" {
-		return nil
-	}
 	return lockTransactionKey(ctx, tx, scopeKey)
 }
 

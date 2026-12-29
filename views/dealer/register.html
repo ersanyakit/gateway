@@ -1,56 +1,40 @@
-<section class="merchant-auth merchant-register" aria-labelledby="onboarding-title">
-  <div class="auth-intro">
-    <div class="auth-kicker">İlk adımlar</div>
-    <h1 id="onboarding-title">Sitenizde kripto ödemeleri alın.</h1>
-    <p>Hesabınızı oluşturun, alan adınızı ve webhook adresinizi ekleyin. Ardından API üzerinden ödeme oturumları başlatın.</p>
+{{$tr := ne .Language "en"}}
+<section class="merchant-auth merchant-register" aria-labelledby="register-title">
+  <div class="auth-heading">
+    <img class="auth-art" src="/assets/illustrations/merchant-register.avif" width="512" height="512"
+         alt="{{if $tr}}Satıcı yeni işletme profiline fotoğrafını çiziyor.{{else}}A merchant sketches her picture for a new business profile.{{end}}" fetchpriority="high" draggable="false">
+    <h1 id="register-title">{{if $tr}}Üye işyeri kaydı{{else}}Merchant registration{{end}}</h1>
+    <p>{{if $tr}}İşletmeniz için bir Gateway hesabı oluşturun.{{else}}Create a Gateway account for your business.{{end}}</p>
   </div>
-
-  <ol class="auth-features auth-steps">
-    <li><strong>1</strong><span>Üye işyeri hesabı</span></li>
-    <li><strong>2</strong><span>Alan adı ve webhook</span></li>
-    <li><strong>3</strong><span>Ödeme API’si</span></li>
-  </ol>
-
-  <section class="auth-card" aria-labelledby="register-title">
-    <div class="auth-heading">
-      <div>
-        <h2 id="register-title">Üye işyeri kaydı</h2>
-        <p>İşletmenizin temel bilgilerini girin.</p>
-      </div>
-      <span class="auth-mark" aria-hidden="true">+</span>
-    </div>
-
+  <div class="auth-card">
     {{if .Error}}<div role="alert" class="auth-notice">{{.Error}}</div>{{end}}
 
     <form method="post" action="{{.RegisterURL}}">
-      <label for="name">
-        Üye işyeri adı
-        <input id="name" name="name" type="text" autocomplete="organization" minlength="3" required>
-      </label>
-
-      <label for="email">
-        E-posta
-        <input id="email" name="email" type="email" autocomplete="email" required>
-      </label>
-
-      <label for="email_repeat">
-        E-posta (tekrar)
-        <input id="email_repeat" name="email_repeat" type="email" autocomplete="email" required>
-      </label>
-
-      <label for="password">
-        Şifre
-        <input id="password" name="password" type="password" autocomplete="new-password" minlength="6" required>
-      </label>
-
-      <label for="password_repeat">
-        Şifre (tekrar)
-        <input id="password_repeat" name="password_repeat" type="password" autocomplete="new-password" minlength="6" required>
-      </label>
-
-      <button type="submit">Kaydı oluştur</button>
+      <div class="auth-field">
+        <label for="name">{{if $tr}}Üye işyeri adı{{else}}Business name{{end}}</label>
+        <input id="name" name="name" type="text" autocomplete="organization" placeholder="{{if $tr}}İşletmenizin adı{{else}}Your business name{{end}}" minlength="3" required>
+      </div>
+      <div class="auth-field">
+        <label for="email">{{if $tr}}E-posta{{else}}Email{{end}}</label>
+        <input id="email" name="email" type="email" autocomplete="email" placeholder="{{if $tr}}ornek@sirket.com{{else}}you@company.com{{end}}" required>
+      </div>
+      <div class="auth-field">
+        <label for="email_repeat">{{if $tr}}E-posta (tekrar){{else}}Confirm email{{end}}</label>
+        <input id="email_repeat" name="email_repeat" type="email" autocomplete="email" placeholder="{{if $tr}}E-posta adresinizi tekrar girin{{else}}Re-enter your email address{{end}}" required>
+      </div>
+      <div class="auth-field">
+        <label for="password">{{if $tr}}Şifre{{else}}Password{{end}}</label>
+        <input id="password" name="password" type="password" autocomplete="new-password" placeholder="{{if $tr}}En az 6 karakter{{else}}At least 6 characters{{end}}" minlength="6" required>
+      </div>
+      <div class="auth-field">
+        <label for="password_repeat">{{if $tr}}Şifre (tekrar){{else}}Confirm password{{end}}</label>
+        <input id="password_repeat" name="password_repeat" type="password" autocomplete="new-password" placeholder="{{if $tr}}Şifrenizi tekrar girin{{else}}Re-enter your password{{end}}" minlength="6" required>
+      </div>
+      <div class="auth-actions">
+        <a href="/?lang={{if $tr}}tr{{else}}en{{end}}" data-auth-close><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>{{if $tr}}Geri{{else}}Back{{end}}</a>
+        <button type="submit">{{if $tr}}Kaydı oluştur{{else}}Create account{{end}}<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+      </div>
     </form>
-
-    <p class="auth-return">Hesabınız varsa <a href="{{.LoginURL}}">giriş yapın</a>.</p>
-  </section>
+    <p class="auth-return">{{if $tr}}Hesabınız var mı?{{else}}Already have an account?{{end}} <a href="{{.LoginURL}}" data-auth="login">{{if $tr}}Giriş yapın{{else}}Log in{{end}}</a></p>
+  </div>
 </section>

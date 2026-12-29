@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"math/big"
-	"os"
 	"strings"
 	"testing"
 
@@ -14,7 +13,6 @@ import (
 
 	"core/services/dbmigrations/testdb"
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -100,7 +98,7 @@ func TestEvaluateExpectedReserveRejectsUnreadableComponent(t *testing.T) {
 }
 
 func TestReserveServiceOpenJobCreatesScopedReconciliation(t *testing.T) {
-	db := openReserveReconciliationPostgresTestDB(t)
+	db := testdb.Open(t)
 	if err := db.AutoMigrate(&models.ReconciliationJob{}); err != nil {
 		t.Fatalf("automigrate reconciliation jobs: %v", err)
 	}
@@ -169,20 +167,4 @@ func mustBigInt(raw string) *big.Int {
 		panic(raw)
 	}
 	return value
-}
-
-func openReserveReconciliationPostgresTestDB(t *testing.T) *gorm.DB {
-	t.Helper()
-	dsn := os.Getenv("OUTBOX_TEST_DATABASE_URL")
-	if strings.TrimSpace(dsn) == "" {
-		dsn = os.Getenv("MONEY_OUTBOX_TEST_DATABASE_URL")
-	}
-	if strings.TrimSpace(dsn) == "" {
-		dsn = os.Getenv("TEST_DATABASE_URL")
-	}
-	if strings.TrimSpace(dsn) == "" {
-		t.Skip("set OUTBOX_TEST_DATABASE_URL to run reserve reconciliation Postgres tests")
-	}
-
-	return testdb.Open(t, dsn)
 }

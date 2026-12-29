@@ -39,7 +39,7 @@ func HandleMerchantCreate(s *services.MerchantService) fiber.Handler {
 		if err := c.Bind().Body(&params); err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 				"success": false,
-				"error":   "Invalid JSON body: " + err.Error(),
+				"error":   "Invalid JSON body",
 			})
 		}
 		params.Context = c.Context()
@@ -72,7 +72,7 @@ func HandleMerchantFindById(s *services.MerchantService) fiber.Handler {
 		if err := c.Bind().Body(&params); err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 				"success": false,
-				"error":   "Invalid JSON body: " + err.Error(),
+				"error":   "Invalid JSON body",
 			})
 		}
 
@@ -99,7 +99,7 @@ func HandleMerchantFindByEmail(s *services.MerchantService) fiber.Handler {
 		if err := c.Bind().Body(&params); err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 				"success": false,
-				"error":   "Invalid JSON body: " + err.Error(),
+				"error":   "Invalid JSON body",
 			})
 		}
 
@@ -141,7 +141,7 @@ func HandleMerchantDeleteById(s *services.MerchantService) fiber.Handler {
 		if err := c.Bind().Body(&params); err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 				"success": false,
-				"error":   "Invalid JSON body: " + err.Error(),
+				"error":   "Invalid JSON body",
 			})
 		}
 
@@ -156,7 +156,7 @@ func HandleMerchantDeleteById(s *services.MerchantService) fiber.Handler {
 		err := s.DeleteByID(params)
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-				"error": "Failed to delete merchant by id: " + err.Error(),
+				"error": "Failed to delete merchant by id",
 			})
 		}
 
@@ -172,7 +172,7 @@ func HandleMerchantDeleteByEmail(s *services.MerchantService) fiber.Handler {
 		if err := c.Bind().Body(&params); err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 				"success": false,
-				"error":   "Invalid JSON body: " + err.Error(),
+				"error":   "Invalid JSON body",
 			})
 		}
 
@@ -187,7 +187,7 @@ func HandleMerchantDeleteByEmail(s *services.MerchantService) fiber.Handler {
 		err := s.DeleteByEmail(params)
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-				"error": "Failed to delete merchant by email: " + err.Error(),
+				"error": "Failed to delete merchant by email",
 			})
 		}
 
@@ -203,7 +203,7 @@ func HandleMerchantFetch(s *services.MerchantService) fiber.Handler {
 		if err := c.Bind().Body(&params); err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 				"success": false,
-				"error":   "Invalid JSON body: " + err.Error(),
+				"error":   "Invalid JSON body",
 			})
 		}
 
@@ -212,7 +212,7 @@ func HandleMerchantFetch(s *services.MerchantService) fiber.Handler {
 		merchants, cursor, err := s.Fetch(params)
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-				"error": "Failed to fetch merchants: " + err.Error(),
+				"error": "Failed to fetch merchants",
 			})
 		}
 

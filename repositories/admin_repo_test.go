@@ -8,7 +8,7 @@ import (
 )
 
 func TestEnsureBootstrapAdminPromotesExistingBootstrapWhenNoPrivilegedAdmin(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Admin{}); err != nil {
 		t.Fatalf("automigrate admin table: %v", err)
 	}
@@ -44,7 +44,7 @@ func TestEnsureBootstrapAdminPromotesExistingBootstrapWhenNoPrivilegedAdmin(t *t
 }
 
 func TestEnsureBootstrapAdminDoesNotPromoteWhenPrivilegedAdminExists(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Admin{}); err != nil {
 		t.Fatalf("automigrate admin table: %v", err)
 	}
@@ -77,7 +77,7 @@ func TestEnsureBootstrapAdminDoesNotPromoteWhenPrivilegedAdminExists(t *testing.
 }
 
 func TestAdminRepoSetRoleAndCountActivePrivileged(t *testing.T) {
-	db := openMoneyEventOutboxPostgresTestDB(t)
+	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Admin{}); err != nil {
 		t.Fatalf("automigrate admin table: %v", err)
 	}

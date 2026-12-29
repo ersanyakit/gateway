@@ -16,7 +16,7 @@ const (
 )
 
 type WithdrawalRequest struct {
-	ID         uuid.UUID  `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	ID         uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
 	MerchantID uuid.UUID  `gorm:"type:uuid;not null;index" json:"merchant_id"`
 	Merchant   Merchant   `gorm:"constraint:OnDelete:CASCADE;" json:"-"`
 	DomainID   *uuid.UUID `gorm:"type:uuid;index" json:"domain_id,omitempty"`
