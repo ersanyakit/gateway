@@ -99,25 +99,12 @@ func rateKey(c fiber.Ctx) string {
 	if auth := c.Get("Authorization"); auth != "" {
 		return "auth:" + hashRateLimitSecret(auth)
 	}
-	return "ip:" + c.IP()
+	return "ip:" + helpers.ClientIPString(c)
 }
 
 func hashRateLimitSecret(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])
-}
-
-func distributedRateLimitRequired() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("APP_SCALE_MODE"))) {
-	case "production", "prod", "distributed":
-		return true
-	}
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("PRODUCTION_SCALE_MODE"))) {
-	case "1", "true", "yes", "on":
-		return true
-	default:
-		return false
-	}
 }
 
 func RateLimitPaymentCreate() fiber.Handler {
@@ -151,7 +138,7 @@ func RateLimitAPIKeyWithStore(store APIKeyRateLimitStore) fiber.Handler {
 			}
 			return c.Next()
 		}
-		if distributedRateLimitRequired() {
+		if helpers.DistributedModeEnabled() {
 			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
 				"success": false,
 				"error":   "distributed rate limit store required",
@@ -169,7 +156,7 @@ func RateLimitAPIKeyWithStore(store APIKeyRateLimitStore) fiber.Handler {
 
 func RateLimitCheckout() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		key := c.IP()
+		key := helpers.ClientIPString(c)
 		if !checkoutLimiter.allow(key) {
 			return c.Status(fiber.StatusTooManyRequests).SendString("Too many requests")
 		}
@@ -199,12 +186,12 @@ func adminAuthRateKey(c fiber.Ctx) string {
 	if tempSession == "" {
 		tempSession = strings.TrimSpace(c.Cookies("admin_totp_setup"))
 	}
-	return "admin-auth:" + c.IP() + ":" + hashRateLimitSecret(email+"|"+tempSession)
+	return "admin-auth:" + helpers.ClientIPString(c) + ":" + hashRateLimitSecret(email+"|"+tempSession)
 }
 
 func RateLimitSupport() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		if !supportLimiter.allow(c.IP()) {
+		if !supportLimiter.allow(helpers.ClientIPString(c)) {
 			return c.SendStatus(fiber.StatusTooManyRequests)
 		}
 		return c.Next()

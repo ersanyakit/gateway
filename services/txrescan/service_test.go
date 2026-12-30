@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -892,26 +891,8 @@ func TestScanBitcoinRejectsMissingPrevoutOwnership(t *testing.T) {
 	}
 }
 
-func TestRescanAppliesCandidateFinalityToExistingTransactions(t *testing.T) {
-	source, err := os.ReadFile("service.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := string(source)
-	for _, token := range []string{
-		"applyTransactionFinality(ctx, candidate)",
-		"func (s *Service) applyTransactionFinality",
-		"s.TransactionRepo.MarkFinality(ctx, uniqueHash, candidate.Confirmations, required, finalized)",
-		"s.TransactionRepo.MarkFailed(ctx, uniqueHash)",
-		"errors.Is(err, gorm.ErrRecordNotFound)",
-	} {
-		if !strings.Contains(body, token) {
-			t.Fatalf("txrescan finality integration missing %q", token)
-		}
-	}
-}
-
-func TestFilterMerchantEventsDropsOtherMerchantEventsInMixedTransaction(t *testing.T) {
+func rescanWallets(t *testing.T) (*gorm.DB, models.Wallet, models.Wallet) {
+	t.Helper()
 	db := testdb.Open(t)
 	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}); err != nil {
 		t.Fatalf("automigrate wallet ownership tables: %v", err)
@@ -948,6 +929,13 @@ func TestFilterMerchantEventsDropsOtherMerchantEventsInMixedTransaction(t *testi
 		t.Fatalf("seed wallets: %v", err)
 	}
 
+	return db, walletA, walletB
+}
+
+func TestFilterOwnedInboundEventsDropsOtherMerchantEventsInMixedTransaction(t *testing.T) {
+	db, a, b := rescanWallets(t)
+	ctx := t.Context()
+	addressA, addressB := a.EthereumAddress, b.EthereumAddress
 	from := "0x9999999999999999999999999999999999999999"
 	external := "0x3333333333333333333333333333333333333333"
 	amount := "100"
@@ -955,8 +943,9 @@ func TestFilterMerchantEventsDropsOtherMerchantEventsInMixedTransaction(t *testi
 	pending := models.TransactionStatusPending
 	failed := models.TransactionStatusFailed
 	filtered, err := (&Service{
+		Registry:   configurations.NewAssetRegistry(),
 		WalletRepo: repositories.NewWalletRepo(repositories.NewDomainRepo(repositories.NewMerchantRepo(db, nil))),
-	}).filterMerchantEvents(ctx, constants.Ethereum, []eventCandidate{
+	}).filterOwnedInboundEvents(ctx, constants.Ethereum, []eventCandidate{
 		{Type: "deposit", Tx: &types.TransactionParam{ChainID: constants.Ethereum, Hash: stringPtr("0xmixed"), From: &from, To: &addressA, Amount: &amount, Status: &confirmed}},
 		{Type: "deposit", Tx: &types.TransactionParam{ChainID: constants.Ethereum, Hash: stringPtr("0xmixed"), From: &from, To: &addressB, Amount: &amount, Status: &confirmed}},
 		{Type: "outgoing", Tx: &types.TransactionParam{ChainID: constants.Ethereum, Hash: stringPtr("0xoutgoing"), From: &addressA, To: &external, Amount: &amount, Status: &confirmed}},
@@ -965,13 +954,132 @@ func TestFilterMerchantEventsDropsOtherMerchantEventsInMixedTransaction(t *testi
 		{Type: "pending", Tx: &types.TransactionParam{ChainID: constants.Ethereum, Hash: stringPtr("0xpending"), From: &from, To: &addressA, Amount: &amount, Status: &pending}},
 		{Type: "missing_status", Tx: &types.TransactionParam{ChainID: constants.Ethereum, Hash: stringPtr("0xmissing"), From: &from, To: &addressA, Amount: &amount}},
 		{Type: "failed", Tx: &types.TransactionParam{ChainID: constants.Ethereum, Hash: stringPtr("0xfailed"), From: &from, To: &addressA, Amount: &amount, Status: &failed}},
-	}, merchantA.ID)
+	}, &a.MerchantID)
 	if err != nil {
 		t.Fatalf("filter merchant events: %v", err)
 	}
 	if len(filtered) != 1 || filtered[0].Tx == nil || filtered[0].Tx.To == nil || *filtered[0].Tx.To != addressA {
 		t.Fatalf("filtered events = %#v, want only merchant A address", filtered)
 	}
+}
+
+func TestRescanSingleHashScopesDepositsAndSettlesOnce(t *testing.T) {
+	db, a, b := rescanWallets(t)
+	ctx := t.Context()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(db.AutoMigrate(
+		&models.WalletAddressLookup{}, &models.WalletAddress{}, &models.PaymentSession{}, &models.PaymentDepositAllocation{},
+		&models.Transaction{}, &models.Deposit{}, &models.ChainFact{}, &models.ChainState{}, &models.Block{},
+		&models.MoneyEventInbox{}, &models.MoneyEventOutbox{}, &models.LedgerEntry{}, &models.LedgerBalanceProjection{},
+		&models.ReconciliationJob{}, &models.SweepJob{},
+	))
+	for _, wallet := range []models.Wallet{a, b} {
+		check(repositories.NewWalletAddressLookupRepo(db).UpsertWallet(ctx, wallet))
+	}
+	const chain = constants.Ethereum
+	const token = "0x3333333333333333333333333333333333333333"
+	const sender = "0x9999999999999999999999999999999999999999"
+	hash := "0x" + strings.Repeat("a", 64)
+	identity := `"blockNumber":"0x64","blockHash":"0xabc","transactionIndex":"0x0"`
+	receiptID := fmt.Sprintf(`"transactionHash":%q,%s`, hash, identity)
+	transfer := func(index int, contract, from, to string) string {
+		return fmt.Sprintf(`{%s,"logIndex":"0x%x","address":%q,"topics":[%q,"0x%064s","0x%064s"],"data":"0x%064x"}`,
+			receiptID, index, contract, erc20TransferTopic, from[2:], to[2:], 42)
+	}
+	// Only the native transfer to A and the registered token transfer to B are
+	// inbound. The other logs represent an unknown asset, self-transfer and
+	// third-party recipient, respectively.
+	logs := strings.Join([]string{
+		transfer(0, token, sender, b.EthereumAddress),
+		transfer(1, "0x4444444444444444444444444444444444444444", sender, a.EthereumAddress),
+		transfer(2, token, a.EthereumAddress, a.EthereumAddress),
+		transfer(3, token, sender, "0x5555555555555555555555555555555555555555"),
+	}, ",")
+	block := fmt.Sprintf(`{"number":"0x64","hash":"0xabc","parentHash":"0x123","transactions":[%q]}`, hash)
+	rpc := outboundResponses{
+		"eth_getTransactionByHash":  fmt.Sprintf(`{"hash":%q,"chainId":"0x1","from":%q,"to":%q,"value":"0x2a","input":"0x",%s}`, hash, sender, a.EthereumAddress, identity),
+		"eth_getTransactionReceipt": `{` + receiptID + `,"status":"0x1","logs":[` + logs + `]}`,
+		"eth_getBlockByNumber":      block,
+		"eth_blockNumber":           `"0x66"`,
+		"trace_transaction":         fmt.Sprintf(`[{"type":"call","transactionHash":%q,"traceAddress":[]}]`, hash),
+	}
+	registry := asset.NewRegistry()
+	registry.Register(asset.NewEVMNative(chain, "ETH", "Ethereum", 18))
+	registry.Register(asset.NewERC20(chain, token, "TEST", "Test", 6))
+	wallets := repositories.NewWalletRepo(repositories.NewDomainRepo(repositories.NewMerchantRepo(db, nil)))
+	s := New(configurations.NewChainFactory(), registry, repositories.NewTransactionRepo(db), wallets)
+	s.client.Transport = rpc
+	s.Confirmations = func(constants.ChainID) uint { return 3 }
+	s.ChainFactRepo = repositories.NewChainFactRepo(db)
+	s.ChainStateRepo = repositories.NewChainStateRepo(db)
+	s.DepositRepo = repositories.NewDepositRepo(db)
+	s.PaymentRepo = repositories.NewPaymentRepo(db)
+	s.LedgerRepo = repositories.NewLedgerRepo(db)
+	s.SweepJobRepo = repositories.NewSweepJobRepo(db)
+	var changed []uuid.UUID
+	s.NotifyMerchant = func(id uuid.UUID) { changed = append(changed, id) }
+	countRows := func(model any) int64 {
+		t.Helper()
+		var count int64
+		check(db.Model(model).Count(&count).Error)
+		return count
+	}
+	assertRows := func(want int64) {
+		t.Helper()
+		for _, model := range []any{&models.Transaction{}, &models.ChainFact{}, &models.Deposit{}, &models.SweepJob{}} {
+			if count := countRows(model); count != want {
+				t.Fatalf("%T count = %d, want %d", model, count, want)
+			}
+		}
+	}
+	incomplete := *s
+	incomplete.DepositRepo = nil
+	if _, err := incomplete.Rescan(ctx, chain, hash); err == nil || !strings.Contains(err.Error(), "not ready") {
+		t.Fatalf("rescan without a deposit processor: %v", err)
+	}
+	rpc["eth_getBlockByNumber"] = strings.Replace(block, hash, "0xother", 1)
+	if _, err := s.Rescan(ctx, chain, hash); !errors.Is(err, ErrIncompleteProviderResponse) {
+		t.Fatalf("rescan missing canonical inclusion: %v", err)
+	}
+	rpc["eth_getBlockByNumber"] = block
+	if _, err := s.RescanForMerchant(ctx, chain, hash, uuid.New()); !errors.Is(err, ErrUnauthorizedTx) {
+		t.Fatalf("unauthorized rescan: %v", err)
+	}
+	assertRows(0)
+	if countRows(&models.Block{}) != 0 || countRows(&models.LedgerEntry{}) != 0 {
+		t.Fatal("rejected rescan wrote canonical evidence or ledger entries")
+	}
+	first, err := s.RescanForMerchant(ctx, chain, hash, a.MerchantID)
+	check(err)
+	if first.Events != 1 || first.DepositsCreated != 1 || first.DepositsFinalized != 1 || len(first.UniqueHashes) != 1 {
+		t.Fatalf("merchant result: %+v", first)
+	}
+	assertRows(1)
+	var tx models.Transaction
+	check(db.First(&tx).Error)
+	if tx.UniqueHash != first.UniqueHashes[0] || tx.WalletID == nil || *tx.WalletID != a.ID || tx.Symbol != "ETH" ||
+		tx.FinalizedAt == nil || tx.Status != models.TransactionStatusConfirmed || tx.Confirmations != 3 || tx.ConfirmationsRequired != 3 {
+		t.Fatalf("merchant transaction: %+v", tx)
+	}
+	admin, err := s.Rescan(ctx, chain, hash)
+	check(err)
+	if admin.Events != 2 || admin.DepositsCreated != 1 || admin.DepositsFinalized != 1 || len(admin.UniqueHashes) != 2 {
+		t.Fatalf("admin result: %+v", admin)
+	}
+	assertRows(2)
+	entries := countRows(&models.LedgerEntry{})
+	replay, err := s.Rescan(ctx, chain, hash)
+	check(err)
+	if replay.DepositsCreated != 0 || replay.DepositsFinalized != 0 || !reflect.DeepEqual(replay.UniqueHashes, admin.UniqueHashes) ||
+		entries == 0 || countRows(&models.LedgerEntry{}) != entries || !reflect.DeepEqual(changed, []uuid.UUID{a.MerchantID, b.MerchantID}) {
+		t.Fatalf("duplicate settlement: %+v, notifications=%v", replay, changed)
+	}
+	assertRows(2)
 }
 
 func TestCandidateAssetSupportedRejectsTokenEventWithoutIdentity(t *testing.T) {
@@ -1012,354 +1120,6 @@ func TestReceiptStatusFailsClosedForUnknownValues(t *testing.T) {
 	}
 	if got := receiptStatus(""); got != "" {
 		t.Fatalf("missing status = %q, want fail-closed empty", got)
-	}
-}
-
-type fakeHistoricalRangeScanner struct {
-	eventsByBlock map[int64][]HistoricalEvent
-	attestations  map[int64]HistoricalBlockAttestation
-}
-
-func (f fakeHistoricalRangeScanner) ScanBlock(ctx context.Context, chainID constants.ChainID, blockNumber int64) ([]HistoricalEvent, error) {
-	out := make([]HistoricalEvent, len(f.eventsByBlock[blockNumber]))
-	copy(out, f.eventsByBlock[blockNumber])
-	return out, nil
-}
-
-func (f fakeHistoricalRangeScanner) AttestBlock(_ context.Context, chainID constants.ChainID, blockNumber int64) (HistoricalBlockAttestation, error) {
-	if attestation, ok := f.attestations[blockNumber]; ok {
-		return attestation, nil
-	}
-	events := f.eventsByBlock[blockNumber]
-	transactionIDs := make([]string, 0, len(events))
-	seen := make(map[string]struct{}, len(events))
-	blockHash := fmt.Sprintf("block-hash-%d", blockNumber)
-	parentHash := fmt.Sprintf("block-hash-%d", blockNumber-1)
-	for _, event := range events {
-		if event.Tx.BlockHash != nil && strings.TrimSpace(*event.Tx.BlockHash) != "" {
-			blockHash = *event.Tx.BlockHash
-		}
-		if event.Tx.ParentHash != nil && strings.TrimSpace(*event.Tx.ParentHash) != "" {
-			parentHash = *event.Tx.ParentHash
-		}
-		if event.Tx.Hash == nil {
-			continue
-		}
-		id := historicalIdentifier(chainID, *event.Tx.Hash)
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		transactionIDs = append(transactionIDs, *event.Tx.Hash)
-	}
-	return HistoricalBlockAttestation{
-		ChainID:               chainID,
-		BlockNumber:           blockNumber,
-		BlockHash:             blockHash,
-		ParentHash:            parentHash,
-		TransactionCount:      len(transactionIDs),
-		TransactionIDs:        transactionIDs,
-		ScannedTransactionIDs: append([]string{}, transactionIDs...),
-		Complete:              true,
-	}, nil
-}
-
-type recordingHistoricalScanner struct {
-	calls []int64
-}
-
-func (f *recordingHistoricalScanner) ScanBlock(_ context.Context, chainID constants.ChainID, blockNumber int64) ([]HistoricalEvent, error) {
-	f.calls = append(f.calls, blockNumber)
-	block := fmt.Sprintf("%d", blockNumber)
-	hash := fmt.Sprintf("tx-%d", blockNumber)
-	blockHash := fmt.Sprintf("block-hash-%d", blockNumber)
-	parentHash := fmt.Sprintf("block-hash-%d", blockNumber-1)
-	logIndex := "tx:0"
-	return []HistoricalEvent{{
-		Type: "native_transfer",
-		Tx: types.TransactionParam{
-			ChainID:    chainID,
-			Hash:       &hash,
-			Block:      &block,
-			BlockHash:  &blockHash,
-			ParentHash: &parentHash,
-			LogIndex:   &logIndex,
-		},
-	}}, nil
-}
-
-func (f *recordingHistoricalScanner) AttestBlock(_ context.Context, chainID constants.ChainID, blockNumber int64) (HistoricalBlockAttestation, error) {
-	txID := fmt.Sprintf("tx-%d", blockNumber)
-	return HistoricalBlockAttestation{
-		ChainID:               chainID,
-		BlockNumber:           blockNumber,
-		BlockHash:             fmt.Sprintf("block-hash-%d", blockNumber),
-		ParentHash:            fmt.Sprintf("block-hash-%d", blockNumber-1),
-		TransactionCount:      1,
-		TransactionIDs:        []string{txID},
-		ScannedTransactionIDs: []string{txID},
-		Complete:              true,
-	}, nil
-}
-
-type memoryHistoricalCheckpointStore struct {
-	completed int64
-	failAt    int64
-	stores    []int64
-}
-
-func (s *memoryHistoricalCheckpointStore) LoadHistoricalRangeCheckpoint(context.Context, string, constants.ChainID) (int64, error) {
-	return s.completed, nil
-}
-
-func (s *memoryHistoricalCheckpointStore) StoreHistoricalRangeCheckpoint(_ context.Context, _ string, _ constants.ChainID, block int64) error {
-	s.stores = append(s.stores, block)
-	if block == s.failAt {
-		return errors.New("checkpoint unavailable")
-	}
-	s.completed = block
-	return nil
-}
-
-func TestReplayHistoricalRangeResumesFromLastDurableCheckpoint(t *testing.T) {
-	store := &memoryHistoricalCheckpointStore{failAt: 101}
-	firstScanner := &recordingHistoricalScanner{}
-	service := &Service{}
-	first, err := service.ReplayHistoricalRange(context.Background(), HistoricalRangeRequest{
-		ChainID:         constants.Ethereum,
-		From:            100,
-		To:              102,
-		Scanner:         firstScanner,
-		CheckpointKey:   "repair-job",
-		CheckpointStore: store,
-	})
-	if err == nil || !strings.Contains(err.Error(), "store historical range checkpoint at block 101") {
-		t.Fatalf("error = %v, want checkpoint failure", err)
-	}
-	if store.completed != 100 || first.LastCompletedBlock != 100 || first.NextBlock != 101 || first.Blocks != 1 {
-		t.Fatalf("first checkpoint/result = %d/%#v, want durable block 100", store.completed, first)
-	}
-	if !reflect.DeepEqual(firstScanner.calls, []int64{100, 101}) {
-		t.Fatalf("first scanner calls = %#v", firstScanner.calls)
-	}
-
-	store.failAt = 0
-	secondScanner := &recordingHistoricalScanner{}
-	second, err := service.ReplayHistoricalRange(context.Background(), HistoricalRangeRequest{
-		ChainID:         constants.Ethereum,
-		From:            100,
-		To:              102,
-		Scanner:         secondScanner,
-		CheckpointKey:   "repair-job",
-		CheckpointStore: store,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(secondScanner.calls, []int64{101, 102}) {
-		t.Fatalf("resume scanner calls = %#v, want [101 102]", secondScanner.calls)
-	}
-	if store.completed != 102 || second.LastCompletedBlock != 102 || second.NextBlock != 103 || second.Blocks != 2 {
-		t.Fatalf("second checkpoint/result = %d/%#v, want durable block 102", store.completed, second)
-	}
-}
-
-func TestReplayHistoricalRangeRejectsBlockParityBeforeCheckpoint(t *testing.T) {
-	claimedBlock := "99"
-	hash := "wrong-block"
-	blockHash := "block-hash-100"
-	logIndex := "tx:0"
-	store := &memoryHistoricalCheckpointStore{}
-	result, err := (&Service{}).ReplayHistoricalRange(context.Background(), HistoricalRangeRequest{
-		ChainID: constants.Ethereum,
-		From:    100,
-		To:      100,
-		Scanner: fakeHistoricalRangeScanner{eventsByBlock: map[int64][]HistoricalEvent{100: {{
-			Type: "native_transfer",
-			Tx:   types.TransactionParam{ChainID: constants.Ethereum, Hash: &hash, Block: &claimedBlock, BlockHash: &blockHash, LogIndex: &logIndex},
-		}}}},
-		CheckpointKey:   "parity-job",
-		CheckpointStore: store,
-	})
-	if !errors.Is(err, ErrIncompleteProviderResponse) {
-		t.Fatalf("error = %v, want incomplete provider response", err)
-	}
-	if result.LastCompletedBlock != 99 || store.completed != 0 || len(store.stores) != 0 {
-		t.Fatalf("checkpoint advanced on parity failure: result=%#v store=%#v", result, store)
-	}
-}
-
-type historicalScannerWithoutAttestation struct{}
-
-func (historicalScannerWithoutAttestation) ScanBlock(context.Context, constants.ChainID, int64) ([]HistoricalEvent, error) {
-	return []HistoricalEvent{}, nil
-}
-
-func TestReplayHistoricalRangeRequiresCoverageAttestationBeforeCheckpoint(t *testing.T) {
-	store := &memoryHistoricalCheckpointStore{}
-	_, err := (&Service{}).ReplayHistoricalRange(context.Background(), HistoricalRangeRequest{
-		ChainID:         constants.Ethereum,
-		From:            100,
-		To:              100,
-		Scanner:         historicalScannerWithoutAttestation{},
-		CheckpointKey:   "missing-attestation",
-		CheckpointStore: store,
-	})
-	if !errors.Is(err, ErrIncompleteProviderResponse) {
-		t.Fatalf("error = %v, want incomplete provider response", err)
-	}
-	if store.completed != 0 || len(store.stores) != 0 {
-		t.Fatalf("checkpoint advanced without attestation: %#v", store)
-	}
-}
-
-func TestReplayHistoricalRangeRejectsTruncatedTransactionCoverageBeforeCheckpoint(t *testing.T) {
-	store := &memoryHistoricalCheckpointStore{}
-	scanner := fakeHistoricalRangeScanner{
-		eventsByBlock: map[int64][]HistoricalEvent{100: {}},
-		attestations: map[int64]HistoricalBlockAttestation{100: {
-			ChainID:               constants.Ethereum,
-			BlockNumber:           100,
-			BlockHash:             "block-hash-100",
-			ParentHash:            "block-hash-99",
-			TransactionCount:      2,
-			TransactionIDs:        []string{"0xone", "0xtwo"},
-			ScannedTransactionIDs: []string{"0xone"},
-			Complete:              true,
-		}},
-	}
-	result, err := (&Service{}).ReplayHistoricalRange(context.Background(), HistoricalRangeRequest{
-		ChainID:         constants.Ethereum,
-		From:            100,
-		To:              100,
-		Scanner:         scanner,
-		CheckpointKey:   "truncated-coverage",
-		CheckpointStore: store,
-	})
-	if !errors.Is(err, ErrIncompleteProviderResponse) {
-		t.Fatalf("error = %v, want incomplete provider response", err)
-	}
-	if result.LastCompletedBlock != 99 || store.completed != 0 || len(store.stores) != 0 {
-		t.Fatalf("checkpoint advanced on truncated coverage: result=%#v store=%#v", result, store)
-	}
-}
-
-func TestReplayHistoricalRangeAdvancesForAttestedEmptyBlock(t *testing.T) {
-	store := &memoryHistoricalCheckpointStore{}
-	result, err := (&Service{}).ReplayHistoricalRange(context.Background(), HistoricalRangeRequest{
-		ChainID:         constants.Ethereum,
-		From:            100,
-		To:              100,
-		Scanner:         fakeHistoricalRangeScanner{eventsByBlock: map[int64][]HistoricalEvent{100: {}}},
-		CheckpointKey:   "attested-empty",
-		CheckpointStore: store,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Blocks != 1 || result.Events != 0 || result.LastCompletedBlock != 100 || store.completed != 100 {
-		t.Fatalf("attested empty result/store = %#v/%#v", result, store)
-	}
-}
-
-func TestReplayHistoricalRangeRecordsFactsIdempotently(t *testing.T) {
-	db := testdb.Open(t)
-	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.Block{}, &models.Transaction{}, &models.ChainFact{}); err != nil {
-		t.Fatalf("automigrate chain facts: %v", err)
-	}
-	merchant := models.Merchant{ID: uuid.New(), Name: "range-merchant", Email: "range@example.com", Password: "x", IsActive: true}
-	domain := models.Domain{ID: uuid.New(), MerchantID: merchant.ID, DomainURL: "range.example.com", APIKey: "range-key", APISecret: "range-secret", HDAccountID: 1}
-	wallet := models.Wallet{
-		ID: uuid.New(), MerchantID: merchant.ID, DomainID: domain.ID, HDAccountID: 1, HDAddressId: 1,
-		ProductID: "range-wallet", UserID: "range-user", BitcoinAddress: "btc-range", EthereumAddress: "0x1111111111111111111111111111111111111111",
-		AvalancheAddress: "avax-range", BinanceAddress: "bnb-range", BaseAddress: "base-range", ArbitrumAddress: "arb-range",
-		UnichainAddress: "uni-range", TronAddress: "tron-range", SolanaAddress: "sol-range", ChilizAddress: "chz-range", ChilizSpicyAddress: "spicy-range",
-	}
-	if err := db.Create(&merchant).Error; err != nil {
-		t.Fatalf("seed range merchant: %v", err)
-	}
-	if err := db.Create(&domain).Error; err != nil {
-		t.Fatalf("seed range domain: %v", err)
-	}
-	if err := db.Create(&wallet).Error; err != nil {
-		t.Fatalf("seed range wallet: %v", err)
-	}
-	registry := asset.NewRegistry()
-	registry.Register(asset.NewEVMNative(constants.Ethereum, "ETH", "Ethereum", 18))
-	service := &Service{
-		ChainFactRepo:   repositories.NewChainFactRepo(db),
-		TransactionRepo: repositories.NewTransactionRepo(db),
-		WalletRepo:      repositories.NewWalletRepo(repositories.NewDomainRepo(repositories.NewMerchantRepo(db, nil))),
-		Registry:        registry,
-	}
-	hash := "0x" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	unownedHash := "0x" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	unknownTokenHash := "0x" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	block := "100"
-	blockHash := "block-hash-100"
-	parentHash := "block-hash-99"
-	logIndex := "tx:0"
-	event := HistoricalEvent{
-		Type: "native_transfer",
-		Tx: types.TransactionParam{
-			Context:    context.Background(),
-			ChainID:    constants.Ethereum,
-			Symbol:     stringPtr("ETH"),
-			Decimals:   18,
-			Hash:       &hash,
-			Block:      &block,
-			BlockHash:  &blockHash,
-			ParentHash: &parentHash,
-			From:       stringPtr("0xfrom"),
-			To:         stringPtr(wallet.EthereumAddress),
-			Amount:     stringPtr("1"),
-			LogIndex:   &logIndex,
-			Status:     stringPtr(models.TransactionStatusConfirmed),
-		},
-		Confirmations:         12,
-		ConfirmationsRequired: 12,
-	}
-	unownedEvent := event
-	unownedEvent.Tx.Hash = &unownedHash
-	unownedEvent.Tx.To = stringPtr("0x9999999999999999999999999999999999999999")
-	unknownTokenEvent := event
-	unknownTokenEvent.Tx.Hash = &unknownTokenHash
-	unknownTokenEvent.Tx.Token = stringPtr("0x2222222222222222222222222222222222222222")
-	scanner := fakeHistoricalRangeScanner{eventsByBlock: map[int64][]HistoricalEvent{100: {event, unownedEvent, unknownTokenEvent}}}
-
-	first, err := service.ReplayHistoricalRange(context.Background(), HistoricalRangeRequest{
-		ChainID: constants.Ethereum,
-		From:    100,
-		To:      100,
-		Scanner: scanner,
-	})
-	if err != nil {
-		t.Fatalf("first replay: %v", err)
-	}
-	second, err := service.ReplayHistoricalRange(context.Background(), HistoricalRangeRequest{
-		ChainID: constants.Ethereum,
-		From:    100,
-		To:      100,
-		Scanner: scanner,
-	})
-	if err != nil {
-		t.Fatalf("second replay: %v", err)
-	}
-	if first.Events != 1 || second.Events != 1 {
-		t.Fatalf("events = %d/%d, want replay attempt counted once each run", first.Events, second.Events)
-	}
-	var count int64
-	if err := db.Model(&models.ChainFact{}).Where(clause.Eq{Column: "event_id", Value: repositories.ChainFactEventID(constants.Ethereum, hash, logIndex)}).Count(&count).Error; err != nil {
-		t.Fatalf("count chain facts: %v", err)
-	}
-	if count != 1 {
-		t.Fatalf("chain fact count = %d, want 1 after duplicate range replay", count)
-	}
-	if err := db.Model(&models.ChainFact{}).Count(&count).Error; err != nil {
-		t.Fatalf("count all chain facts: %v", err)
-	}
-	if count != 1 {
-		t.Fatalf("all chain fact count = %d, want only the owned inbound event", count)
 	}
 }
 
@@ -1952,5 +1712,65 @@ func observeCorrectionWait(t *testing.T, db *gorm.DB) func() {
 				t.Fatal("settlement did not wait for canonical correction")
 			}
 		}
+	}
+}
+
+// Public EVM nodes rarely offer trace_transaction. A plain transfer to a
+// merchant wallet must still be recorded, by hand and in the background.
+func TestDirectEVMTransferNeedsNoTraces(t *testing.T) {
+	ctx := t.Context()
+	db := testdb.Open(t)
+	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.WalletAddressLookup{}); err != nil {
+		t.Fatal(err)
+	}
+	const receiver, hash = "0x0000000000000000000000000000000000000002", "0xabc"
+	merchant := models.Merchant{ID: uuid.New(), Name: "Store", Email: "shop@example.test", IsActive: true}
+	domain := models.Domain{ID: uuid.New(), MerchantID: merchant.ID, DomainURL: "shop.example.test", HDAccountID: 1}
+	wallet := models.Wallet{ID: uuid.New(), DomainID: domain.ID, MerchantID: merchant.ID, ChilizAddress: receiver}
+	for _, row := range []any{&merchant, &domain, &wallet} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	wallets := repositories.NewWalletRepo(repositories.NewDomainRepo(repositories.NewMerchantRepo(db, nil)))
+	if err := repositories.NewWalletAddressLookupRepo(db).UpsertWallet(ctx, wallet); err != nil {
+		t.Fatal(err)
+	}
+	traced := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     int64  `json:"id"`
+			Method string `json:"method"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+		}
+		result, ok := map[string]string{
+			"eth_chainId":               `"0x15b38"`,
+			"eth_blockNumber":           `"0x64"`,
+			"eth_getTransactionByHash":  `{"hash":"0xabc","from":"0x0000000000000000000000000000000000000001","to":"` + receiver + `","value":"0x5","input":"0x","blockNumber":"0x64","blockHash":"0xblock","transactionIndex":"0x0"}`,
+			"eth_getTransactionReceipt": `{"transactionHash":"0xabc","transactionIndex":"0x0","blockNumber":"0x64","blockHash":"0xblock","status":"0x1","gasUsed":"0x5208","effectiveGasPrice":"0x1","logs":[]}`,
+			"eth_getBlockByNumber":      fmt.Sprintf(`{"number":"0x64","hash":"0xblock","parentHash":"0xparent","timestamp":"0x%x","transactions":["0xabc"]}`, time.Now().Unix()),
+		}[req.Method]
+		if !ok {
+			traced++
+			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"error":{"code":-32601,"message":"method not found"}}`, req.ID)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":%s}`, req.ID, result)
+	}))
+	defer server.Close()
+	chain := chainpkg.NewChilizChain()
+	chain.RPCHttp = []string{server.URL}
+	service := Service{Registry: configurations.NewAssetRegistry(), client: server.Client(), WalletRepo: wallets}
+	events, err := service.scanEVM(ctx, chain, hash)
+	if err != nil || len(events) != 1 || *events[0].Tx.Amount != "5" || traced == 0 {
+		t.Fatalf("manual rescan: events=%d traced=%d err=%v", len(events), traced, err)
+	}
+	traced = 0
+	id := chain.ChainID()
+	service.checkout = &models.PaymentSession{SelectedChainID: &id, SelectedSymbol: "CHZ", SelectedDecimals: 18, DepositAddress: receiver, CreatedAt: time.Now().Add(-time.Hour)}
+	if events, err = service.scanEVM(ctx, chain, hash); err != nil || len(events) != 1 || traced != 0 {
+		t.Fatalf("background check: events=%d traced=%d err=%v", len(events), traced, err)
 	}
 }

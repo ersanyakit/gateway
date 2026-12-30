@@ -311,7 +311,7 @@ func TestCustodySolanaNative(t *testing.T) {
 			}
 			w := custodyFixture(t, chain, from.String(), to.String(), "solana_unsigned_transaction.v1", payload)
 			client := rpc.NewWithCustomRPCClient(custodySolanaRPC{wire: payload, sig: signed.Signatures[0]})
-			sig, err := chain.signAndSendSolanaTransaction(t.Context(), client, tx, w, from, "transfer.native", "1000", to.String(), nil)
+			sig, err := chain.signAndSendSolanaTransaction(t.Context(), client, tx, w, from, "transfer.native", "1000", to.String(), solana.PublicKey{}, nil)
 			if valid && (err != nil || sig != signed.Signatures[0]) {
 				t.Fatalf("signed Solana transaction mismatch: %v", err)
 			}

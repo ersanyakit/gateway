@@ -239,7 +239,7 @@ Idempotency conflict example: reusing the same key with a different payload retu
 
 If a selected asset requires conversion and no usable price is available, the create request returns HTTP 503 before opening a payment session. Retry later with the same payload and idempotency key, using a fresh timestamp and signature. On hosted checkout, a failed quote leaves the asset selection unchanged.
 
-Redirect the customer to `checkout_url`. Ask them to keep the payment page open through confirmation. Automatic lookup runs only while the pay page is open and checks the selected recipient, network and asset. Creating the payment or polling the merchant API alone does not start a watch.
+Redirect the customer to `checkout_url`. The open pay page is checked every five seconds for the selected recipient, network and asset. After it closes, the gateway keeps checking a payable session in the background at longer intervals. A session has no address to check until the network and asset are selected.
 
 If the gateway verified a transfer with at least one network confirmation before the deadline, the hosted page can show `confirming` for up to 24 hours after expiry. New transfers cannot enter the session during that period. The customer can reopen the page to resume verification of the existing transaction. Wait for `paid` before fulfillment. For aggregate sessions, use the outstanding amount after each finalized partial payment. Address-only QR codes still require manual amount entry.
 
@@ -335,7 +335,7 @@ Response:
 
 Static addresses are deterministic inside the authenticated domain/product/user/asset scope. The asset scope is `chain_id`, `symbol`, and optional `token`; repeated calls for the same domain/product/user/asset return the existing address. Unsupported chains or assets return the V1 error envelope before wallet creation.
 
-Static addresses are not watched automatically. Collect the transaction hash from the sender or your own address index. Submit it with the network through signed `POST /api/v1/transaction/rescan` and verify the resulting transaction and ledger status. Issuing a static address alone does not trigger a webhook.
+Static addresses are checked in the background: every 30 seconds in the first hour, every 5 minutes in the first day, then every 15 minutes. Each chain covers its newest 2,000 static addresses. If a transfer is missing, submit its hash and network through signed `POST /api/v1/transaction/rescan` and verify the resulting transaction and ledger status. Issuing a static address alone does not trigger a webhook.
 
 ## Create Wallet Provider Wallet
 
@@ -384,7 +384,7 @@ GET /api/v1/wallet/list?user_id=customer_42
 GET /api/v1/wallet/balance?wallet_id=<uuid>
 ```
 
-Standalone wallets use the same [transaction rescan](#transaction-rescan) workflow as static addresses. The gateway checks ownership and finality before posting an eligible deposit to that wallet's ledger. Use `GET /api/v1/wallet/balance` for wallet-scoped balances and `GET /api/v1/common/balance` for domain aggregate balances.
+Standalone wallets are not checked automatically. Submit each deposit through [transaction rescan](#transaction-rescan). The gateway checks ownership and finality before posting an eligible deposit to that wallet's ledger. Use `GET /api/v1/wallet/balance` for wallet-scoped balances and `GET /api/v1/common/balance` for domain aggregate balances.
 
 A legacy static wallet can retain its original product ID with a lowercase token component. Use the separate `token` field for the case-sensitive identifier. Wallet balances also include `token`. If multiple registered mints have the same folded spelling, the server avoids guessing which one owns a legacy key.
 
@@ -917,7 +917,7 @@ Event examples:
 
 1. Merchant backend creates/reuses address with `POST /api/v1/payment/static-address`.
 2. Merchant shows the address to the customer.
-3. Merchant obtains the transaction hash and submits the network and hash to `POST /api/v1/transaction/rescan`.
+3. Gateway finds the transfer in a background check. For a missing transfer, the merchant submits the network and hash to `POST /api/v1/transaction/rescan`.
 4. Gateway verifies eligible transfers and emits applicable transaction events for the configured callback.
 5. Merchant verifies the signature and final status, then uses `event_id` to prevent duplicate credits.
 

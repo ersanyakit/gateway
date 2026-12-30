@@ -98,7 +98,7 @@ Example registered assets:
 3. The merchant creates an invoice/payment session through `/api/v1/payment/create`, hosted checkout, or the portal.
 4. The customer selects a supported network and asset on the checkout screen.
 5. Gateway creates the deposit address, expected amount, QR code, and realtime status channel for the payment session.
-6. While the pay page is open, the gateway looks up incoming transfers for the selected address and asset.
+6. The gateway looks up incoming transfers for the selected address and asset, every five seconds while the pay page is open and less often after it closes.
 7. The gateway independently verifies the transaction, destination, asset, amount, wallet ownership and required confirmations.
 8. When the payment session matches the expected amount and asset, payment status is updated. Underpaid, overpaid, partial paid, or succeeded events can be emitted.
 9. Ledger entries, deposit lifecycle, sweep/refund/payout jobs, and money event outbox flows progress idempotently.
@@ -106,11 +106,11 @@ Example registered assets:
 
 ### When deposit detection runs
 
-Keep the payment page open through confirmation. Tabs with the same payment selection share a subscription on each server. Closing the last tab ends the watch. Reopening a payable checkout checks recent activity again. Cancellation and a final outcome end tracking. A customer changing assets starts a new watch when the new pay page opens.
+An open payment page is checked every five seconds. Tabs with the same payment selection share a subscription on each server. After the last tab closes, the gateway keeps checking a payable checkout in the background: every 30 seconds in the first hour, then every 5 to 15 minutes. It also checks static addresses, and expired or canceled checkouts for 24 hours. A transfer to a closed checkout is recorded as a deposit but does not reopen the payment. Cancellation and a final outcome end tracking. A customer changing assets starts a new watch when the new pay page opens.
 
-For aggregate payments, each finalized installment reduces the amount shown on the form and in QR codes that support amounts. The payment deadline stops new transfers. If the open page verified an included transfer with at least one confirmation before the deadline, it can recheck that transaction for up to 24 more hours. Reopen the page to resume those checks. A mempool transaction alone does not qualify.
+For aggregate payments, each finalized installment reduces the amount shown on the form and in QR codes that support amounts. The payment deadline stops new transfers. If an included transfer with at least one confirmation was verified before the deadline, the gateway can recheck that transaction for up to 24 more hours. A mempool transaction alone does not qualify.
 
-There is no global chain scan, persistent scan cursor or block archive for checkout. Address providers see the public address being checked. Each check considers up to 10 candidate hashes. Provider delays, rate limits and bounded history can hide an older transfer. Automatic lookup covers direct native payments and supported token transfers. It excludes internal native transfers through contracts and standalone static wallets.
+There is no global chain scan, persistent scan cursor or block archive for checkout. Address providers see the public address being checked. Each check considers up to 10 candidate hashes. Provider delays, rate limits and bounded history can hide an older transfer. Automatic lookup covers direct native payments and supported token transfers. It excludes internal native transfers through contracts and wallets created through the wallet-provider API.
 
 For a missed transfer or a standalone wallet, submit the known hash in the portal or use signed `POST /api/v1/transaction/rescan` with the `transaction:rescan` scope. The operation checks that one transaction and can record canonical block evidence. Confirm the payment outcome before fulfillment. See [checkout discovery, providers and recovery](docs/chain-fact-boundary.md).
 
@@ -162,7 +162,7 @@ Developer-focused contribution and extension notes live in [Developer Guide](doc
 ├── static/                # Chain and coin images
 ├── types/                 # Request/response DTOs
 ├── views/                 # Merchant portal, admin, gateway, and invoice HTML views
-└── workers/               # Listeners, dispatcher, supervisor, and address index workers
+└── workers/               # Background worker supervision and shutdown
 ```
 
 ## Requirements
@@ -337,7 +337,6 @@ Required or critical variables:
 | `ALLOW_PRIVATE_WEBHOOK_URLS` | Allows webhook delivery to `localhost`, `127.0.0.1`, or private network IPs during local development. Ignored when `APP_ENV=production`. |
 | `ALLOW_AUTOMIGRATE_IN_PRODUCTION` | Default is `false`. Startup `AutoMigrate` does not run in production unless this is temporarily enabled in a controlled maintenance window. |
 | `GATEWAY_DB_MIGRATION_VERSION` | Evidence of the latest applied versioned GORM migration artifact. In production, it must match `services/dbmigrations.LatestID()`. |
-| `ADDRESS_INDEX_PRELOAD_LIMIT` | Leave unset (default `-1`) to load all local wallet addresses. An incomplete ownership index prevents startup. This preload does not query every address on-chain. |
 | `SIGNER_MODE` | `software`, `kms`, `hsm`, `mpc`, `vault`, or another external custody mode. `software` is for development only; production signing and watch-only address derivation fail closed without an active external custody adapter. |
 | `ALLOW_SOFTWARE_SIGNER_IN_PRODUCTION` | Legacy risk marker. Even if `true`, software signing is not allowed under `APP_ENV=production` and does not pass production readiness. |
 | `METRICS_BEARER_TOKEN` | Bearer token for the `/metrics` Prometheus endpoint. Required in production; if empty, the endpoint returns `503`. |
@@ -387,7 +386,6 @@ Optional service variables:
 | `RECONCILIATION_INTERVAL` | Ledger/reserve reconciliation worker interval. Default: `5m`. |
 | `RESERVE_RECONCILIATION_LIMIT` | Reserve reconciliation batch limit. Default: `200`, maximum: `1000`. |
 | `GATEWAY_SHUTDOWN_TIMEOUT` | Graceful shutdown timeout. Default: `5s`. |
-| `GATEWAY_VERBOSE_TX` | Enables detailed transaction logs. Accepts `true`, `1`, `yes`, `on`, or `verbose`. |
 | `GATEWAY_VERBOSE_EVENTS` | Enables detailed chain event logs. Accepts `true`, `1`, `yes`, `on`, or `verbose`. |
 | `FINALITY_CONFIRMATIONS_DEFAULT` | Default confirmation fallback. |
 | `CHAIN_<id>_CONFIRMATIONS` | Chain ID-specific confirmation override. |
@@ -709,16 +707,16 @@ In production, startup normally runs `VerifySchema`. Back up the database, rehea
 
 The application starts these background processes:
 
-- Address index preload and missing address backfill
+- One startup pass to fill missing addresses and verify wallet ownership records
 - Bootstrap admin account creation
 - Webhook retry worker
 - Payment session expiry worker
 - Deposit fact processing worker
 - Pending transaction finality worker
 - Ledger/reserve reconciliation worker
-- One idle checkout watcher for each registered network
+- One deposit watcher for each registered network
 
-An active checkout normally checks the selected address every five seconds and backs off after provider errors. The WebSocket subscription keeps the watch active. When disconnected, the pay page can request a single check through a status poll. Only a verified transfer meeting the confirmation requirement enters the deposit transaction. Merchant and checkout updates follow a successful commit. Existing fact processing, outbound confirmation, reconciliation and provider health checks run separately.
+An active checkout normally checks the selected address every five seconds and backs off after provider errors. The WebSocket subscription keeps the watch active. When disconnected, the pay page can request a single check through a status poll. Background checks cover addresses with no open page. Only a verified transfer meeting the confirmation requirement enters the deposit transaction. Merchant and checkout updates follow a successful commit. Existing fact processing, outbound confirmation, reconciliation and provider health checks run separately.
 
 Use `GET /api/v1/common/readiness` to validate gateway and wallet-provider readiness in live environments. The endpoint checks database access, production migration policy and `GATEWAY_DB_MIGRATION_VERSION` evidence, signer generation gates, backlog/drift state, all chain records, registered chain workers, Trust Wallet Core HD wallet derivation, and latest provider health snapshots. It returns `503` when dependencies are missing or broken. Provider health workers do not store raw RPC URLs or expose them through readiness/metric output. A healthy worker does not guarantee that a particular address index has caught up.
 
@@ -729,7 +727,7 @@ Every HTTP response carries `X-Request-ID`. Request logs are limited to method, 
 ## Security Notes
 
 - Load `MASTER_KEY` and session secrets from the production secret manager. Use `MNEMONIC_PHRASE` only for local development and tests.
-- After [migrating the database](docs/production-migration-discipline.md), run `./gateway -check-production` to verify settings, schema and external address derivation on each network. This command sends no transactions. See the [launch checks](docs/controlled-launch-readiness.md).
+- After [migrating the database](docs/production-migration-discipline.md), run `./gateway -check-production` to verify settings, schema and external address derivation on each network. This command sends no transactions. See the [launch checks](docs/controlled-launch-readiness.md) and the [server setup](docs/production-deployment.md).
 - Production startup requires current migration evidence and refuses to run with `ALLOW_AUTOMIGRATE_IN_PRODUCTION=true`.
 - `/metrics` should be exposed in production only behind a private network or reverse proxy allowlist and must require `METRICS_BEARER_TOKEN`.
 - Production custody cannot use in-process software signing or local private-key signing. Do not hold high-volume customer funds before KMS/HSM/MPC/Vault or an equivalent external signer adapter completes chain-specific signing.

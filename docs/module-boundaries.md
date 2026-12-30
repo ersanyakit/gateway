@@ -14,7 +14,7 @@ Application startup wiring belongs in the composition root:
 
 | Module | Owns tables/state | Accepts commands | Emits events |
 | --- | --- | --- | --- |
-| Chain indexer | `chain_states`, `chain_facts` | listener observations, historical replay | chain fact observations |
+| Checkout verification | Active address subscriptions and verified receipts | Open checkout, one-time check, manual recovery by hash | Verified transfer candidates |
 | Deposits | `deposits`, payment deposit allocations | finalized or confirming chain facts | `deposit.detected.v1`, `deposit.finalized.v1` |
 | Payments | `payment_sessions`, idempotency keys | payment creation, deposit match outcomes | `payment.*.v1` |
 | Ledger | `ledger_entries`, balance projections, holds | settlement, reversal, reserve and release commands | ledger journal records |
@@ -24,7 +24,7 @@ Application startup wiring belongs in the composition root:
 
 ## Boundary Rules
 
-- Chain listeners record facts only; they do not mutate payments, ledger balances, webhooks or sweeps directly.
+- Address queries return candidate hashes only. The deposit service verifies ownership and handles settlement. Checkout discovery never advances a chain cursor.
 - Deposit, payment, ledger and outbound modules use repositories or service interfaces at their boundary instead of arbitrary cross-module table updates.
 - Public partner API behavior remains compatible during refactors; structural moves need contract tests.
 - Worker loops must accept cancellation through context and be registered with the supervisor when added to startup.

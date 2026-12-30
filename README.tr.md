@@ -57,7 +57,7 @@ Gateway, merchant ve wallet ekiplerinin kripto para ödeme altyapısını sıfı
 - Admin paneli: merchant, withdrawal, refund, sweep, webhook replay, recovery ve admin kullanıcı yönetimi
 - `/api/v1` merchant API: API key, Bearer token, HMAC request signing, permission scopes ve IP allowlist
 - Idempotent payment creation ve duplicate request koruması
-- Ödeme sayfası açıkken Bitcoin, EVM, Solana ve TRON ağlarında seçili adresin takibi
+- Bitcoin, EVM, Solana ve TRON ağlarında ödeme adreslerinin ve statik adreslerin takibi
 - Durable chain fact, deposit fact processing, transaction finality ve payment matching
 - Webhook delivery, retry, replay, diagnostics ve imzalı callback event'leri
 - Exact EVM/Solana şemalarıyla statik HTTP kaynakları ve dinamik hosted checkout ödemeleri için opt-in x402 v2 seller middleware'i
@@ -98,7 +98,7 @@ Desteklenen ağlar:
 3. Merchant `/api/v1/payment/create`, hosted checkout veya panel üzerinden invoice/payment session oluşturur.
 4. Kullanıcı checkout ekranında desteklenen ağ ve varlığı seçer.
 5. Gateway ödeme oturumu için deposit address, expected amount, QR code ve realtime status kanalı üretir.
-6. Ödeme sayfası açık kaldığı sürece Gateway yalnızca seçilen adrese ve varlığa gelen transferleri sorgular.
+6. Gateway seçilen adrese ve varlığa gelen transferleri sorgular. Ödeme sayfası açıkken beş saniyede bir, kapandıktan sonra daha seyrek kontrol eder.
 7. Gateway işlemi, alıcıyı, varlığı, tutarı, cüzdanın kime ait olduğunu ve gerekli onay sayısını ağ üzerinden doğrular.
 8. Payment session beklenen tutar ve asset ile eşleştiğinde payment status güncellenir; underpaid, overpaid, partial paid veya succeeded event'leri üretilebilir.
 9. Ledger entry, deposit lifecycle, sweep/refund/payout job ve money event outbox akışları idempotent şekilde ilerler.
@@ -106,13 +106,13 @@ Desteklenen ağlar:
 
 ### Ödemeler ne zaman takip edilir?
 
-Onaylar tamamlanana kadar ödeme sayfasını açık tutun. Aynı sunucuda aynı ödeme ve varlık için açılan sekmeler tek bir adres izleyicisini paylaşır. Son sekme kapanınca izleme durur. Ödeme hâlâ açıksa sayfayı yeniden açtığınızda son hareketler tekrar kontrol edilir. İptal ve kesin sonuç takibi bitirir. Varlık değiştiğinde yeni ödeme ekranı açılınca yeni adres ve varlık izlenir.
+Açık ödeme sayfası beş saniyede bir kontrol edilir. Aynı sunucuda aynı ödeme ve varlık için açılan sekmeler tek bir adres izleyicisini paylaşır. Son sekme kapandıktan sonra ödenebilir durumdaki ödemeler arka planda izlenir: ilk bir saat 30 saniyede bir, sonra 5 ila 15 dakikada bir. Statik adresler ile süresi dolan veya iptal edilen ödemeler de (24 saat boyunca) kontrol edilir. Kapanmış bir ödemeye gelen transfer yatırma olarak kaydedilir ama ödemeyi yeniden açmaz. İptal ve kesin sonuç takibi bitirir. Varlık değiştiğinde yeni ödeme ekranı açılınca yeni adres ve varlık izlenir.
 
-Parçalı ödemeye izin verildiğinde, onayı tamamlanan her transferden sonra form kalan tutarı gösterir. Tutarı destekleyen QR kodları da güncellenir. Ödeme süresi dolunca yeni transfer kabul edilmez. Süre dolmadan en az bir ağ onayı alan ve açık ödeme ekranında doğrulanan işlemlerin kalan onayları 24 saate kadar kontrol edilebilir. Ekranı kapatırsanız kontrol durur, yeniden açarsanız devam eder. Henüz bloka girmemiş işlemler bu ek süreden yararlanamaz.
+Parçalı ödemeye izin verildiğinde, onayı tamamlanan her transferden sonra form kalan tutarı gösterir. Tutarı destekleyen QR kodları da güncellenir. Ödeme süresi dolunca yeni transfer kabul edilmez. Süre dolmadan en az bir ağ onayı alan ve doğrulanan işlemlerin kalan onayları 24 saate kadar kontrol edilebilir. Henüz bloka girmemiş işlemler bu ek süreden yararlanamaz.
 
-Gateway ödeme takibi için tüm zinciri taramaz, blok arşivi tutmaz ve taramanın kaldığı yeri kaydetmez. Sağlayıcı, sorgulanan açık cüzdan adresini görür. Her kontrolde en fazla 10 farklı işlem kimliği incelenir. Sağlayıcı gecikmesi, sorgu sınırları veya sınırlı işlem geçmişi nedeniyle eski bir ödeme gözden kaçabilir. Otomatik takip doğrudan gönderilen ağ parasını ve desteklenen token transferlerini kapsar. Akıllı sözleşme içinden gönderilen ağ parası ve bağımsız statik cüzdanlar otomatik izlenmez.
+Gateway ödeme takibi için tüm zinciri taramaz, blok arşivi tutmaz ve taramanın kaldığı yeri kaydetmez. Sağlayıcı, sorgulanan açık cüzdan adresini görür. Her kontrolde en fazla 10 farklı işlem kimliği incelenir. Sağlayıcı gecikmesi, sorgu sınırları veya sınırlı işlem geçmişi nedeniyle eski bir ödeme gözden kaçabilir. Otomatik takip doğrudan gönderilen ağ parasını ve desteklenen token transferlerini kapsar. Akıllı sözleşme içinden gönderilen ağ parası ve cüzdan sağlayıcı API'siyle oluşturulan cüzdanlar otomatik izlenmez.
 
-Görünmeyen bir ödeme veya statik cüzdana gelen bir transfer için işlem kimliğini panelde yeniden sorgulayın. API kullanıyorsanız `transaction:rescan` yetkisiyle imzalı `POST /api/v1/transaction/rescan` isteği gönderin. Bu işlem yalnızca verilen transferi inceler ve ilgili bloğun doğrulama bilgisini kaydedebilir. Siparişi teslim etmeden önce ödeme sonucunu kontrol edin. [Sağlayıcılar, sorgu sınırları ve kurtarma](docs/chain-fact-boundary.md)
+Görünmeyen bir ödeme veya transfer için işlem kimliğini panelde yeniden sorgulayın. API kullanıyorsanız `transaction:rescan` yetkisiyle imzalı `POST /api/v1/transaction/rescan` isteği gönderin. Bu işlem yalnızca verilen transferi inceler ve ilgili bloğun doğrulama bilgisini kaydedebilir. Siparişi teslim etmeden önce ödeme sonucunu kontrol edin. [Sağlayıcılar, sorgu sınırları ve kurtarma](docs/chain-fact-boundary.md)
 
 ### Ödeme sayfasını açan ziyaretçinin IP adresi ve ülkesi
 
@@ -162,7 +162,7 @@ Geliştirici odaklı katkı ve genişletme notları [Geliştirici Rehberi](docs/
 ├── static/                # Chain/coin görselleri
 ├── types/                 # Request/response DTO'ları
 ├── views/                 # Merchant portal, admin, gateway ve invoice HTML view'ları
-└── workers/               # Listener, dispatcher, supervisor ve address index worker'ları
+└── workers/               # Arka plan görevlerinin başlatılması ve durdurulması
 ```
 
 ## Gereksinimler
@@ -337,7 +337,6 @@ Zorunlu veya kritik değişkenler:
 | `ALLOW_PRIVATE_WEBHOOK_URLS` | Lokal geliştirmede `localhost`, `127.0.0.1` veya özel ağ IP'lerine webhook göndermeye izin verir. `APP_ENV=production` iken dikkate alınmaz. |
 | `ALLOW_AUTOMIGRATE_IN_PRODUCTION` | Varsayılan `false`. `APP_ENV=production` iken startup `AutoMigrate` çalışmaz; schema harici/versioned migration süreciyle yönetilmelidir. Sadece kontrollü bakım penceresinde geçici `true` yapılmalıdır. |
 | `GATEWAY_DB_MIGRATION_VERSION` | Production readiness için uygulanmış son versioned GORM migration artifact id'si. `APP_ENV=production` altında `services/dbmigrations.LatestID()` ile eşleşmelidir. |
-| `ADDRESS_INDEX_PRELOAD_LIMIT` | Kayıtlı tüm cüzdan adreslerini belleğe yüklemek için boş bırakın (varsayılan `-1`). Eksik adres dizini uygulamanın başlamasını engeller. Bu işlem zincirdeki tüm adresleri sorgulamaz. |
 | `SIGNER_MODE` | `software`, `kms`, `hsm`, `mpc`, `vault` veya external custody modu. `software` sadece development içindir; production signing ve watch-only address derivation aktif external custody adapter olmadan hard-fail eder. |
 | `ALLOW_SOFTWARE_SIGNER_IN_PRODUCTION` | Legacy risk marker. `true` olsa bile `APP_ENV=production` altında software signing'e izin vermez ve production readiness'ı geçirmez. |
 | `METRICS_BEARER_TOKEN` | `/metrics` Prometheus endpoint'i için bearer token. `APP_ENV=production` iken zorunludur; boş bırakılırsa endpoint 503 döner. |
@@ -387,7 +386,6 @@ Opsiyonel servis değişkenleri:
 | `RECONCILIATION_INTERVAL` | Ledger/reserve reconciliation worker aralığı. Varsayılan: `5m`. |
 | `RESERVE_RECONCILIATION_LIMIT` | Reserve reconciliation batch limiti. Varsayılan: `200`, üst sınır: `1000`. |
 | `GATEWAY_SHUTDOWN_TIMEOUT` | Graceful shutdown timeout'u. Varsayılan: `5s`. |
-| `GATEWAY_VERBOSE_TX` | Transaction log detayını açar. `true`, `1`, `yes`, `on` veya `verbose` kabul edilir. |
 | `GATEWAY_VERBOSE_EVENTS` | Chain event log detayını açar. `true`, `1`, `yes`, `on` veya `verbose` kabul edilir. |
 | `FINALITY_CONFIRMATIONS_DEFAULT` | Genel confirmation fallback değeri. |
 | `CHAIN_<id>_CONFIRMATIONS` | Chain ID bazlı confirmation override. |
@@ -709,16 +707,16 @@ Gateway yeni UUID’leri Go içinde üretir. GORM sürücüsü PostgreSQL’deki
 
 Uygulama başlarken şu arka plan süreçlerini başlatır:
 
-- Address index yükleme ve eksik adres backfill işlemi
+- Açılışta eksik adreslerin tamamlanması ve cüzdan sahiplik kayıtlarının doğrulanması
 - Bootstrap admin hesabı oluşturma
 - Webhook retry worker
 - Payment session expiry worker
 - Deposit fact processing worker
 - Pending transaction finality worker
 - Ledger/reserve reconciliation worker
-- Her ağ için ödeme sayfası açılana kadar bekleyen bir adres izleyicisi
+- Her ağ için bir adres izleyicisi
 
-Ödeme sayfasının WebSocket bağlantısı açıkken servis seçili adresi normalde beş saniyede bir kontrol eder. Sağlayıcı hatalarında sorgu aralığı uzar. Bağlantı koparsa sayfa durum isteğiyle tek seferlik kontrol başlatabilir. Gerekli onaylara ulaşan transfer doğrulandıktan sonra yatırma ve ödeme kayıtları birlikte işlenir. Panel ve ödeme sayfası güncellemeleri veritabanı işlemi tamamlanınca gönderilir. Kayıtlı işlemlerin işlenmesi, çekim doğrulaması, mutabakat ve sağlayıcı sağlığı ayrı çalışır.
+Ödeme sayfasının WebSocket bağlantısı açıkken servis seçili adresi normalde beş saniyede bir kontrol eder. Sağlayıcı hatalarında sorgu aralığı uzar. Bağlantı koparsa sayfa durum isteğiyle tek seferlik kontrol başlatabilir. Sayfası açık olmayan adresleri arka plan kontrolü izler. Gerekli onaylara ulaşan transfer doğrulandıktan sonra yatırma ve ödeme kayıtları birlikte işlenir. Panel ve ödeme sayfası güncellemeleri veritabanı işlemi tamamlanınca gönderilir. Kayıtlı işlemlerin işlenmesi, çekim doğrulaması, mutabakat ve sağlayıcı sağlığı ayrı çalışır.
 
 Canlı ortamda gateway ve wallet provider hazırlığını doğrulamak için `GET /api/v1/common/readiness` kullanılmalıdır. Endpoint DB erişimini, production migration politikasını ve `GATEWAY_DB_MIGRATION_VERSION` kanıtını, signer üretim kapısını, backlog/drift durumunu, tüm chain kayıtlarını, kayıtlı ağ işçilerini, Trust Wallet Core HD wallet türetmesini ve son provider health snapshot'larını kontrol eder; eksik veya bozuk bağımlılık varsa `503` döner. Provider health worker raw RPC URL'leri saklamaz veya readiness/metric çıktısına yazmaz. Bir işçinin çalışıyor olması, adres sağlayıcısının son işlemleri dizine eklediğini garanti etmez.
 
@@ -729,7 +727,7 @@ HTTP sınırında her response `X-Request-ID` taşır. Request logları method, 
 ## Güvenlik Notları
 
 - Üretim ortamında `MASTER_KEY` ve oturum sırlarını gizli anahtar yöneticisinden sağlayın. `MNEMONIC_PHRASE` yalnızca yerel geliştirme ve test içindir.
-- Üretimden önce [veritabanı geçişini](docs/production-migration-discipline.md) tamamlayıp `./gateway -check-production` çalıştırın. Bu komut şemayı, zorunlu ayarları ve her ağda dış imzalayıcı üzerinden adres üretimini doğrular. Transfer başlatmaz. Ayrıntılar için [yayına alma kontrollerine](docs/controlled-launch-readiness.md) bakın.
+- Üretimden önce [veritabanı geçişini](docs/production-migration-discipline.md) tamamlayıp `./gateway -check-production` çalıştırın. Bu komut şemayı, zorunlu ayarları ve her ağda dış imzalayıcı üzerinden adres üretimini doğrular. Transfer başlatmaz. Ayrıntılar için [yayına alma kontrollerine](docs/controlled-launch-readiness.md) ve [sunucu kurulumuna](docs/production-deployment.md) bakın.
 - `APP_ENV=production` altında otomatik şema değişikliği açıkken veya geçiş sürümü eksikken servis başlamaz.
 - `/metrics` production ortamında sadece private network veya reverse proxy allowlist arkasından ve `METRICS_BEARER_TOKEN` ile açılmalıdır.
 - Production custody için process içi software signer veya local private-key signing kullanılamaz. KMS/HSM/MPC/Vault veya eşdeğer external signer adapter'ı chain-specific signing'i tamamlamadan yüksek hacimli müşteri fonu tutulmamalıdır.

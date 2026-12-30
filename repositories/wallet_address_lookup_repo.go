@@ -61,47 +61,6 @@ func (r *WalletAddressLookupRepo) UpsertWallet(ctx context.Context, wallet model
 	})
 }
 
-func (r *WalletAddressLookupRepo) BackfillWallets(ctx context.Context, batchSize int) (int, error) {
-	if r == nil || r.db == nil {
-		return 0, errors.New("wallet address lookup repository is not configured")
-	}
-	if batchSize <= 0 || batchSize > 1000 {
-		batchSize = 500
-	}
-	backfilled := 0
-	var wallets []models.Wallet
-	err := r.db.WithContext(ctx).
-		Select(
-			"id",
-			"merchant_id",
-			"domain_id",
-			"product_id",
-			"user_id",
-			"bitcoin_address",
-			"ethereum_address",
-			"avalanche_address",
-			"binance_address",
-			"base_address",
-			"arbitrum_address",
-			"unichain_address",
-			"tron_address",
-			"solana_address",
-			"chiliz_address",
-			"chiliz_spicy_address",
-		).
-		FindInBatches(&wallets, batchSize, func(_ *gorm.DB, _ int) error {
-			writer := NewWalletAddressLookupRepo(r.db)
-			for _, wallet := range wallets {
-				if err := writer.UpsertWallet(ctx, wallet); err != nil {
-					return err
-				}
-				backfilled++
-			}
-			return nil
-		}).Error
-	return backfilled, err
-}
-
 func (r *WalletAddressLookupRepo) FindWallet(ctx context.Context, chainID constants.ChainID, address string) (*models.Wallet, error) {
 	if r == nil || r.db == nil {
 		return nil, errors.New("wallet address lookup repository is not configured")
@@ -227,6 +186,12 @@ func upsertWalletAddressLookupRow(tx *gorm.DB, row models.WalletAddressLookup) e
 				existing.WalletID,
 				row.WalletID,
 			)
+		}
+		if existing.ChainName == row.ChainName && existing.Address == row.Address &&
+			existing.Asset == row.Asset && existing.MerchantID == row.MerchantID &&
+			existing.DomainID == row.DomainID && existing.ProductID == row.ProductID &&
+			existing.UserID == row.UserID && existing.Source == row.Source {
+			return nil
 		}
 		return tx.Model(&existing).Updates(map[string]any{
 			"chain_name":         row.ChainName,

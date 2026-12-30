@@ -53,7 +53,7 @@ func TestGatewayPrometheusAlertRulesAreValidAndCoverMoneyPath(t *testing.T) {
 			}
 			seenAlerts[rule.Alert] = true
 			for _, metric := range []string{
-				"gateway_chain_state_age_seconds",
+				"gateway_deposit_watch_age_seconds",
 				"gateway_provider_lag_blocks",
 				"gateway_webhook_delivery_backlog",
 				"gateway_production_signer_ready",
@@ -68,7 +68,8 @@ func TestGatewayPrometheusAlertRulesAreValidAndCoverMoneyPath(t *testing.T) {
 		}
 	}
 	for _, alert := range []string{
-		"GatewayChainStateStale",
+		"GatewayDown",
+		"GatewayDepositWatchStale",
 		"GatewayProviderLag",
 		"GatewayWebhookBacklog",
 		"GatewayWebhookDeadLetters",
@@ -81,7 +82,7 @@ func TestGatewayPrometheusAlertRulesAreValidAndCoverMoneyPath(t *testing.T) {
 		}
 	}
 	for _, metric := range []string{
-		"gateway_chain_state_age_seconds",
+		"gateway_deposit_watch_age_seconds",
 		"gateway_provider_lag_blocks",
 		"gateway_webhook_delivery_backlog",
 		"gateway_production_signer_ready",

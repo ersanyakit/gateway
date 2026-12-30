@@ -55,3 +55,10 @@ tools/generate-files native
 
 cmake -H. -Bbuild -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
 cmake --build build --target TrustWalletCore -j "$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+
+# Go checks every file below a linker search path, and the build tree also holds
+# objects for other platforms. Link from a directory with only our libraries.
+mkdir -p build/link
+for lib in build/libTrustWalletCore.a build/local/lib/libwallet_core_rs.a build/libprotobuf.a build/trezor-crypto/libTrezorCrypto.a; do
+  ln -f "$lib" build/link/
+done

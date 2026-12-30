@@ -460,6 +460,13 @@ func NewRouter(db *gorm.DB) *Router {
 		RefundRepo:              r.RefundRepo,
 		ReconciliationRepo:      r.ReconciliationRepo,
 		ChainStateRepo:          r.ChainStateRepo,
+		LastDepositChecks: func() map[constants.ChainID]time.Time {
+			checks := make(map[constants.ChainID]time.Time, len(r.CheckoutWatchers))
+			for id, watcher := range r.CheckoutWatchers {
+				checks[id] = watcher.LastBackgroundCheck()
+			}
+			return checks
+		},
 		ProviderHealthRepo:      r.ProviderHealthRepo,
 		WalletAddressLookupRepo: r.WalletAddressLookupRepo,
 		Blockchains:             r.blockchains,

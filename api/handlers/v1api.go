@@ -105,7 +105,7 @@ func v1ResolveDomainForScope(c fiber.Ctx, domainRepo v1DomainLookup, requiredSco
 		v1LogAuthFailure(c, domain, "api_key_revoked", err)
 		return nil, err
 	}
-	if !v1DomainAllowsIP(domain, c.IP()) {
+	if !v1DomainAllowsIP(domain, helpers.ClientIPString(c)) {
 		err := fmt.Errorf("API key is not allowed from this IP")
 		v1LogAuthFailure(c, domain, "api_ip_not_allowed", err)
 		return nil, err

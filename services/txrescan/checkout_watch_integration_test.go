@@ -204,7 +204,6 @@ func TestCheckoutWatchSettlesVerifiedDepositExactlyOnce(t *testing.T) {
 		t.Fatal("expected one transaction for legacy receipt")
 	}
 	legacy := candidates[0]
-	check(s.TransactionRepo.EnsureOwnedBlock(ctx, id, 100, block, ""))
 	fact, err := s.recordRescanFact(ctx, legacy)
 	check(err)
 	summary, err := s.depositProcessor().ProcessFactSafely(ctx, *fact)

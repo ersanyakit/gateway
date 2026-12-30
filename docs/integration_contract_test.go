@@ -26,11 +26,11 @@ func TestIntegrationGuideMatchesEpic1PartnerContract(t *testing.T) {
 	requireContains(t, paymentSection, `"deposit_address"`)
 	requireContains(t, paymentSection, "Idempotency-Key")
 	requireContains(t, paymentSection, "409")
-	requireContains(t, paymentSection, "only while the pay page is open")
+	requireContains(t, paymentSection, "in the background at longer intervals")
 	requireNotContains(t, paymentSection, `"success": true`)
 
 	staticSection := markdownSection(guide, "## Create Static Deposit Address", "## Create Wallet Provider Wallet")
-	for _, token := range []string{`"product_id"`, `"chain_id"`, `"token"`, `"created_at"`, "domain/product/user/asset", "Static addresses are not watched automatically", "POST /api/v1/transaction/rescan"} {
+	for _, token := range []string{`"product_id"`, `"chain_id"`, `"token"`, `"created_at"`, "domain/product/user/asset", "Static addresses are checked in the background", "POST /api/v1/transaction/rescan"} {
 		requireContains(t, staticSection, token)
 	}
 
@@ -143,7 +143,7 @@ func TestChainFactBoundaryDocumentsCheckoutWatch(t *testing.T) {
 	}
 	doc := string(docBytes)
 	for _, token := range []string{
-		"only while the hosted pay page is open",
+		"while the hosted pay page is open", "needs no browser",
 		"X-Checkout-Watch: 1",
 		"no global block scanner",
 		"no persistent cursor",
@@ -187,14 +187,15 @@ func TestModuleBoundariesDocumentRuntimeAndMoneyOwnership(t *testing.T) {
 		"context cancellation",
 		"restart policy",
 		"shutdown order",
-		"Chain indexer",
+		"Checkout verification",
 		"Deposits",
 		"Payments",
 		"Ledger",
 		"Outbound",
 		"Webhooks",
 		"Reconciliation",
-		"Chain listeners record facts only",
+		"Address queries return candidate hashes only",
+		"Checkout discovery never advances a chain cursor",
 		"Worker loops must accept cancellation",
 	} {
 		requireContains(t, doc, token)
@@ -209,7 +210,7 @@ func TestDepositFinalityBoundaryDocumentsSettlementGate(t *testing.T) {
 	doc := string(docBytes)
 	for _, token := range []string{
 		"Deposit processing consumes durable chain facts",
-		"listener path remains fact-only",
+		"commits the verified receipt and settlement together",
 		"chain fact event id as the stable idempotency key",
 		"Unknown addresses and unrelated chain activity never enter",
 		"`pending` or `confirming`",

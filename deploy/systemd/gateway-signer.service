@@ -1,0 +1,35 @@
+[Unit]
+Description=Payment gateway transaction signer
+After=network.target
+
+[Service]
+# A separate user, so a compromised gateway cannot read the seed.
+User=gateway-signer
+Group=gateway-signer
+EnvironmentFile=/etc/gateway-signer/signer.env
+# systemd copies both files to a private directory readable only by this service.
+LoadCredential=mnemonic:/etc/gateway-signer/mnemonic
+LoadCredential=hmac:/etc/gateway-signer/hmac
+Environment=SIGNER_MNEMONIC_FILE=%d/mnemonic
+Environment=SIGNER_HMAC_SECRET_FILE=%d/hmac
+ExecStart=/opt/gateway-signer/gateway-signer
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemorySwapMax=0
+LimitCORE=0
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

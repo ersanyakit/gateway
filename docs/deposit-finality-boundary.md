@@ -1,14 +1,14 @@
 # Deposit Finality Boundary
 
-Deposit processing consumes durable chain facts after the Chain Indexer has recorded them. The listener path remains fact-only; deposit matching runs from a separate retryable worker.
+The deposit watcher verifies the selected address and asset, with or without an open payment page. The deposit service commits the verified receipt and settlement together. Deposit processing consumes durable chain facts during single-transaction recovery and retries.
 
 ## Lifecycle
 
-1. The indexer verifies confirmed status, positive amount, registered asset, recipient wallet ownership, and non-internal source ownership before persisting a chain fact.
+1. The verifier checks confirmed status, positive amount, registered asset, recipient wallet ownership, and non-internal source ownership before persisting a chain fact.
 2. A deposit lifecycle record is written with the chain fact event id as the stable idempotency key.
 3. Unknown addresses and unrelated chain activity never enter the durable deposit pipeline.
-4. Matched deposits remain `pending` or `confirming` until chain-specific finality is met.
-5. Finalized deposits emit `deposit.finalized.v1` through the Postgres money event outbox.
+4. Checkout can reserve a transfer before finality. Deposits recovered by hash can remain `pending` or `confirming` until chain-specific finality is met.
+5. Finalized deposits emit `deposit.finalized.v1` through the money event outbox.
 
 ## Finality Rule
 

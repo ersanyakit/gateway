@@ -108,12 +108,6 @@ func (s *Simulator) Reorg(depth int, replacementHashes ...string) []Block {
 	return reorged
 }
 
-func (s *Simulator) Transfers() []Transfer {
-	out := make([]Transfer, len(s.events))
-	copy(out, s.events)
-	return out
-}
-
 func (s *Simulator) TransactionParams() []types.TransactionParam {
 	out := make([]types.TransactionParam, 0, len(s.events))
 	for _, event := range s.events {

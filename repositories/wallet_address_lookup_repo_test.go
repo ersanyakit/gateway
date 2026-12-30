@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"core/blockchain"
 	"core/constants"
 	"core/models"
 
@@ -23,7 +24,8 @@ func TestWalletAddressLookupBackfillAndFindWallet(t *testing.T) {
 	ctx := context.Background()
 	wallet := seedWalletAddressLookupWallet(t, db, "0xAbC123")
 	repo := NewWalletAddressLookupRepo(db)
-	count, err := repo.BackfillWallets(ctx, 100)
+	wallets := NewWalletRepo(NewDomainRepo(NewMerchantRepo(db, nil)))
+	count, err := wallets.BackfillAddresses(ctx, blockchain.NewChainFactory())
 	if err != nil {
 		t.Fatalf("backfill: %v", err)
 	}
@@ -64,6 +66,62 @@ func TestWalletAddressLookupRejectsConflictingOwnership(t *testing.T) {
 	err := repo.UpsertWallet(ctx, second)
 	if !errors.Is(err, ErrWalletAddressOwnershipConflict) {
 		t.Fatalf("conflict error = %v, want ErrWalletAddressOwnershipConflict", err)
+	}
+}
+
+type addressBackfillChain struct {
+	blockchain.Chain
+	calls int
+	err   error
+}
+
+func (c *addressBackfillChain) CreateHDWallet(context.Context, int, int) (*blockchain.WalletDetails, error) {
+	c.calls++
+	return &blockchain.WalletDetails{Address: "TRON-shared-address"}, c.err
+}
+
+func TestWalletBackfillOnlyDerivesMissingAddressesOnce(t *testing.T) {
+	db := openRepositoryTestDB(t)
+	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.WalletAddressLookup{}, &models.WalletAddressReservation{}, &models.WalletAddress{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	wallet := seedWalletAddressLookupWallet(t, db, "0xAbC123")
+	if err := db.Model(&wallet).Update("tron_address", "").Error; err != nil {
+		t.Fatal(err)
+	}
+	chains := blockchain.NewChainFactory()
+	chain := &addressBackfillChain{err: errors.New("derivation unavailable")}
+	for _, name := range []string{"ethereum", "tron", "tron-testnet"} {
+		if err := chains.RegisterChain(name, chain); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := NewWalletRepo(NewDomainRepo(NewMerchantRepo(db, chains)))
+	if _, err := repo.BackfillAddresses(ctx, chains); !errors.Is(err, chain.err) {
+		t.Fatalf("expected missing address error, got %v", err)
+	}
+	chain.calls, chain.err = 0, nil
+	if n, err := repo.BackfillAddresses(ctx, chains); n != 1 || err != nil {
+		t.Fatalf("backfill count=%d err=%v", n, err)
+	}
+	for _, id := range []constants.ChainID{constants.TRON, constants.TRONTestnet} {
+		found, err := repo.FindByChainAddress(ctx, id, "TRON-shared-address")
+		if err != nil || found.ID != wallet.ID || found.EthereumAddress != wallet.EthereumAddress {
+			t.Fatalf("chain %d lookup failed for wallet %s: %v", id, wallet.ID, err)
+		}
+	}
+	updates := 0
+	if err := db.Callback().Update().Before("gorm:update").Register("test:count_address_updates", func(*gorm.DB) {
+		updates++
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.BackfillAddresses(ctx, chains); err != nil {
+		t.Fatal(err)
+	}
+	if chain.calls != 1 || updates != 0 {
+		t.Fatalf("derivations=%d repeat updates=%d, want 1 and 0", chain.calls, updates)
 	}
 }
 

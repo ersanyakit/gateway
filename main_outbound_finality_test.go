@@ -90,7 +90,7 @@ func TestFinalizeExternalWithdrawalWithoutInboundTransaction(t *testing.T) {
 	factory := blockchain.NewChainFactory()
 	check(factory.RegisterChain("ethereum", localPayoutChain{chains.NewEthereumChain(), server.URL}))
 	domains := repositories.NewDomainRepo(repositories.NewMerchantRepo(db, factory))
-	verifier := txrescan.New(factory, configuration.NewAssetRegistry(), nil, nil, repositories.NewWalletRepo(domains))
+	verifier := txrescan.New(factory, configuration.NewAssetRegistry(), nil, repositories.NewWalletRepo(domains))
 	verifier.Confirmations = func(constants.ChainID) uint { return 3 }
 	old := application.CORE
 	defer func() { application.CORE = old }()

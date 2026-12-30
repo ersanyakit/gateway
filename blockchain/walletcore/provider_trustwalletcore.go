@@ -4,7 +4,7 @@ package walletcore
 
 /*
 #cgo CFLAGS: -I../../third_party/trustwallet/wallet-core/include
-#cgo LDFLAGS: -L../../third_party/trustwallet/wallet-core/build -L../../third_party/trustwallet/wallet-core/build/local/lib -L../../third_party/trustwallet/wallet-core/build/trezor-crypto -lTrustWalletCore -lwallet_core_rs -lprotobuf -lTrezorCrypto -lstdc++ -lm
+#cgo LDFLAGS: -L../../third_party/trustwallet/wallet-core/build/link -lTrustWalletCore -lwallet_core_rs -lprotobuf -lTrezorCrypto -lstdc++ -lm
 
 // Trust Wallet Core's public TWBase.h uses Clang's function-like
 // __has_feature operator without defining the conventional fallback. cgo uses

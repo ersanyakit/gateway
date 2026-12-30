@@ -9637,7 +9637,7 @@ func logDealerActivity(c fiber.Ctx, repo *repositories.ActivityLogRepo, merchant
 		SubjectType:   strings.TrimSpace(subjectType),
 		SubjectID:     strings.TrimSpace(subjectID),
 		Description:   safeDescription,
-		IPAddress:     clientIP(c),
+		IPAddress:     helpers.ClientIPString(c),
 		UserAgent:     strings.TrimSpace(c.Get("User-Agent")),
 		Method:        strings.TrimSpace(c.Method()),
 		Path:          strings.TrimSpace(c.Path()),
@@ -9683,7 +9683,7 @@ func logDealerDecisionActivity(c fiber.Ctx, repo *repositories.ActivityLogRepo, 
 		Description:   safeDescription,
 		BeforeStatus:  strings.TrimSpace(beforeStatus),
 		AfterStatus:   strings.TrimSpace(afterStatus),
-		IPAddress:     clientIP(c),
+		IPAddress:     helpers.ClientIPString(c),
 		UserAgent:     strings.TrimSpace(c.Get("User-Agent")),
 		Method:        strings.TrimSpace(c.Method()),
 		Path:          strings.TrimSpace(c.Path()),
@@ -9744,22 +9744,6 @@ func redactAuditDescription(description string) string {
 		return description[:1000] + "...[truncated]"
 	}
 	return description
-}
-
-func clientIP(c fiber.Ctx) string {
-	for _, header := range []string{"CF-Connecting-IP", "X-Forwarded-For", "X-Real-IP"} {
-		value := strings.TrimSpace(c.Get(header))
-		if value == "" {
-			continue
-		}
-		if header == "X-Forwarded-For" {
-			value = strings.TrimSpace(strings.Split(value, ",")[0])
-		}
-		if value != "" {
-			return value
-		}
-	}
-	return strings.TrimSpace(c.IP())
 }
 
 func emptyDefault(value string, fallback string) string {

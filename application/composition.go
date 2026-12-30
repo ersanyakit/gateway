@@ -4,21 +4,18 @@ import (
 	"errors"
 
 	webhooksvc "core/services/webhook"
-	"core/workers/dispatcher"
 	"core/workers/supervisor"
 )
 
 type CompositionRoot struct {
 	App              *App
-	Dispatcher       *dispatcher.Dispatcher
 	WebhookNotifier  *webhooksvc.Notifier
 	WorkerSupervisor *supervisor.Supervisor
 }
 
-func NewCompositionRoot(app *App, bus *dispatcher.Dispatcher, notifier *webhooksvc.Notifier, workerSupervisor *supervisor.Supervisor) (*CompositionRoot, error) {
+func NewCompositionRoot(app *App, notifier *webhooksvc.Notifier, workerSupervisor *supervisor.Supervisor) (*CompositionRoot, error) {
 	root := &CompositionRoot{
 		App:              app,
-		Dispatcher:       bus,
 		WebhookNotifier:  notifier,
 		WorkerSupervisor: workerSupervisor,
 	}
@@ -37,9 +34,6 @@ func (r *CompositionRoot) Validate() error {
 	}
 	if r.App.Router == nil {
 		return errors.New("composition root router is required")
-	}
-	if r.Dispatcher == nil {
-		return errors.New("composition root dispatcher is required")
 	}
 	if r.WebhookNotifier == nil {
 		return errors.New("composition root webhook notifier is required")

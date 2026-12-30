@@ -165,7 +165,7 @@ func (s *SolanaChain) SweepERC20To(ctx context.Context, wallet blockchain.Wallet
 		return nil, fmt.Errorf("solana SPL tx build failed: %w", err)
 	}
 
-	signature, err := s.signAndSendSolanaTransaction(ctx, rpcClient, tx, wallet, from, "sweep.token", "max", toAddress, lease, rentLamports)
+	signature, err := s.signAndSendSolanaTransaction(ctx, rpcClient, tx, wallet, from, "sweep.token", "max", toAddress, mint, lease, rentLamports)
 	if err != nil {
 		return nil, err
 	}
@@ -278,7 +278,7 @@ func (s *SolanaChain) sendSPL(ctx context.Context, wallet blockchain.WalletDetai
 		return nil, fmt.Errorf("solana SPL tx build failed: %w", err)
 	}
 
-	signature, err := s.signAndSendSolanaTransaction(ctx, rpcClient, tx, wallet, from, "transfer.token", amount.String(), toAddress, lease, rentLamports)
+	signature, err := s.signAndSendSolanaTransaction(ctx, rpcClient, tx, wallet, from, "transfer.token", amount.String(), toAddress, mint, lease, rentLamports)
 	if err != nil {
 		return nil, err
 	}

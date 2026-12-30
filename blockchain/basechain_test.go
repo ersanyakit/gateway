@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"core/blockchain/walletcore"
 	"core/constants"
@@ -261,6 +262,32 @@ func TestBaseChainStartWorkersAcceptsNilContext(t *testing.T) {
 	if err := chain.StopWorkers(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestBaseChainWorkerWithoutEventsLeavesNoBackgroundReader(t *testing.T) {
+	// Returning from the bubble with a goroutine parked on a nil stream
+	// would deadlock. Leave the parent context live until the bubble exits.
+	synctest.Test(t, func(t *testing.T) {
+		chain := &BaseChain{Workers: []Worker{&baseChainTestWorker{}}}
+		if err := chain.StartWorkers(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestBaseChainStillConsumesWorkerEvents(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		worker := &baseChainTestWorker{events: make(chan interface{})}
+		chain := &BaseChain{Workers: []Worker{worker}}
+		if err := chain.StartWorkers(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		worker.events <- "first"
+		worker.events <- "second"
+		if err := chain.StopWorkers(); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestBaseChainStartWorkersReturnsRecoveredWorkerPanic(t *testing.T) {

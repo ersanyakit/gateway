@@ -19,7 +19,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// A checkout watcher is idle until a browser subscribes to the pay page.
+// A checkout watcher follows open pay pages closely and checks every other
+// address that can still receive money at a slower pace in the background.
 // The session, not a browser-supplied address or asset, selects the RPC target.
 type CheckoutWatcher struct {
 	parent   context.Context
@@ -27,9 +28,11 @@ type CheckoutWatcher struct {
 	fetch    func(context.Context, uuid.UUID) (*models.PaymentSession, error)
 	check    func(context.Context, models.PaymentSession) error
 	interval time.Duration
+	targets  func(context.Context, time.Time) ([]backgroundTarget, error)
 	mu       sync.Mutex
 	ctx      context.Context
 	stop     context.CancelFunc
+	lastOK   time.Time // guarded by mu, see LastBackgroundCheck
 	active   map[watchKey]*addressWatch
 	slots    chan struct{}
 }
@@ -47,7 +50,8 @@ func NewCheckoutWatcher(parent context.Context, chain blockchain.Chain, svc *Ser
 	return &CheckoutWatcher{
 		parent: parent, chainID: chain.ChainID(), interval: 5 * time.Second,
 		active: make(map[watchKey]*addressWatch), slots: make(chan struct{}, 6),
-		fetch: svc.PaymentRepo.FindByID,
+		fetch:   svc.PaymentRepo.FindByID,
+		targets: svc.backgroundTargets(chain),
 		check: func(ctx context.Context, p models.PaymentSession) error {
 			return svc.checkCheckout(ctx, chain, p)
 		},
@@ -61,6 +65,10 @@ func (w *CheckoutWatcher) Start() error {
 		return errors.New("checkout watcher already running")
 	}
 	w.ctx, w.stop = context.WithCancel(w.parent)
+	w.lastOK = time.Now()
+	if ctx := w.ctx; w.targets != nil {
+		helpers.GoSafelyRestarting("checkout.background."+constants.ChainName(w.chainID), ctx.Done(), time.Second, func() { w.runBackground(ctx) })
+	}
 	return nil
 }
 

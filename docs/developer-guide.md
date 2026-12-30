@@ -7,7 +7,7 @@ This guide explains how to develop Gateway safely. Use it with the main README, 
 ## First Read
 
 - Start with `README.md` for setup, environment variables, runtime commands, and API overview.
-- Read `docs/module-boundaries.md` before changing deposits, payments, ledger, outbound flows, webhooks, reconciliation, listeners, or workers.
+- Read `docs/module-boundaries.md` before changing deposits, payments, ledger, outbound flows, webhooks, reconciliation, checkout watchers, or workers.
 - Read `docs/production-migration-discipline.md` before adding or changing persisted state.
 - Read `docs/integration-guide.md` before changing `/api/v1` partner API behavior.
 - Read `docs/money-event-catalog.md` before adding, renaming, or changing webhook/money events.
@@ -103,7 +103,7 @@ Application startup flows through `main.go`:
 - `routes.NewRouter` builds the Fiber app, repositories, services, chain factory, asset registry, payment hub, portals, `/api/v1`, metrics, Swagger, and docs routes.
 - `services/database.Migrate` runs startup migrations outside production, or verifies schema in production.
 - The worker supervisor starts periodic workers.
-- The gateway loads its local wallet index and registers an idle checkout watcher for each network. Only a pay-page subscription or a fallback request checks the selected wallet. Startup does not begin a global block scan.
+- The gateway fills in missing wallet addresses in the database and starts a deposit watcher for each network. It follows open pay pages closely and checks other payable, recently closed and static addresses in the background. Startup does not begin a global block scan.
 - Admin bootstrap and HTTP server startup remain part of the application lifecycle.
 
 The main composition root is `application.CORE`. New shared dependencies should be wired through the composition root and `api/routes/routes.go` instead of hidden package globals.
@@ -240,7 +240,7 @@ go test -tags sqliteonly ./...
 Exercise server locking and migration compatibility in a separate run with the standard build. Point `TEST_DATABASE_URL` at a maintenance database on a disposable PostgreSQL instance. Put `createdb` and `dropdb` on `PATH` and use a dedicated login with `CREATEDB` and permission to drop its own databases. Configure noninteractive authentication, for example a password file. The helper creates a randomly named database for each test and drops it during cleanup. Avoid production servers and keyword DSNs containing passwords.
 
 ```bash
-TEST_DATABASE_URL=postgres://gateway_test@127.0.0.1:5432/postgres go test -count=1 ./repositories ./services/database ./services/dbmigrations ./workers/indexer ./services/txrescan
+TEST_DATABASE_URL=postgres://gateway_test@127.0.0.1:5432/postgres go test -count=1 ./repositories ./services/database ./services/dbmigrations ./services/txrescan
 ```
 
 Run Go vet through the regression script or directly:

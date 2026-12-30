@@ -31,6 +31,14 @@ type outboundTransfer struct {
 	asset                 asset.Asset
 }
 
+func transactionHashesEqual(chainID constants.ChainID, left, right string) bool {
+	left, right = strings.TrimSpace(left), strings.TrimSpace(right)
+	if chainID == constants.Solana {
+		return left == right
+	}
+	return strings.ToLower(left) == strings.ToLower(right)
+}
+
 // VerifyOutbound checks the signed transfer and its canonical execution without
 // creating a deposit or dispatching events. Missing and unconfirmed transactions
 // have no terminal result. A mismatch is never evidence of a failed transfer.
@@ -82,7 +90,7 @@ func (s *Service) VerifyOutbound(ctx context.Context, chainID constants.ChainID,
 	var match *models.Transaction
 	for _, event := range events {
 		tx := event.Tx
-		if tx == nil || tx.ChainID != chainID || !historicalIdentifierEqual(chainID, txRescanPtrString(tx.Hash), hash) {
+		if tx == nil || tx.ChainID != chainID || !transactionHashesEqual(chainID, txRescanPtrString(tx.Hash), hash) {
 			return nil, errOutboundMismatch
 		}
 		if chainID == constants.Bitcoin {

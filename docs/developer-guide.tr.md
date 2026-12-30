@@ -7,7 +7,7 @@ Bu rehber Gateway projesini güvenli şekilde geliştirmek için hazırlanmışt
 ## Önce Okunacaklar
 
 - Kurulum, environment değişkenleri, runtime komutları ve API özeti için `README.tr.md`.
-- Deposit, payment, ledger, outbound, webhook, reconciliation, listener veya worker değişikliklerinden önce `docs/module-boundaries.md`.
+- Deposit, payment, ledger, outbound, webhook, reconciliation, ödeme izleyicisi veya worker değişikliklerinden önce `docs/module-boundaries.md`.
 - Kalıcı state veya tablo değişikliklerinden önce `docs/production-migration-discipline.md`.
 - `/api/v1` partner API davranışı değişiyorsa `docs/integration-guide.md`.
 - Webhook veya money event ekleniyor/değişiyorsa `docs/money-event-catalog.md`.
@@ -103,7 +103,7 @@ Uygulama başlangıcı `main.go` üzerinden ilerler:
 - `routes.NewRouter`; Fiber app, repository'ler, servisler, chain factory, asset registry, payment hub, portallar, `/api/v1`, metrics, Swagger ve docs route'larını kurar.
 - `services/database.Migrate`, production dışındaki ortamlarda startup migration çalıştırır; production'da schema doğrular.
 - Worker supervisor periodic worker'ları başlatır.
-- Gateway yerel cüzdan dizinini yükler ve her ağ için bir ödeme izleyicisi kaydeder. Yalnız ödeme ekranındaki bağlantı veya bağlantı kesildiğinde gelen tek seferlik istek seçili cüzdanı sorgular. Başlangıçta tüm zincir taranmaz.
+- Gateway veritabanındaki eksik adresleri tamamlar ve her ağ için bir ödeme izleyicisi başlatır. İzleyici açık ödeme ekranlarını sık, ekranı kapalı ödemeleri, yeni kapanmış ödemeleri ve statik adresleri arka planda daha seyrek sorgular. Başlangıçta tüm zincir taranmaz.
 - Uygulama ilk yönetici hesabını hazırlar ve HTTP sunucusunu başlatır.
 
 Ana composition root `application.CORE` objesidir. Yeni paylaşılan bağımlılıklar gizli package global'larıyla değil composition root ve `api/routes/routes.go` üzerinden bağlanmalıdır.
@@ -240,7 +240,7 @@ go test -tags sqliteonly ./...
 Sunucu kilitlerini ve geçiş uyumluluğunu ayrıca standart derlemeyle sınayın. `TEST_DATABASE_URL` için yalnızca test amacıyla kurulmuş PostgreSQL sunucusundaki bakım veritabanını gösterin. `createdb` ve `dropdb` araçları `PATH` üzerinde bulunmalı. `CREATEDB` yetkisi olan ve kendi veritabanlarını silebilen ayrı bir kullanıcı seçin. Etkileşimsiz kimlik doğrulama için örneğin parola dosyası kullanın. Yardımcı her test için rastgele adlı ayrı bir veritabanı oluşturur ve test sonunda siler. Üretim sunucusu veya parola içeren anahtar-değer biçimli bağlantı dizesi kullanmayın.
 
 ```bash
-TEST_DATABASE_URL=postgres://gateway_test@127.0.0.1:5432/postgres go test -count=1 ./repositories ./services/database ./services/dbmigrations ./workers/indexer ./services/txrescan
+TEST_DATABASE_URL=postgres://gateway_test@127.0.0.1:5432/postgres go test -count=1 ./repositories ./services/database ./services/dbmigrations ./services/txrescan
 ```
 
 Go vet'i regression script üzerinden veya doğrudan çalıştırın:

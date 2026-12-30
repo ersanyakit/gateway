@@ -1,4 +1,4 @@
-package handlers
+package helpers
 
 import (
 	"net"
@@ -10,7 +10,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-func TestCheckoutClientIP(t *testing.T) {
+func TestClientIP(t *testing.T) {
 	const proxies = "10.0.0.0/8, 2001:db8:1::/48"
 	for _, tc := range []struct {
 		name, config, peer string
@@ -40,8 +40,8 @@ func TestCheckoutClientIP(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("CHECKOUT_TRUSTED_PROXY_CIDRS", tc.config)
-			// Even if Fiber itself is configured to trust a header, checkout
-			// must base its own trust decision on the actual socket.
+			// Even if Fiber itself is configured to trust a header, the trust
+			// decision must rest on the actual socket.
 			app := fiber.New(fiber.Config{
 				TrustProxy: true, ProxyHeader: "CF-Connecting-IP",
 				TrustProxyConfig: fiber.TrustProxyConfig{Proxies: []string{tc.peer}},
@@ -49,7 +49,7 @@ func TestCheckoutClientIP(t *testing.T) {
 			var got netip.Addr
 			app.Get("/", func(c fiber.Ctx) error {
 				c.RequestCtx().SetRemoteAddr(&net.TCPAddr{IP: net.ParseIP(tc.peer)})
-				got = checkoutClientIP(c)
+				got = ClientIP(c)
 				return c.SendStatus(fiber.StatusNoContent)
 			})
 			req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -70,7 +70,7 @@ func TestCheckoutClientIP(t *testing.T) {
 				want = netip.MustParseAddr(tc.want)
 			}
 			if resp.StatusCode != fiber.StatusNoContent || got != want {
-				t.Fatalf("status %d, checkoutClientIP = %v, want %v", resp.StatusCode, got, want)
+				t.Fatalf("status %d, ClientIP = %v, want %v", resp.StatusCode, got, want)
 			}
 		})
 	}

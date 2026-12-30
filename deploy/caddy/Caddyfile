@@ -1,0 +1,19 @@
+# Replace the host name. Caddy obtains and renews the certificate itself.
+# The gateway listens on loopback only (PORT=127.0.0.1:3001).
+gateway.example.com {
+	encode zstd gzip
+
+	# Metrics are scraped over loopback, not through the public site.
+	@private path /metrics /metrics/*
+	respond @private 404
+
+	reverse_proxy 127.0.0.1:3001 {
+		# Overwrite what a visitor sends. The gateway reads these headers for IP
+		# allowlists, rate limits and cookies (CHECKOUT_TRUSTED_PROXY_CIDRS).
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-Host {host}
+		header_up -X-Real-IP
+		header_up -CF-Connecting-IP
+	}
+}

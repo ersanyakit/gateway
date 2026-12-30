@@ -5,6 +5,7 @@ import (
 	"core/constants"
 	"core/helpers"
 	"errors"
+	"maps"
 	"sort"
 	"sync"
 )
@@ -137,27 +138,23 @@ func (f *ChainFactory) CreateHDWallets(ctx context.Context, hdAccountId, hdWalle
 	return wallets, errorsMap
 }
 
-func (f *ChainFactory) StartAllWorkers(ctx context.Context) map[string]error {
+func (f *ChainFactory) snapshotChains() map[string]Chain {
 	f.mu.RLock()
-	chains := make(map[string]Chain, len(f.chains))
-	for k, v := range f.chains {
-		chains[k] = v
-	}
-	f.mu.RUnlock()
+	defer f.mu.RUnlock()
+	return maps.Clone(f.chains)
+}
+
+func (f *ChainFactory) StartAllWorkers(ctx context.Context) map[string]error {
 	errMap := make(map[string]error)
-	for name, chain := range chains {
-		if starter, ok := chain.(interface {
-			StartWorkers(context.Context) error
-		}); ok {
-			var startErr error
-			panicErr := helpers.RunSafely("blockchain.start."+name, func() {
-				startErr = starter.StartWorkers(ctx)
-			})
-			if panicErr != nil {
-				errMap[name] = panicErr
-			} else if startErr != nil {
-				errMap[name] = startErr
-			}
+	for name, chain := range f.snapshotChains() {
+		var startErr error
+		panicErr := helpers.RunSafely("blockchain.start."+name, func() {
+			startErr = chain.StartWorkers(ctx)
+		})
+		if panicErr != nil {
+			errMap[name] = panicErr
+		} else if startErr != nil {
+			errMap[name] = startErr
 		}
 	}
 	return errMap
@@ -168,12 +165,7 @@ func (f *ChainFactory) StopAllWorkers(ctx context.Context) map[string]error {
 		ctx = context.Background()
 	}
 
-	f.mu.RLock()
-	chains := make(map[string]Chain, len(f.chains))
-	for k, v := range f.chains {
-		chains[k] = v
-	}
-	f.mu.RUnlock()
+	chains := f.snapshotChains()
 
 	type stopResult struct {
 		name string
@@ -186,20 +178,14 @@ func (f *ChainFactory) StopAllWorkers(ctx context.Context) map[string]error {
 
 	for name, chain := range chains {
 		pending[name] = struct{}{}
-		chainName := name
-		chainWorker := chain
 		var stopErr error
-		helpers.GoSafelyWithDone("blockchain.stop."+chainName, func() {
-			if stopper, ok := chainWorker.(interface {
-				StopWorkers() error
-			}); ok {
-				stopErr = stopper.StopWorkers()
-			}
+		helpers.GoSafelyWithDone("blockchain.stop."+name, func() {
+			stopErr = chain.StopWorkers()
 		}, func(recoveredErr error) {
 			if recoveredErr != nil {
 				stopErr = recoveredErr
 			}
-			results <- stopResult{name: chainName, err: stopErr}
+			results <- stopResult{name: name, err: stopErr}
 		})
 	}
 

@@ -51,23 +51,6 @@ type WalletAddressGapScanResult struct {
 	ScannedAt        time.Time
 }
 
-type WalletAddressGapScanConfig struct {
-	DefaultLookahead uint32
-	ChainLookahead   map[constants.ChainID]uint32
-}
-
-type WalletAddressGapScanRequest struct {
-	ChainID     constants.ChainID
-	HDAccountID uint32
-	Purpose     string
-	StartIndex  uint32
-	Lookahead   uint32
-	ScannedAt   time.Time
-	Derive      func(context.Context, uint32) (string, error)
-	IsUsed      func(context.Context, string) (bool, error)
-	Config      WalletAddressGapScanConfig
-}
-
 type WalletAddressGapScanAnomalyInput struct {
 	HDAddressID uint32
 	Address     string
@@ -592,6 +575,20 @@ func updateExistingWalletAddressRow(tx *gorm.DB, existing models.WalletAddress, 
 		)
 	}
 	status := walletAddressMergedLifecycleStatus(existing.LifecycleStatus, row.LifecycleStatus)
+	if existing.LifecycleStatus == status && existing.ChainName == row.ChainName &&
+		existing.Address == row.Address && existing.NormalizedAddress == row.NormalizedAddress &&
+		existing.Asset == row.Asset && existing.MerchantID == row.MerchantID &&
+		existing.DomainID == row.DomainID && existing.ProductID == row.ProductID &&
+		existing.UserID == row.UserID && existing.HDAccountID == row.HDAccountID &&
+		existing.HDAddressID == row.HDAddressID && existing.Purpose == row.Purpose &&
+		existing.ReusePolicy == row.ReusePolicy && existing.Source == row.Source &&
+		sameUUIDPtr(existing.ReservationID, row.ReservationID) &&
+		(row.ReservedAt == nil || existing.ReservedAt != nil) &&
+		(row.AssignedAt == nil || existing.AssignedAt != nil) &&
+		(row.ActivatedAt == nil || existing.ActivatedAt != nil) &&
+		(row.UsedAt == nil || existing.UsedAt != nil) {
+		return nil
+	}
 	updates := map[string]any{
 		"chain_name":         row.ChainName,
 		"address":            row.Address,
@@ -739,32 +736,6 @@ func (r *WalletAddressRepo) HasTerminalAddress(ctx context.Context, chainID cons
 		Where(in("lifecycle_status", walletAddressTerminalStatuses())).
 		Count(&count).Error
 	return count > 0, err
-}
-
-func (r *WalletAddressRepo) ValidateLookupParity(ctx context.Context) error {
-	if r == nil || r.db == nil {
-		return errors.New("wallet address repository is not configured")
-	}
-	if !r.db.Migrator().HasTable(&models.WalletAddressLookup{}) {
-		return nil
-	}
-	var lookups []models.WalletAddressLookup
-	return r.db.WithContext(ctx).FindInBatches(&lookups, 500, func(tx *gorm.DB, _ int) error {
-		for _, lookup := range lookups {
-			normalized := NormalizeWalletLookupAddress(lookup.ChainID, lookup.NormalizedAddress)
-			var row models.WalletAddress
-			err := tx.WithContext(ctx).
-				Where(clause.And(eq("chain_id", lookup.ChainID), eq("normalized_address", normalized))).
-				First(&row).Error
-			if err != nil {
-				return fmt.Errorf("wallet address lookup parity missing chain=%s address=%s: %w", constants.ChainName(lookup.ChainID), normalized, err)
-			}
-			if row.WalletID != lookup.WalletID {
-				return fmt.Errorf("wallet address lookup parity mismatch chain=%s address=%s lookup_wallet=%s pool_wallet=%s", constants.ChainName(lookup.ChainID), normalized, lookup.WalletID, row.WalletID)
-			}
-		}
-		return nil
-	}).Error
 }
 
 func (r *WalletAddressRepo) TransitionLifecycle(ctx context.Context, chainID constants.ChainID, address string, status string, at time.Time) error {
@@ -928,76 +899,6 @@ func (r *WalletAddressRepo) PersistGapScanResult(ctx context.Context, result Wal
 		}
 		return nil
 	})
-}
-
-func (r *WalletAddressRepo) ScanGapLimit(ctx context.Context, req WalletAddressGapScanRequest) (*WalletAddressGapScanResult, error) {
-	if r == nil || r.db == nil {
-		return nil, errors.New("wallet address repository is not configured")
-	}
-	if req.Derive == nil || req.IsUsed == nil {
-		return nil, errors.New("wallet address gap scan requires derive and usage probes")
-	}
-	req.Purpose = NormalizeWalletAddressPurpose(req.Purpose)
-	lookahead := req.Lookahead
-	if lookahead == 0 {
-		lookahead = req.Config.LookaheadForChain(req.ChainID)
-	}
-	if lookahead == 0 {
-		lookahead = 20
-	}
-	if req.ScannedAt.IsZero() {
-		req.ScannedAt = time.Now().UTC()
-	}
-	result := WalletAddressGapScanResult{
-		ChainID:          req.ChainID,
-		HDAccountID:      req.HDAccountID,
-		Purpose:          req.Purpose,
-		Lookahead:        lookahead,
-		LastScannedIndex: req.StartIndex,
-		ScannedAt:        req.ScannedAt,
-	}
-	for offset := uint32(0); offset < lookahead; offset++ {
-		if req.StartIndex > maxHDAddressIndex-offset {
-			return nil, ErrHDIndexExhausted
-		}
-		index := req.StartIndex + offset
-		result.LastScannedIndex = index
-		address, err := req.Derive(ctx, index)
-		if err != nil {
-			result.Anomalies = append(result.Anomalies, WalletAddressGapScanAnomalyInput{
-				HDAddressID: index,
-				Category:    models.WalletAddressGapAnomalyScanError,
-				Detail:      err.Error(),
-			})
-			continue
-		}
-		used, err := req.IsUsed(ctx, address)
-		if err != nil {
-			result.Anomalies = append(result.Anomalies, WalletAddressGapScanAnomalyInput{
-				HDAddressID: index,
-				Address:     address,
-				Category:    models.WalletAddressGapAnomalyScanError,
-				Detail:      err.Error(),
-			})
-			continue
-		}
-		if used {
-			result.UsedIndexes = append(result.UsedIndexes, index)
-		}
-	}
-	if err := r.PersistGapScanResult(ctx, result); err != nil {
-		return nil, err
-	}
-	return &result, nil
-}
-
-func (c WalletAddressGapScanConfig) LookaheadForChain(chainID constants.ChainID) uint32 {
-	if c.ChainLookahead != nil {
-		if lookahead := c.ChainLookahead[chainID]; lookahead > 0 {
-			return lookahead
-		}
-	}
-	return c.DefaultLookahead
 }
 
 func (r *WalletAddressRepo) upsertGapScanCursorTx(ctx context.Context, tx *gorm.DB, result WalletAddressGapScanResult, highestUsed uint32, usedJSON string, anomalyCount int64, lastAnomaly string) error {

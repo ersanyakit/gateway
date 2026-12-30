@@ -12,7 +12,8 @@ This runbook defines the baseline signals for controlled production operation. I
 - `gateway_withdrawal_backlog` by status.
 - `gateway_refund_backlog` by status.
 - `gateway_reconciliation_jobs` by unresolved status.
-- `gateway_chain_last_processed_block`, `gateway_chain_last_confirmed_block`, and `gateway_chain_state_age_seconds`.
+- `gateway_deposit_watch_age_seconds` by chain: time since the background watcher last looked up an address successfully.
+- `gateway_chain_last_processed_block`, `gateway_chain_last_confirmed_block`, and `gateway_chain_state_age_seconds`. These come from the former block scanner and no longer advance.
 - `gateway_provider_health`, `gateway_provider_latest_height`, `gateway_provider_lag_blocks`, `gateway_provider_response_latency_ms`, `gateway_provider_consecutive_failures`, and `gateway_provider_failover_decision`.
 - `gateway_wallet_address_lookup_rows` by chain.
 - `gateway_migration_strategy_ready` and `gateway_production_signer_ready`.
@@ -26,7 +27,8 @@ Prometheus alert rules live in `deploy/prometheus/gateway-alerts.yaml`.
 Controlled-beta alert rules:
 
 - Provider health: alert when any production chain has no healthy selected provider for 5 minutes.
-- Chain lag: alert when chain state age exceeds 10 minutes or provider lag exceeds configured stale lag for 5 minutes.
+- Gateway down: alert when the metrics endpoint is unreachable for 2 minutes.
+- Deposit watch: alert when a chain had no successful address lookup for 10 minutes or provider lag exceeds configured stale lag for 5 minutes.
 - Webhooks: alert on any `dead_letter` delivery or failed deliveries increasing for 10 minutes.
 - Money outbox: alert when `pending` or `processing` backlog grows for 10 minutes.
 - Withdrawals/refunds: alert when `processing` rows remain for more than one finality window.
@@ -62,7 +64,15 @@ Baseline dashboard panels are documented in `docs/money-path-dashboard.md`. The 
 
 ## Diagnostic Flow
 
+### Gateway Down
+
+- Check `systemctl status gateway gateway-signer postgresql` and the last log lines.
+- Run `./gateway -check-production`. It names a missing setting, an old schema or an unreachable signer.
+- Payments sent during the outage are found after the restart if they are still inside the provider's lookup window. After more than 30 minutes, reconcile the affected period by transaction hash.
+
 ### Chain Lag Or Provider Outage
+
+- For `GatewayDepositWatchStale`, look for `background deposit watch chain=` in the log and check the address index and RPC settings of that chain.
 
 - Check `gateway_provider_health` and selected provider labels.
 - Confirm `PROVIDER_FAILOVER_STRATEGY`.
@@ -107,7 +117,6 @@ Baseline dashboard panels are documented in `docs/money-path-dashboard.md`. The 
 
 ### Backup And Restore Drill
 
-- Restore a recent backup into an isolated environment.
-- Run `database.VerifySchema`.
+- Run `scripts/db_restore_drill.sh` with a recent backup. It restores to a temporary database, verifies the schema and compares row counts.
 - Run read-only balance, webhook, outbox, and reconciliation queries.
 - Do not resume production traffic from a restored environment without explicit operator signoff.

@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"strings"
 
+	"core/helpers"
 	"core/models"
 
 	"github.com/gofiber/fiber/v3"
@@ -20,7 +21,7 @@ func checkoutOrigin(c fiber.Ctx) (ip, country string) {
 		strings.Contains(strings.ToLower(c.Get("Sec-Purpose")), "prefetch") {
 		return "", ""
 	}
-	addr := checkoutClientIP(c)
+	addr := helpers.ClientIP(c)
 	if !addr.IsValid() {
 		return "", ""
 	}

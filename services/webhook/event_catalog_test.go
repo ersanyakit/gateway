@@ -193,16 +193,12 @@ func TestMoneyEventCatalogCoversRawEventLiteralsInMoneyPaths(t *testing.T) {
 		"../../repositories/payment_repo.go",
 		"../../repositories/transaction_repo.go",
 		"../../services/txrescan/service.go",
-		"../../workers/listeners/evm/listener.go",
-		"../../workers/listeners/tron/tron.go",
 	}
 	eventsBySource := map[string][]string{
-		"api/handlers/payment.go":           {constants.WebhookEventPaymentFailed},
-		"repositories/payment_repo.go":      {constants.WebhookEventPaymentSucceeded, constants.WebhookEventPaymentFailed, constants.WebhookEventPaymentExpired, constants.WebhookEventPaymentUnderpaid, constants.WebhookEventPaymentOverpaid, constants.WebhookEventPaymentPartialPaid},
-		"repositories/transaction_repo.go":  {constants.WebhookEventTransactionReorged},
-		"services/txrescan/service.go":      {constants.WebhookEventNativeTransfer},
-		"workers/listeners/evm/listener.go": {constants.WebhookEventNativeTransfer},
-		"workers/listeners/tron/tron.go":    {constants.WebhookEventNativeTransfer},
+		"api/handlers/payment.go":          {constants.WebhookEventPaymentFailed},
+		"repositories/payment_repo.go":     {constants.WebhookEventPaymentSucceeded, constants.WebhookEventPaymentFailed, constants.WebhookEventPaymentExpired, constants.WebhookEventPaymentUnderpaid, constants.WebhookEventPaymentOverpaid, constants.WebhookEventPaymentPartialPaid},
+		"repositories/transaction_repo.go": {constants.WebhookEventTransactionReorged},
+		"services/txrescan/service.go":     {constants.WebhookEventNativeTransfer},
 	}
 
 	for _, sourceFile := range sourceFiles {

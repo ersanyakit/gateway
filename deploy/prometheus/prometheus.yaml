@@ -1,0 +1,17 @@
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+rule_files:
+  - gateway-alerts.yaml
+scrape_configs:
+  - job_name: gateway # the GatewayDown alert expects this name
+    static_configs:
+      - targets: ["127.0.0.1:3001"]
+    authorization:
+      credentials_file: /etc/prometheus/gateway-metrics-token
+# Add the Alertmanager that reaches the person on duty. Without it, alerts are
+# only visible in the Prometheus page.
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["127.0.0.1:9093"]

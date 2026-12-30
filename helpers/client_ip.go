@@ -1,4 +1,4 @@
-package handlers
+package helpers
 
 import (
 	"bytes"
@@ -10,11 +10,11 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-// checkoutClientIP uses the socket peer unless the checkout explicitly trusts
-// that proxy. Trusted proxies must append their peer to X-Forwarded-For or
+// ClientIP returns the socket peer unless CHECKOUT_TRUSTED_PROXY_CIDRS lists it
+// as a trusted proxy. Trusted proxies must append their peer to X-Forwarded-For or
 // remove that header and overwrite X-Real-IP. An invalid address means the
 // origin is unknown.
-func checkoutClientIP(c fiber.Ctx) netip.Addr {
+func ClientIP(c fiber.Ctx) netip.Addr {
 	peer, _ := netip.AddrFromSlice(c.RequestCtx().RemoteIP())
 	peer = peer.Unmap()
 	if !peer.IsGlobalUnicast() && !peer.IsLoopback() {
@@ -76,4 +76,14 @@ func checkoutClientIP(c fiber.Ctx) netip.Addr {
 		}
 	}
 	return netip.Addr{}
+}
+
+// ClientIPString identifies the caller for rate limits and IP allowlists. When
+// a trusted proxy sends no usable address it returns the proxy's own, which no
+// merchant allowlist should contain.
+func ClientIPString(c fiber.Ctx) string {
+	if addr := ClientIP(c); addr.IsValid() {
+		return addr.String()
+	}
+	return c.IP()
 }

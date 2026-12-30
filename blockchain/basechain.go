@@ -386,12 +386,17 @@ func (b *BaseChain) StartWorkers(ctx context.Context) error {
 			return ErrNilWorker
 		}
 	}
-	b.ctx, b.cancel = context.WithCancel(ctx)
+	ctx, b.cancel = context.WithCancel(ctx)
+	b.ctx = ctx
 
 	for index, listener := range b.Workers {
 		var startErr error
+		var events <-chan interface{}
 		panicErr := helpers.RunSafely(fmt.Sprintf("blockchain.%s.worker.%d.start", b.ChainName, index), func() {
 			startErr = listener.Start()
+			if startErr == nil {
+				events = listener.Events()
+			}
 		})
 		if panicErr != nil {
 			b.cancel()
@@ -402,10 +407,12 @@ func (b *BaseChain) StartWorkers(ctx context.Context) error {
 			return startErr
 		}
 
-		worker := listener
-		helpers.GoSafely(fmt.Sprintf("blockchain.%s.worker.%d", b.ChainName, index), func() {
-			b.Work(worker)
-		})
+		// Checkout watchers publish through callbacks and have no event stream.
+		if events != nil {
+			helpers.GoSafely(fmt.Sprintf("blockchain.%s.worker.%d", b.ChainName, index), func() {
+				b.consumeEvents(ctx, listener, events)
+			})
+		}
 	}
 
 	return nil
@@ -425,13 +432,15 @@ func (b *BaseChain) Work(l Worker) {
 		return
 	}
 
-	for {
+	b.consumeEvents(b.ctx, l, l.Events())
+}
+
+func (b *BaseChain) consumeEvents(ctx context.Context, worker Worker, events <-chan interface{}) {
+	for ; events != nil; events = worker.Events() {
 		select {
-
-		case <-b.ctx.Done():
+		case <-ctx.Done():
 			return
-
-		case event, ok := <-l.Events():
+		case event, ok := <-events:
 			if !ok {
 				return
 			}

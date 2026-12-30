@@ -46,7 +46,7 @@ func (responses outboundResponses) RoundTrip(req *http.Request) (*http.Response,
 }
 
 func newOutboundVerifier(responses outboundResponses) *Service {
-	s := New(configuration.NewChainFactory(), configuration.NewAssetRegistry(), nil, nil, nil)
+	s := New(configuration.NewChainFactory(), configuration.NewAssetRegistry(), nil, nil)
 	s.Confirmations = func(constants.ChainID) uint { return 3 }
 	s.client = &http.Client{Transport: responses}
 	return s

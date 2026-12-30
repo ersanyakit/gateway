@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"maps"
 	"math/big"
 	"net/http"
@@ -27,7 +28,6 @@ import (
 	"core/repositories"
 	depositsvc "core/services/deposits"
 	"core/types"
-	"core/workers/dispatcher"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
@@ -38,7 +38,6 @@ var (
 	ErrUnsupportedChain           = errors.New("unsupported rescan chain")
 	ErrTransactionNotFound        = errors.New("transaction not found on chain")
 	ErrUnauthorizedTx             = errors.New("transaction does not belong to merchant")
-	ErrHistoricalScannerRequired  = errors.New("historical range scanner is required")
 	ErrIncompleteProviderResponse = errors.New("incomplete or inconsistent provider response")
 )
 
@@ -56,7 +55,6 @@ type Service struct {
 	checkout            *models.PaymentSession
 	Chains              *blockchain.ChainFactory
 	Registry            *asset.Registry
-	Bus                 *dispatcher.Dispatcher
 	ChainFactRepo       *repositories.ChainFactRepo
 	ChainStateRepo      *repositories.ChainStateRepo
 	DepositRepo         *repositories.DepositRepo
@@ -95,68 +93,6 @@ type Result struct {
 	UniqueHashes         []string          `json:"unique_hashes"`
 }
 
-type HistoricalRangeScanner interface {
-	ScanBlock(context.Context, constants.ChainID, int64) ([]HistoricalEvent, error)
-}
-
-// HistoricalRangeAttestationProvider supplies independently checkable evidence
-// that ScanBlock inspected the complete canonical block. TransactionIDs are the
-// identities advertised by the block header/body; ScannedTransactionIDs are
-// the identities for which the scanner completed event extraction. Both slices
-// must be non-nil (an explicit empty slice is a legitimate empty block).
-type HistoricalRangeAttestationProvider interface {
-	AttestBlock(context.Context, constants.ChainID, int64) (HistoricalBlockAttestation, error)
-}
-
-type HistoricalBlockAttestation struct {
-	ChainID               constants.ChainID
-	BlockNumber           int64
-	BlockHash             string
-	ParentHash            string
-	TransactionCount      int
-	TransactionIDs        []string
-	ScannedTransactionIDs []string
-	Complete              bool
-}
-
-// HistoricalRangeCheckpointStore persists the last block that was processed in
-// full. Implementations must make StoreHistoricalRangeCheckpoint durable before
-// returning. A failed store deliberately causes the block to be replayed; all
-// downstream writes in this service are idempotent.
-type HistoricalRangeCheckpointStore interface {
-	LoadHistoricalRangeCheckpoint(context.Context, string, constants.ChainID) (int64, error)
-	StoreHistoricalRangeCheckpoint(context.Context, string, constants.ChainID, int64) error
-}
-
-type HistoricalRangeRequest struct {
-	ChainID constants.ChainID
-	From    int64
-	To      int64
-	Scanner HistoricalRangeScanner
-	// CheckpointKey and CheckpointStore are optional, but must be supplied
-	// together. The key should identify one logical replay job.
-	CheckpointKey   string
-	CheckpointStore HistoricalRangeCheckpointStore
-}
-
-type HistoricalEvent struct {
-	Type                  string
-	Tx                    types.TransactionParam
-	Confirmations         uint
-	ConfirmationsRequired uint
-}
-
-type HistoricalRangeResult struct {
-	ChainID            constants.ChainID `json:"chain_id"`
-	From               int64             `json:"from"`
-	To                 int64             `json:"to"`
-	Blocks             int               `json:"blocks"`
-	Events             int               `json:"events"`
-	UniqueHashes       []string          `json:"unique_hashes"`
-	LastCompletedBlock int64             `json:"last_completed_block"`
-	NextBlock          int64             `json:"next_block"`
-}
-
 type eventCandidate struct {
 	Type                  string
 	Tx                    *types.TransactionParam
@@ -164,11 +100,10 @@ type eventCandidate struct {
 	ConfirmationsRequired uint
 }
 
-func New(chains *blockchain.ChainFactory, registry *asset.Registry, bus *dispatcher.Dispatcher, txRepo *repositories.TransactionRepo, walletRepo *repositories.WalletRepo) *Service {
+func New(chains *blockchain.ChainFactory, registry *asset.Registry, txRepo *repositories.TransactionRepo, walletRepo *repositories.WalletRepo) *Service {
 	return &Service{
 		Chains:          chains,
 		Registry:        registry,
-		Bus:             bus,
 		TransactionRepo: txRepo,
 		WalletRepo:      walletRepo,
 		client:          &http.Client{Timeout: 30 * time.Second},
@@ -183,236 +118,6 @@ func (s *Service) RescanForMerchant(ctx context.Context, chainID constants.Chain
 	return s.rescan(ctx, chainID, hash, &merchantID)
 }
 
-func (s *Service) ReplayHistoricalRange(ctx context.Context, req HistoricalRangeRequest) (*HistoricalRangeResult, error) {
-	if !constants.IsSupportedChainID(req.ChainID) {
-		return nil, ErrUnsupportedChain
-	}
-	if req.From <= 0 {
-		return nil, errors.New("historical range from block must be positive")
-	}
-	if req.To < req.From {
-		return nil, errors.New("historical range to block must be greater than or equal to from block")
-	}
-	if req.Scanner == nil {
-		return nil, ErrHistoricalScannerRequired
-	}
-	attester, ok := req.Scanner.(HistoricalRangeAttestationProvider)
-	if !ok {
-		return nil, fmt.Errorf("%w: historical scanner does not provide block coverage attestation", ErrIncompleteProviderResponse)
-	}
-	checkpointKey := strings.TrimSpace(req.CheckpointKey)
-	if (checkpointKey == "") != (req.CheckpointStore == nil) {
-		return nil, errors.New("historical range checkpoint key and store must be supplied together")
-	}
-
-	result := &HistoricalRangeResult{
-		ChainID:            req.ChainID,
-		From:               req.From,
-		To:                 req.To,
-		LastCompletedBlock: req.From - 1,
-		NextBlock:          req.From,
-	}
-	startBlock := req.From
-	if req.CheckpointStore != nil {
-		completed, err := req.CheckpointStore.LoadHistoricalRangeCheckpoint(ctx, checkpointKey, req.ChainID)
-		if err != nil {
-			return result, fmt.Errorf("load historical range checkpoint: %w", err)
-		}
-		if completed >= req.From {
-			result.LastCompletedBlock = completed
-			startBlock = completed + 1
-			result.NextBlock = startBlock
-		}
-	}
-	if startBlock > req.To {
-		return result, nil
-	}
-
-	changed := make(map[uuid.UUID]struct{})
-	defer s.notifyChanges(changed)
-	for blockNumber := startBlock; blockNumber <= req.To; blockNumber++ {
-		events, err := req.Scanner.ScanBlock(ctx, req.ChainID, blockNumber)
-		if err != nil {
-			return result, err
-		}
-		attestation, err := attester.AttestBlock(ctx, req.ChainID, blockNumber)
-		if err != nil {
-			return result, err
-		}
-		if err := validateHistoricalBlockEvents(req.ChainID, blockNumber, events, attestation); err != nil {
-			return result, err
-		}
-		if err := s.observeHistoricalCanonicalBlock(ctx, attestation); err != nil {
-			return result, err
-		}
-		for _, event := range events {
-			// Carry the attested parent through TransactionRepo.Create so the
-			// per-event canonical observation cannot erase continuity evidence.
-			if event.Tx.ParentHash == nil || strings.TrimSpace(*event.Tx.ParentHash) == "" {
-				parentHash := attestation.ParentHash
-				event.Tx.ParentHash = &parentHash
-			}
-			candidate := eventCandidate{
-				Type:                  event.Type,
-				Tx:                    &event.Tx,
-				Confirmations:         event.Confirmations,
-				ConfirmationsRequired: event.ConfirmationsRequired,
-			}
-			s.ensureCandidateFinalityMetadata(&candidate)
-			if candidate.Tx.Context == nil {
-				candidate.Tx.Context = ctx
-			}
-			fact, err := s.recordRescanFact(ctx, candidate)
-			if err != nil {
-				return result, err
-			}
-			if fact == nil {
-				continue
-			}
-			if s != nil && s.Bus != nil {
-				if err := s.Bus.DispatchAndWait(ctx, dispatcher.Event{
-					Chain:       req.ChainID,
-					Type:        candidate.Type,
-					Transaction: candidate.Tx,
-				}); err != nil && !(errors.Is(err, dispatcher.ErrNoSubscribers) && s.ChainFactRepo != nil) {
-					return result, err
-				}
-			}
-			result.Events++
-			if s != nil && s.TransactionRepo != nil {
-				if unique, err := s.TransactionRepo.UniqueHash(*candidate.Tx); err == nil {
-					result.UniqueHashes = append(result.UniqueHashes, unique)
-				}
-			}
-			summary, err := s.processDepositFact(ctx, *fact)
-			if err != nil {
-				return result, err
-			}
-			maps.Copy(changed, summary.ChangedMerchants)
-			if err := s.applyTransactionFinality(ctx, candidate); err != nil {
-				return result, err
-			}
-		}
-		if req.CheckpointStore != nil {
-			if err := req.CheckpointStore.StoreHistoricalRangeCheckpoint(ctx, checkpointKey, req.ChainID, blockNumber); err != nil {
-				return result, fmt.Errorf("store historical range checkpoint at block %d: %w", blockNumber, err)
-			}
-		}
-		result.Blocks++
-		result.LastCompletedBlock = blockNumber
-		result.NextBlock = blockNumber + 1
-	}
-	return result, nil
-}
-
-func validateHistoricalBlockEvents(chainID constants.ChainID, blockNumber int64, events []HistoricalEvent, attestation HistoricalBlockAttestation) error {
-	if !attestation.Complete || attestation.ChainID != chainID || attestation.BlockNumber != blockNumber {
-		return fmt.Errorf("%w: historical block %d has invalid coverage attestation", ErrIncompleteProviderResponse, blockNumber)
-	}
-	if strings.TrimSpace(attestation.BlockHash) == "" {
-		return fmt.Errorf("%w: historical block %d attestation has no block hash", ErrIncompleteProviderResponse, blockNumber)
-	}
-	if blockNumber > 1 && strings.TrimSpace(attestation.ParentHash) == "" {
-		return fmt.Errorf("%w: historical block %d attestation has no parent hash", ErrIncompleteProviderResponse, blockNumber)
-	}
-	if attestation.TransactionIDs == nil || attestation.ScannedTransactionIDs == nil || attestation.TransactionCount < 0 {
-		return fmt.Errorf("%w: historical block %d has no explicit transaction coverage", ErrIncompleteProviderResponse, blockNumber)
-	}
-	advertised, err := historicalTransactionIDSet(chainID, blockNumber, "advertised", attestation.TransactionIDs)
-	if err != nil {
-		return err
-	}
-	scanned, err := historicalTransactionIDSet(chainID, blockNumber, "scanned", attestation.ScannedTransactionIDs)
-	if err != nil {
-		return err
-	}
-	if attestation.TransactionCount != len(attestation.TransactionIDs) || len(advertised) != len(scanned) {
-		return fmt.Errorf("%w: historical block %d transaction coverage count mismatch", ErrIncompleteProviderResponse, blockNumber)
-	}
-	for transactionID := range advertised {
-		if _, ok := scanned[transactionID]; !ok {
-			return fmt.Errorf("%w: historical block %d did not scan transaction %s", ErrIncompleteProviderResponse, blockNumber, transactionID)
-		}
-	}
-
-	seen := make(map[string]struct{}, len(events))
-	for index := range events {
-		tx := &events[index].Tx
-		if tx.ChainID != chainID {
-			return fmt.Errorf("%w: historical block %d event %d has chain %d, want %d", ErrIncompleteProviderResponse, blockNumber, index, tx.ChainID, chainID)
-		}
-		if tx.Block == nil || strings.TrimSpace(*tx.Block) == "" {
-			return fmt.Errorf("%w: historical block %d event %d has no block number", ErrIncompleteProviderResponse, blockNumber, index)
-		}
-		eventBlock, err := strconv.ParseInt(strings.TrimSpace(*tx.Block), 10, 64)
-		if err != nil || eventBlock != blockNumber {
-			return fmt.Errorf("%w: historical block %d event %d claims block %q", ErrIncompleteProviderResponse, blockNumber, index, *tx.Block)
-		}
-		if tx.Hash == nil || strings.TrimSpace(*tx.Hash) == "" || tx.LogIndex == nil || strings.TrimSpace(*tx.LogIndex) == "" {
-			return fmt.Errorf("%w: historical block %d event %d has no transaction identity", ErrIncompleteProviderResponse, blockNumber, index)
-		}
-		if tx.BlockHash == nil || !historicalIdentifierEqual(chainID, *tx.BlockHash, attestation.BlockHash) {
-			return fmt.Errorf("%w: historical block %d event %d has block hash %q, want %q", ErrIncompleteProviderResponse, blockNumber, index, txRescanPtrString(tx.BlockHash), attestation.BlockHash)
-		}
-		transactionID := historicalIdentifier(chainID, *tx.Hash)
-		if _, ok := scanned[transactionID]; !ok {
-			return fmt.Errorf("%w: historical block %d event %d references unattested transaction %s", ErrIncompleteProviderResponse, blockNumber, index, transactionID)
-		}
-		identity := transactionID + ":" + strings.ToLower(strings.TrimSpace(*tx.LogIndex))
-		if _, duplicate := seen[identity]; duplicate {
-			return fmt.Errorf("%w: historical block %d contains duplicate event %s", ErrIncompleteProviderResponse, blockNumber, identity)
-		}
-		seen[identity] = struct{}{}
-	}
-	return nil
-}
-
-func historicalTransactionIDSet(chainID constants.ChainID, blockNumber int64, label string, ids []string) (map[string]struct{}, error) {
-	set := make(map[string]struct{}, len(ids))
-	for _, id := range ids {
-		normalized := historicalIdentifier(chainID, id)
-		if normalized == "" {
-			return nil, fmt.Errorf("%w: historical block %d %s transaction identity is empty", ErrIncompleteProviderResponse, blockNumber, label)
-		}
-		if _, duplicate := set[normalized]; duplicate {
-			return nil, fmt.Errorf("%w: historical block %d %s transaction identity %s is duplicated", ErrIncompleteProviderResponse, blockNumber, label, normalized)
-		}
-		set[normalized] = struct{}{}
-	}
-	return set, nil
-}
-
-func historicalIdentifier(chainID constants.ChainID, value string) string {
-	value = strings.TrimSpace(value)
-	if chainID == constants.Solana {
-		return value
-	}
-	return strings.ToLower(value)
-}
-
-func historicalIdentifierEqual(chainID constants.ChainID, left, right string) bool {
-	return historicalIdentifier(chainID, left) == historicalIdentifier(chainID, right)
-}
-
-func (s *Service) observeHistoricalCanonicalBlock(ctx context.Context, attestation HistoricalBlockAttestation) error {
-	if s == nil || s.TransactionRepo == nil {
-		if s == nil || s.ChainFactRepo == nil {
-			return nil
-		}
-		return errors.New("transaction repository is required for canonical historical observation")
-	}
-	if err := s.TransactionRepo.ObserveCanonicalBlock(
-		ctx,
-		attestation.ChainID,
-		attestation.BlockNumber,
-		attestation.BlockHash,
-		attestation.ParentHash,
-	); err != nil {
-		return fmt.Errorf("observe historical canonical block %d: %w", attestation.BlockNumber, err)
-	}
-	return nil
-}
-
 func (s *Service) rescan(ctx context.Context, chainID constants.ChainID, hash string, merchantID *uuid.UUID) (*Result, error) {
 	hash = strings.TrimSpace(hash)
 	if hash == "" {
@@ -421,7 +126,8 @@ func (s *Service) rescan(ctx context.Context, chainID constants.ChainID, hash st
 	if !constants.IsSupportedChainID(chainID) {
 		return nil, ErrUnsupportedChain
 	}
-	if s == nil || s.Bus == nil || s.Chains == nil || s.Registry == nil {
+	processor := s.depositProcessor()
+	if processor == nil || s.Chains == nil || s.client == nil || s.PaymentRepo == nil || s.LedgerRepo == nil {
 		return nil, errors.New("rescan service is not ready")
 	}
 	chain, err := s.Chains.GetChainByID(chainID)
@@ -446,25 +152,15 @@ func (s *Service) rescan(ctx context.Context, chainID constants.ChainID, hash st
 	if len(events) == 0 {
 		return nil, ErrTransactionNotFound
 	}
-	if merchantID != nil {
-		events, err = s.filterMerchantEvents(ctx, chainID, events, *merchantID)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		events, err = s.filterOwnedInboundEvents(ctx, chainID, events)
-		if err != nil {
-			return nil, err
-		}
+	events, err = s.filterOwnedInboundEvents(ctx, chainID, events, merchantID)
+	if err != nil {
+		return nil, err
 	}
 
 	result := &Result{ChainID: chainID, Chain: constants.ChainName(chainID), Hash: hash}
 	changed := make(map[uuid.UUID]struct{})
 	defer s.notifyChanges(changed)
 	for _, candidate := range events {
-		if candidate.Tx == nil {
-			continue
-		}
 		s.ensureCandidateFinalityMetadata(&candidate)
 		if err := s.observeCandidateCanonicalBlock(ctx, candidate); err != nil {
 			return result, err
@@ -473,23 +169,13 @@ func (s *Service) rescan(ctx context.Context, chainID constants.ChainID, hash st
 		if err != nil {
 			return result, err
 		}
-		if fact == nil {
-			continue
-		}
-		if err := s.Bus.DispatchAndWait(ctx, dispatcher.Event{
-			Chain:       chainID,
-			Type:        candidate.Type,
-			Transaction: candidate.Tx,
-		}); err != nil && !(errors.Is(err, dispatcher.ErrNoSubscribers) && s.ChainFactRepo != nil) {
+		result.Events++
+		unique, err := s.TransactionRepo.UniqueHash(*candidate.Tx)
+		if err != nil {
 			return result, err
 		}
-		result.Events++
-		if s.TransactionRepo != nil {
-			if unique, err := s.TransactionRepo.UniqueHash(*candidate.Tx); err == nil {
-				result.UniqueHashes = append(result.UniqueHashes, unique)
-			}
-		}
-		summary, err := s.processDepositFact(ctx, *fact)
+		result.UniqueHashes = append(result.UniqueHashes, unique)
+		summary, err := processor.ProcessFactSafely(ctx, *fact)
 		if err != nil {
 			return result, err
 		}
@@ -505,12 +191,6 @@ func (s *Service) rescan(ctx context.Context, chainID constants.ChainID, hash st
 func (s *Service) observeCandidateCanonicalBlock(ctx context.Context, candidate eventCandidate) error {
 	if candidate.Tx == nil {
 		return fmt.Errorf("%w: rescan candidate has no transaction", ErrIncompleteProviderResponse)
-	}
-	if s == nil || s.TransactionRepo == nil {
-		if s != nil && s.ChainFactRepo == nil {
-			return nil
-		}
-		return errors.New("transaction repository is required for canonical rescan observation")
 	}
 	if candidate.Tx.Block == nil || strings.TrimSpace(*candidate.Tx.Block) == "" ||
 		candidate.Tx.BlockHash == nil || strings.TrimSpace(*candidate.Tx.BlockHash) == "" {
@@ -544,26 +224,6 @@ func (s *Service) ensureCandidateFinalityMetadata(candidate *eventCandidate) {
 }
 
 func (s *Service) recordRescanFact(ctx context.Context, candidate eventCandidate) (*models.ChainFact, error) {
-	if s == nil || s.ChainFactRepo == nil || candidate.Tx == nil {
-		return nil, nil
-	}
-	assetSupported, err := s.candidateAssetSupported(candidate)
-	if err != nil {
-		return nil, err
-	}
-	if !assetSupported {
-		return nil, nil
-	}
-	wallet, err := s.ownedInboundWallet(ctx, candidate.Tx.ChainID, candidate)
-	if err != nil {
-		return nil, err
-	}
-	if wallet == nil {
-		return nil, nil
-	}
-	if s.TransactionRepo == nil {
-		return nil, errors.New("transaction repository is required for durable rescan facts")
-	}
 	// Reconcile an existing transaction generation before recording/reviving its
 	// fact. For a moved finalized transaction this atomically performs orphan
 	// reversal followed by exact canonical lifecycle reset; RecordOrUpdate can
@@ -612,14 +272,6 @@ func (s *Service) candidateAssetSupported(candidate eventCandidate) (bool, error
 func candidateEventRequiresToken(eventType string) bool {
 	eventType = strings.ToLower(strings.TrimSpace(eventType))
 	return strings.Contains(eventType, "token") || strings.HasPrefix(eventType, "spl_") || strings.HasPrefix(eventType, "erc20_") || strings.HasPrefix(eventType, "trc20_")
-}
-
-func (s *Service) processDepositFact(ctx context.Context, fact models.ChainFact) (depositsvc.ProcessSummary, error) {
-	service := s.depositProcessor()
-	if service == nil {
-		return depositsvc.ProcessSummary{}, nil
-	}
-	return service.ProcessFactSafely(ctx, fact)
 }
 
 func (s *Service) applyTransactionFinality(ctx context.Context, candidate eventCandidate) error {
@@ -705,31 +357,23 @@ func (r *Result) addDepositSummary(summary depositsvc.ProcessSummary) {
 	r.PaymentsSettled += summary.PaymentsSettled
 }
 
-func (s *Service) filterMerchantEvents(ctx context.Context, chainID constants.ChainID, events []eventCandidate, merchantID uuid.UUID) ([]eventCandidate, error) {
+// Check every output before recording canonical evidence. Admin rescans still
+// require a supported asset and a platform wallet, but can span merchants.
+func (s *Service) filterOwnedInboundEvents(ctx context.Context, chainID constants.ChainID, events []eventCandidate, merchantID *uuid.UUID) ([]eventCandidate, error) {
 	filtered := make([]eventCandidate, 0, len(events))
 	for _, candidate := range events {
+		supported, err := s.candidateAssetSupported(candidate)
+		if err != nil {
+			return nil, err
+		}
+		if !supported {
+			continue
+		}
 		wallet, err := s.ownedInboundWallet(ctx, chainID, candidate)
 		if err != nil {
 			return nil, err
 		}
-		if wallet != nil && wallet.MerchantID == merchantID {
-			filtered = append(filtered, candidate)
-		}
-	}
-	if len(filtered) == 0 {
-		return nil, ErrUnauthorizedTx
-	}
-	return filtered, nil
-}
-
-func (s *Service) filterOwnedInboundEvents(ctx context.Context, chainID constants.ChainID, events []eventCandidate) ([]eventCandidate, error) {
-	filtered := make([]eventCandidate, 0, len(events))
-	for _, candidate := range events {
-		wallet, err := s.ownedInboundWallet(ctx, chainID, candidate)
-		if err != nil {
-			return nil, err
-		}
-		if wallet != nil {
+		if wallet != nil && (merchantID == nil || wallet.MerchantID == *merchantID) {
 			filtered = append(filtered, candidate)
 		}
 	}
@@ -1007,6 +651,15 @@ func (s *Service) scanEVMTransaction(ctx context.Context, chain blockchain.Chain
 	}
 	internalEvents, err := s.scanEVMInternalTransfers(ctx, chain, tx, receipt, blockNumber, blockHash, parentHash, status, confirmations, confirmationsRequired, native.GetSymbol(), native.GetDecimals())
 	if err != nil {
+		// Most public nodes offer no traces. A direct transfer to one of our
+		// wallets is proven without them, so record that one. Any further
+		// internal transfer in the same transaction needs a tracing provider.
+		for _, event := range events {
+			if wallet, lookupErr := s.ownedInboundWallet(ctx, chain.ChainID(), event); lookupErr == nil && wallet != nil {
+				log.Printf("rescan chain=%s recorded direct transfers only: transaction traces unavailable", chain.Name())
+				return events, nil
+			}
+		}
 		return nil, err
 	}
 	events = append(events, internalEvents...)

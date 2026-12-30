@@ -1,0 +1,15 @@
+[Unit]
+Description=Payment gateway database backup
+
+[Service]
+Type=oneshot
+User=gateway-backup
+Group=gateway-backup
+EnvironmentFile=/etc/gateway-backup/backup.env
+ExecStart=/opt/gateway/scripts/db_backup.sh
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/backups/gateway
+ProtectHome=true
+PrivateTmp=true
+UMask=0077

@@ -92,7 +92,7 @@ func testRegisteredAssetSettlement(t *testing.T, checkout bool) {
 		}
 		blockHash := fmt.Sprintf("block-%d", chain)
 		if !checkout {
-			if err := deps.TransactionRepo.EnsureOwnedBlock(ctx, chain, 100, blockHash, ""); err != nil {
+			if err := deps.TransactionRepo.ObserveCanonicalBlock(ctx, chain, 100, blockHash, ""); err != nil {
 				t.Fatal(err)
 			}
 		}

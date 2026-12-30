@@ -225,7 +225,7 @@ func (s *SolanaChain) sendLamportsWithClient(ctx context.Context, rpcClient *rpc
 			return nil, err
 		}
 	}
-	signature, err := s.signAndSendSolanaTransaction(ctx, rpcClient, tx, wallet, from, intent, fmt.Sprintf("%d", lamports), toAddress, lease)
+	signature, err := s.signAndSendSolanaTransaction(ctx, rpcClient, tx, wallet, from, intent, fmt.Sprintf("%d", lamports), toAddress, solana.PublicKey{}, lease)
 	if err != nil {
 		return nil, err
 	}

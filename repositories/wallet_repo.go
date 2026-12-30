@@ -4,14 +4,12 @@ import (
 	"context"
 	"core/blockchain"
 	"core/constants"
-	"core/helpers"
 	"core/models"
 	"core/types"
 	"errors"
 	"fmt"
 	"log"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,9 +18,7 @@ import (
 )
 
 type WalletRepo struct {
-	domainRepo      *DomainRepo
-	observerMu      sync.RWMutex
-	addressObserver func(models.Wallet)
+	domainRepo *DomainRepo
 }
 
 func (r *WalletRepo) DB() *gorm.DB {
@@ -41,33 +37,6 @@ func (r *WalletRepo) Domain() *DomainRepo {
 
 func NewWalletRepo(domainRepo *DomainRepo) *WalletRepo {
 	return &WalletRepo{domainRepo: domainRepo}
-}
-
-// SetAddressObserver installs the synchronous ownership-index hook used by
-// chain listeners. The observer is notified only after address persistence
-// succeeds.
-func (r *WalletRepo) SetAddressObserver(observer func(models.Wallet)) {
-	if r == nil {
-		return
-	}
-	r.observerMu.Lock()
-	r.addressObserver = observer
-	r.observerMu.Unlock()
-}
-
-func (r *WalletRepo) notifyAddressObserver(wallet models.Wallet) {
-	if r == nil {
-		return
-	}
-	r.observerMu.RLock()
-	observer := r.addressObserver
-	r.observerMu.RUnlock()
-	if observer == nil {
-		return
-	}
-	_ = helpers.RunSafely("wallet-address-observer", func() {
-		observer(wallet)
-	})
 }
 
 func (r *WalletRepo) GetNextHDIndex(ctx context.Context, merchantID, domainID uuid.UUID) (uint32, error) {
@@ -164,21 +133,7 @@ func (r *WalletRepo) Create(params types.WalletParams) (wallet *models.Wallet, e
 		if commitErr := tx.Commit().Error; commitErr != nil {
 			return nil, commitErr
 		}
-		if err := r.EnsureAllAddresses(params.Context, existing.ID, r.domainRepo.MerchantRepo().blockchains); err != nil {
-			return nil, fmt.Errorf("wallet address backfill failed: %w", err)
-		}
-		existingWallet, err := r.FindByID(params.Context, existing.ID)
-		if err != nil {
-			return nil, err
-		}
-		if err := r.upsertAddressLookup(params.Context, *existingWallet); err != nil {
-			return nil, err
-		}
-		if err := r.upsertWalletAddressPool(params.Context, *existingWallet); err != nil {
-			return nil, err
-		}
-		r.notifyAddressObserver(*existingWallet)
-		return existingWallet, nil
+		return r.ensureAndLoadWallet(params.Context, existing.ID)
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		tx.Rollback()
@@ -226,20 +181,7 @@ func (r *WalletRepo) Create(params types.WalletParams) (wallet *models.Wallet, e
 		if commitErr := tx.Commit().Error; commitErr != nil {
 			return nil, commitErr
 		}
-		if err := r.EnsureAllAddresses(params.Context, existing.ID, r.domainRepo.MerchantRepo().blockchains); err != nil {
-			return nil, fmt.Errorf("wallet address backfill failed: %w", err)
-		}
-		existingWallet, err := r.FindByID(params.Context, existing.ID)
-		if err != nil {
-			return nil, err
-		}
-		if err := r.upsertAddressLookup(params.Context, *existingWallet); err != nil {
-			return nil, err
-		}
-		if err := r.upsertWalletAddressPool(params.Context, *existingWallet); err != nil {
-			return nil, err
-		}
-		return existingWallet, nil
+		return r.ensureAndLoadWallet(params.Context, existing.ID)
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		tx.Rollback()
@@ -310,24 +252,18 @@ func (r *WalletRepo) Create(params types.WalletParams) (wallet *models.Wallet, e
 		return nil, err
 	}
 
-	// Fill any chain addresses not covered by the initial HD wallet map
-	// (e.g. chains added after this wallet was first created).
-	if err := r.EnsureAllAddresses(params.Context, wallet.ID, r.domainRepo.MerchantRepo().blockchains); err != nil {
-		return nil, fmt.Errorf("wallet created but address backfill failed: %w", err)
-	}
+	return r.ensureAndLoadWallet(params.Context, wallet.ID)
+}
 
-	created, err := r.FindByID(params.Context, wallet.ID)
+func (r *WalletRepo) ensureAndLoadWallet(ctx context.Context, id uuid.UUID) (*models.Wallet, error) {
+	wallet, err := r.FindByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if err := r.upsertAddressLookup(params.Context, *created); err != nil {
-		return nil, err
+	if err := r.ensureAddresses(ctx, wallet, r.domainRepo.MerchantRepo().blockchains); err != nil {
+		return nil, fmt.Errorf("wallet address backfill failed: %w", err)
 	}
-	if err := r.upsertWalletAddressPool(params.Context, *created); err != nil {
-		return nil, err
-	}
-	r.notifyAddressObserver(*created)
-	return created, nil
+	return wallet, nil
 }
 
 func (r *WalletRepo) FindByID(ctx context.Context, id uuid.UUID) (*models.Wallet, error) {
@@ -386,18 +322,7 @@ func (r *WalletRepo) CreateReserveWallet(ctx context.Context, merchantID, domain
 	if err := r.DB().WithContext(ctx).
 		Where(clause.And(eq("merchant_id", merchantID), eq("domain_id", domainID), eq("hd_address_id", 0))).
 		First(&existing).Error; err == nil {
-		if err := r.EnsureAllAddresses(ctx, existing.ID, r.domainRepo.MerchantRepo().blockchains); err != nil {
-			return nil, fmt.Errorf("reserve wallet address backfill failed: %w", err)
-		}
-		wallet, err := r.FindByID(ctx, existing.ID)
-		if err != nil {
-			return nil, err
-		}
-		if err := r.upsertWalletAddressPool(ctx, *wallet); err != nil {
-			return nil, err
-		}
-		r.notifyAddressObserver(*wallet)
-		return wallet, nil
+		return r.ensureAndLoadWallet(ctx, existing.ID)
 	}
 
 	walletsMap, errorsMap := r.domainRepo.MerchantRepo().blockchains.CreateHDWallets(ctx, int(hdAccountID), 0)
@@ -443,7 +368,6 @@ func (r *WalletRepo) CreateReserveWallet(ctx context.Context, merchantID, domain
 	if err := r.upsertWalletAddressPool(ctx, *wallet); err != nil {
 		return nil, err
 	}
-	r.notifyAddressObserver(*wallet)
 	return wallet, nil
 }
 
@@ -741,10 +665,10 @@ func (r *WalletRepo) FindByChainAddress(ctx context.Context, chainID constants.C
 	if err != nil {
 		return nil, err
 	}
-	if err := r.upsertAddressLookup(ctx, legacyWallet); err != nil && !isMissingWalletAddressLookupTableError(err) {
+	if err := r.upsertAddressLookup(ctx, legacyWallet); err != nil {
 		return nil, err
 	}
-	if err := r.upsertWalletAddressPool(ctx, legacyWallet); err != nil && !isMissingWalletAddressTableError(err) {
+	if err := r.upsertWalletAddressPool(ctx, legacyWallet); err != nil {
 		return nil, err
 	}
 	return &legacyWallet, nil
@@ -879,57 +803,87 @@ func (r *WalletRepo) FillChainAddress(ctx context.Context, walletID uuid.UUID, c
 	if err := r.upsertWalletAddressPool(ctx, *updated); err != nil {
 		return nil, err
 	}
-	r.notifyAddressObserver(*updated)
 	return updated, nil
 }
 
-// EnsureAllAddresses derives and saves any chain addresses that are null on the given wallet.
-// Safe to call repeatedly — skips chains that already have an address.
-func (r *WalletRepo) EnsureAllAddresses(ctx context.Context, walletID uuid.UUID, blockchains *blockchain.ChainFactory) error {
-	if blockchains == nil {
+// BackfillAddresses processes legacy wallets in one pass without holding the
+// whole address book in memory or fetching each wallet and its domain again.
+func (r *WalletRepo) BackfillAddresses(ctx context.Context, chains *blockchain.ChainFactory) (int, error) {
+	if r.DB() == nil || chains == nil {
+		return 0, errors.New("wallet address backfill dependencies are not configured")
+	}
+	// The compatibility paths for individual requests tolerate a partial
+	// schema. Startup must never silently skip the ownership check.
+	if !r.DB().WithContext(ctx).Migrator().HasTable(&models.WalletAddressLookup{}) {
+		return 0, errors.New("wallet address lookup table is required")
+	}
+	var wallets []models.Wallet
+	count := 0
+	err := r.DB().WithContext(ctx).FindInBatches(&wallets, 200, func(_ *gorm.DB, _ int) error {
+		for i := range wallets {
+			if err := r.ensureAddresses(ctx, &wallets[i], chains); err != nil {
+				return fmt.Errorf("ensure wallet %s addresses: %w", wallets[i].ID, err)
+			}
+			count++
+		}
+		return nil
+	}).Error
+	return count, err
+}
+
+func (r *WalletRepo) EnsureAllAddresses(ctx context.Context, walletID uuid.UUID, chains *blockchain.ChainFactory) error {
+	if chains == nil {
 		return nil
 	}
 	wallet, err := r.FindByID(ctx, walletID)
 	if err != nil {
 		return err
 	}
+	return r.ensureAddresses(ctx, wallet, chains)
+}
 
-	for _, chainName := range blockchains.ListChains() {
-		if strings.TrimSpace(walletAddressForChain(*wallet, chainName)) != "" {
-			continue
+func (r *WalletRepo) ensureAddresses(ctx context.Context, wallet *models.Wallet, chains *blockchain.ChainFactory) error {
+	if chains != nil {
+		missing := make(map[string]any)
+		for _, name := range chains.ListChains() {
+			if strings.TrimSpace(walletAddressForChain(*wallet, name)) != "" {
+				continue
+			}
+			field, err := chainToFieldName(name)
+			if err != nil {
+				return err
+			}
+			if _, filled := missing[field]; filled {
+				continue // TRON networks share an address column.
+			}
+			chain, err := chains.GetChain(name)
+			if err != nil {
+				return err
+			}
+			details, err := chain.CreateHDWallet(ctx, int(wallet.HDAccountID), int(wallet.HDAddressId))
+			if err != nil {
+				return fmt.Errorf("derive %s address: %w", name, err)
+			}
+			if details == nil || strings.TrimSpace(details.Address) == "" {
+				return fmt.Errorf("empty %s address", name)
+			}
+			missing[field] = details.Address
 		}
-		field, err := chainToFieldName(chainName)
-		if err != nil {
-			continue
-		}
-		chain, err := blockchains.GetChain(chainName)
-		if err != nil {
-			continue
-		}
-		details, err := chain.CreateHDWallet(ctx, int(wallet.HDAccountID), int(wallet.HDAddressId))
-		if err != nil {
-			fmt.Printf("[EnsureAllAddresses] %s wallet %s: %v\n", chainName, walletID, err)
-			continue
-		}
-		if err := r.DB().WithContext(ctx).
-			Model(&models.Wallet{}).
-			Where(eq("id", walletID)).
-			Update(field, details.Address).Error; err != nil {
-			fmt.Printf("[EnsureAllAddresses] db %s wallet %s: %v\n", chainName, walletID, err)
+		if len(missing) != 0 {
+			if err := r.DB().WithContext(ctx).Model(&models.Wallet{}).Where(eq("id", wallet.ID)).Updates(missing).Error; err != nil {
+				return err
+			}
+			updated, err := r.FindByID(ctx, wallet.ID)
+			if err != nil {
+				return err
+			}
+			*wallet = *updated
 		}
 	}
-	updated, err := r.FindByID(ctx, walletID)
-	if err != nil {
+	if err := r.upsertAddressLookup(ctx, *wallet); err != nil {
 		return err
 	}
-	if err := r.upsertAddressLookup(ctx, *updated); err != nil && !isMissingWalletAddressLookupTableError(err) {
-		return err
-	}
-	if err := r.upsertWalletAddressPool(ctx, *updated); err != nil && !isMissingWalletAddressTableError(err) {
-		return err
-	}
-	r.notifyAddressObserver(*updated)
-	return nil
+	return r.upsertWalletAddressPool(ctx, *wallet)
 }
 
 func (r *WalletRepo) upsertAddressLookup(ctx context.Context, wallet models.Wallet) error {

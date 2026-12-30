@@ -16,7 +16,7 @@ import (
 	"github.com/gagliardetto/solana-go/rpc"
 )
 
-func (s *SolanaChain) signAndSendSolanaTransaction(ctx context.Context, rpcClient *rpc.Client, tx *solana.Transaction, wallet blockchain.WalletDetails, from solana.PublicKey, intent string, amountRaw string, destination string, lease *chainresource.SequenceLease, rents ...uint64) (solana.Signature, error) {
+func (s *SolanaChain) signAndSendSolanaTransaction(ctx context.Context, rpcClient *rpc.Client, tx *solana.Transaction, wallet blockchain.WalletDetails, from solana.PublicKey, intent string, amountRaw string, destination string, mint solana.PublicKey, lease *chainresource.SequenceLease, rents ...uint64) (solana.Signature, error) {
 	if tx == nil {
 		_ = lease.Release()
 		return solana.Signature{}, fmt.Errorf("%s transaction is nil", s.Name())
@@ -62,14 +62,18 @@ func (s *SolanaChain) signAndSendSolanaTransaction(ctx context.Context, rpcClien
 			_ = lease.Release()
 			return solana.Signature{}, fmt.Errorf("%s unsigned message encode failed: %w", s.Name(), err)
 		}
-		response, err := signTransactionWithCustody(ctx, s.Name(), s.ChainID(), wallet, intent, amountRaw, destination, map[string]any{
+		payload := map[string]any{
 			"format":                      "solana_unsigned_transaction.v1",
 			"source_address":              strings.TrimSpace(wallet.Address),
 			"payer":                       from.String(),
 			"recent_blockhash":            tx.Message.RecentBlockhash.String(),
 			"unsigned_transaction_base64": base64.StdEncoding.EncodeToString(unsignedTx),
 			"message_base64":              base64.StdEncoding.EncodeToString(messageBytes),
-		})
+		}
+		if !mint.IsZero() {
+			payload["token_mint"] = mint.String()
+		}
+		response, err := signTransactionWithCustody(ctx, s.Name(), s.ChainID(), wallet, intent, amountRaw, destination, payload)
 		if err != nil {
 			_ = lease.Release()
 			return solana.Signature{}, err

@@ -59,8 +59,9 @@ Wallet mnemonic validation, HD private key derivation, and address generation us
 | `services/pricing/` | CoinGecko price oracle. |
 | `api/handlers/` | Fiber handler functions, one file per domain. |
 | `api/routes/routes.go` | Wires all routes onto the Fiber app and constructs every repo/service. |
-| `workers/dispatcher/` | Pub/sub event bus: blockchain listeners publish `Event`s; `main.go` subscribes and writes transactions + fires webhooks. |
-| `workers/listeners/` | Per-chain block/tx listeners (`evm` generic for all EVM chains, `bitcoin`, `solana`, `tron`). |
+| `services/txrescan/` | Checkout address watchers, transaction verification and manual recovery by hash. |
+| `cmd/gateway-signer/` | Standalone signer that keeps the seed out of the gateway. Signing rules in `blockchain/chains/mnemonic_signer.go`. |
+| `workers/supervisor/` | Starts and stops background jobs. |
 | `helpers/` | `credentials.go` — API key generation (`gw_live_…`/`gw_test_…`), HMAC signature helpers, AES-GCM secret encryption (needs `MASTER_KEY` env var). |
 | `contracts/` | Generated Go ABI bindings for ERC-20 and Multicall3. |
 | `views/` | HTML templates rendered by Gofiber's html engine (`.html` extension). |
@@ -69,16 +70,16 @@ Wallet mnemonic validation, HD private key derivation, and address generation us
 
 HTTP routes use `CommandType` constants as path strings (e.g. `constants.CMD_MERCHANT_CREATE` → `"merchant.create"`). All are POST routes except the dealer/admin/checkout UI routes which use GET.
 
-### Blockchain listener lifecycle
+### Checkout watcher lifecycle
 
-Listeners are currently **disabled** in `main.go` (`isEnabled = false`). When enabled, each chain gets an `RpcListener` worker registered on `ChainFactory`, subscribed to the `Dispatcher` bus. Each tx event is recorded as a chain fact by `handleChainIndexerEvent`; `processDepositFacts` then settles deposits from those facts.
+Each chain registers a checkout watcher. An open pay page watches the selected address and asset every five seconds. Tabs share the same watch until the last subscription ends. A fallback poll requests one check. `services/txrescan/background_watch.go` checks payable, recently closed and static addresses with no page open. See `docs/chain-fact-boundary.md` for verification, expiry and manual recovery by transaction hash.
 
 ### Payment flow
 
 1. `POST /payments/create` → creates `PaymentSession`
 2. Customer visits `/checkout/:token` → asset selection → `/checkout/:token/pay` (shows address + QR)
 3. `/checkout/:token/ws` — WebSocket connection to `PaymentHub` for live updates
-4. Blockchain listener detects inbound tx → matches wallet → marks session paid → broadcasts to hub + fires webhook
+4. The watcher verifies a transfer and its confirmations. The deposit service commits the payment outcome and ledger entries, then publishes the update.
 
 ### Webhook security
 

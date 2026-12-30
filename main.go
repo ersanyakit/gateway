@@ -5,7 +5,6 @@ import (
 	apiHandlers "core/api/handlers"
 	"core/api/routes"
 	configuration "core/application/configuration"
-	"core/asset"
 	"core/blockchain"
 	"core/blockchain/chains"
 	"core/blockchain/walletcore"
@@ -21,8 +20,6 @@ import (
 	"core/services/txrescan"
 	webhooksvc "core/services/webhook"
 	"core/types"
-	"core/workers/dispatcher"
-	addressindex "core/workers/indexer"
 	"core/workers/supervisor"
 	"crypto/sha256"
 	"encoding/hex"
@@ -46,7 +43,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/joho/godotenv"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 func ptrValue(value *string) string {
@@ -68,11 +64,6 @@ func envFlagEnabled(keys ...string) bool {
 
 func appEnvIsProduction() bool {
 	return strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production")
-}
-
-func isPositiveAmount(value string) bool {
-	amount, ok := new(big.Int).SetString(value, 10)
-	return ok && amount.Sign() > 0
 }
 
 func webhookRetryInterval() time.Duration {
@@ -461,189 +452,6 @@ func transactionConfirmations(blockNumber string, state *models.ChainState) uint
 	return uint(confirmedHead - block + 1)
 }
 
-var addrIndex *addressindex.AddressIndex
-
-// Wake the settlement worker after an owned fact is durable. The periodic
-// scan still recovers missed signals and work committed by other instances.
-var depositFactReady = make(chan struct{}, 1)
-
-func wakeDepositWorker() {
-	select {
-	case depositFactReady <- struct{}{}:
-	default:
-	}
-}
-
-func handleChainIndexerEvent(ctx context.Context, event dispatcher.Event) error {
-	if event.Transaction == nil {
-		return nil
-	}
-	if coreApplication.CORE == nil || coreApplication.CORE.Router == nil {
-		return errors.New("chain fact asset registry is not configured")
-	}
-	assetSupported, err := chainFactAssetSupported(coreApplication.CORE.Router.AssetRegistry(), event.Type, *event.Transaction)
-	if err != nil {
-		return err
-	}
-	if !assetSupported {
-		return nil
-	}
-	ownedInbound, err := chainFactEligibleForPersistence(ctx, *event.Transaction, chainFactAddressOwnedByPlatform)
-	if err != nil {
-		return fmt.Errorf("chain fact wallet ownership lookup failed: %w", err)
-	}
-	if !ownedInbound {
-		return nil
-	}
-	internalTransfer, err := chainFactSameMerchantInternalTransfer(*event.Transaction)
-	if err != nil {
-		return err
-	}
-	if internalTransfer {
-		return nil
-	}
-	_, _, err = recordChainFactObservation(ctx, event.Type, *event.Transaction)
-	if err == nil {
-		wakeDepositWorker()
-	}
-	return err
-}
-
-func runChainEventHandlerSafely(handler func() error) (err error) {
-	if handler == nil {
-		return errors.New("chain event handler is not configured")
-	}
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			// Keep the consumer alive without serializing a potentially sensitive
-			// panic payload into logs or durable error evidence.
-			err = fmt.Errorf("chain event handler panic (%T)", recovered)
-		}
-	}()
-	return handler()
-}
-
-type chainFactAddressOwnershipLookup func(context.Context, constants.ChainID, string) (bool, error)
-
-func chainFactAssetSupported(registry *asset.Registry, eventType string, txParam types.TransactionParam) (bool, error) {
-	if registry == nil {
-		return false, errors.New("chain fact asset registry is not configured")
-	}
-	if txParam.Token == nil || strings.TrimSpace(*txParam.Token) == "" {
-		if chainFactEventRequiresToken(eventType) {
-			return false, nil
-		}
-		_, ok := registry.GetNative(txParam.ChainID)
-		return ok, nil
-	}
-	_, ok := registry.Get(txParam.ChainID, *txParam.Token)
-	return ok, nil
-}
-
-func chainFactAddressOwnedByPlatform(_ context.Context, chainID constants.ChainID, address string) (bool, error) {
-	if addrIndex == nil || !addrIndex.Ready() {
-		return false, errors.New("complete wallet address index is not ready")
-	}
-	_, owned := addrIndex.Get(chainID, address)
-	return owned, nil
-}
-
-func chainFactSameMerchantInternalTransfer(txParam types.TransactionParam) (bool, error) {
-	if txParam.To == nil || strings.TrimSpace(*txParam.To) == "" {
-		return false, nil
-	}
-	if addrIndex == nil || !addrIndex.Ready() {
-		return false, errors.New("complete wallet address index is not ready")
-	}
-	fromAddresses := append([]string(nil), txParam.FromAddresses...)
-	if txParam.From != nil && strings.TrimSpace(*txParam.From) != "" {
-		fromAddresses = append(fromAddresses, *txParam.From)
-	}
-	for _, from := range fromAddresses {
-		if addrIndex.SameMerchant(txParam.ChainID, from, *txParam.To) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-func chainFactEligibleForPersistence(ctx context.Context, txParam types.TransactionParam, ownsAddress chainFactAddressOwnershipLookup) (bool, error) {
-	if txParam.To == nil || strings.TrimSpace(*txParam.To) == "" || txParam.Amount == nil || !isPositiveAmount(*txParam.Amount) {
-		return false, nil
-	}
-	if txParam.Status == nil || !strings.EqualFold(strings.TrimSpace(*txParam.Status), models.TransactionStatusConfirmed) {
-		return false, nil
-	}
-	if ownsAddress == nil {
-		return false, errors.New("chain fact address ownership lookup is not configured")
-	}
-	return ownsAddress(ctx, txParam.ChainID, *txParam.To)
-}
-
-func chainFactEventRequiresToken(eventType string) bool {
-	eventType = strings.ToLower(strings.TrimSpace(eventType))
-	return strings.Contains(eventType, "token") || strings.HasPrefix(eventType, "spl_") || strings.HasPrefix(eventType, "erc20_") || strings.HasPrefix(eventType, "trc20_")
-}
-
-func recordChainFactObservation(ctx context.Context, eventType string, txParam types.TransactionParam) (*models.ChainFact, bool, error) {
-	if coreApplication.CORE == nil || coreApplication.CORE.Router == nil || coreApplication.CORE.Router.ChainFactRepo == nil {
-		return nil, false, errors.New("chain fact repository is not configured")
-	}
-	required := chainConfirmationRequirement(txParam.ChainID)
-	confirmations := chainFactObservationConfirmations(ctx, txParam)
-	fact, err := repositories.BuildChainFact(repositories.ChainFactBuildParams{
-		EventType:             eventType,
-		Transaction:           txParam,
-		Confirmations:         confirmations,
-		ConfirmationsRequired: required,
-	})
-	if err != nil {
-		return nil, false, err
-	}
-	if required > 0 {
-		failed := txParam.Status != nil && strings.EqualFold(*txParam.Status, models.TransactionStatusFailed)
-		fact.Finalized = !failed && confirmations >= required
-	}
-	// Manual transaction recovery retains its canonical evidence. The
-	// checkout watcher uses a separate, receipt-only transaction.
-	if coreApplication.CORE.Router.TransactionRepo == nil {
-		return nil, false, errors.New("canonical block repository is not configured")
-	}
-	if err := coreApplication.CORE.Router.TransactionRepo.EnsureOwnedBlock(ctx, txParam.ChainID, fact.BlockNumber, fact.BlockHash, ptrValue(txParam.ParentHash)); err != nil {
-		return nil, false, err
-	}
-	return coreApplication.CORE.Router.ChainFactRepo.Record(ctx, &fact)
-}
-
-func chainFactObservationConfirmations(ctx context.Context, txParam types.TransactionParam) uint {
-	if coreApplication.CORE == nil ||
-		coreApplication.CORE.Router == nil ||
-		coreApplication.CORE.Router.ChainStateRepo == nil {
-		return 0
-	}
-	block, err := strconv.ParseInt(strings.TrimSpace(ptrValue(txParam.Block)), 10, 64)
-	if err != nil || block <= 0 {
-		return 0
-	}
-	state, err := coreApplication.CORE.Router.ChainStateRepo.Get(ctx, txParam.ChainID)
-	if err != nil {
-		log.Printf("Chain fact confirmation state lookup chain_id=%d error=%v\n", txParam.ChainID, err)
-		return 0
-	}
-	if state == nil {
-		log.Printf("Chain fact confirmation state lookup chain_id=%d error=nil state\n", txParam.ChainID)
-		return 0
-	}
-	confirmedHead := state.LastConfirmedBlock
-	if confirmedHead < state.LastProcessedBlock {
-		confirmedHead = state.LastProcessedBlock
-	}
-	if confirmedHead < block {
-		return 0
-	}
-	return uint(confirmedHead - block + 1)
-}
-
 func notifyChangedMerchants(hub *realtime.PaymentHub, changed map[uuid.UUID]struct{}) {
 	for id := range changed {
 		hub.NotifyMerchant(id)
@@ -763,14 +571,6 @@ func startDepositFactWorker(ctx context.Context) {
 			return
 		case <-ticker.C:
 			processDepositFacts(ctx)
-		case <-depositFactReady:
-			// Coalesce a burst of manually submitted transaction events.
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(100 * time.Millisecond):
-				processDepositFacts(ctx)
-			}
 		}
 	}
 }
@@ -1709,36 +1509,12 @@ func backfillMissingAddresses(ctx context.Context) error {
 		return errors.New("wallet repository is not configured")
 	}
 	walletRepo := coreApplication.CORE.Router.WalletRepo
-	if walletRepo.DB() == nil || coreApplication.CORE.Router.Blockchains() == nil {
-		return errors.New("wallet address backfill dependencies are not configured")
-	}
-
-	ensured := 0
-	var wallets []models.Wallet
-	if err := walletRepo.DB().WithContext(ctx).
-		Select("id").
-		Order(clause.OrderByColumn{Column: clause.Column{Name: "id"}}).
-		FindInBatches(&wallets, 200, func(_ *gorm.DB, _ int) error {
-			for _, wallet := range wallets {
-				if err := walletRepo.EnsureAllAddresses(ctx, wallet.ID, coreApplication.CORE.Router.Blockchains()); err != nil {
-					return fmt.Errorf("ensure wallet %s addresses: %w", wallet.ID, err)
-				}
-				ensured++
-			}
-			return nil
-		}).Error; err != nil {
+	ensured, err := walletRepo.BackfillAddresses(ctx, coreApplication.CORE.Router.Blockchains())
+	if err != nil {
 		return err
 	}
 	if ensured > 0 {
-		log.Printf("Backfill: ensured addresses for %d wallets\n", ensured)
-	}
-
-	lookupBackfilled, err := repositories.NewWalletAddressLookupRepo(coreApplication.CORE.DB).BackfillWallets(ctx, 500)
-	if err != nil {
-		return fmt.Errorf("backfill wallet address lookup rows: %w", err)
-	}
-	if lookupBackfilled > 0 {
-		log.Printf("Backfill: wallet address lookup rows ensured for %d wallets\n", lookupBackfilled)
+		log.Printf("Backfill: checked addresses for %d wallets", ensured)
 	}
 	return nil
 }
@@ -2555,69 +2331,21 @@ func startTransferFinalizationWorker(ctx context.Context) {
 	}
 }
 
-func startChainInfrastructure(ctx context.Context, bus *dispatcher.Dispatcher, verboseTxLogging bool) error {
+func startChainInfrastructure(ctx context.Context) error {
 	var startupErrors []error
 	logStartupTask("ChainInfra", func() {
-		subscribeBus := func(chain blockchain.Chain) {
-			events := bus.Subscribe(chain.ChainID(), 1000)
-			coreHelpers.GoSafelyRestarting("chain-event-consumer."+chain.Name(), ctx.Done(), time.Second, func() {
-				for {
-					select {
-					case <-ctx.Done():
-						return
-					case event, ok := <-events:
-						if !ok {
-							return
-						}
-						if event.Transaction == nil {
-							if event.Ack != nil {
-								event.Ack <- nil
-							}
-							continue
-						}
-
-						tx := event.Transaction
-						if verboseTxLogging {
-							fmt.Printf(
-								"[BUS] chain=%s chain_id=%d type=%s hash=%s block=%s from=%s to=%s amount=%s symbol=%s log=%s\n",
-								chain.Name(),
-								tx.ChainID,
-								event.Type,
-								ptrValue(tx.Hash),
-								ptrValue(tx.Block),
-								ptrValue(tx.From),
-								ptrValue(tx.To),
-								ptrValue(tx.Amount),
-								ptrValue(tx.Symbol),
-								ptrValue(tx.LogIndex),
-							)
-						}
-
-						err := runChainEventHandlerSafely(func() error {
-							return handleChainIndexerEvent(ctx, event)
-						})
-						if err != nil {
-							log.Printf("Chain fact record error: %v\n", err)
-						}
-						if event.Ack != nil {
-							event.Ack <- err
-						}
-					}
-				}
-			})
-		}
-
-		for _, chainName := range coreApplication.CORE.Router.Blockchains().ListChains() {
-			chain, err := coreApplication.CORE.Router.MerchantRepo.Blockchains().GetChain(chainName)
+		router := coreApplication.CORE.Router
+		for _, chainName := range router.Blockchains().ListChains() {
+			chain, err := router.Blockchains().GetChain(chainName)
 			if err != nil {
 				log.Printf("[%s] chain not found: %v\n", chainName, err)
 				startupErrors = append(startupErrors, fmt.Errorf("chain %s lookup: %w", chainName, err))
 				continue
 			}
 
-			// Register an idle address watcher. Only an open checkout can
-			// start work. There is no global block or slot subscription.
-			router := coreApplication.CORE.Router
+			// Open checkouts are followed closely. The same watcher checks
+			// closed pages and static addresses in the background. There is
+			// no global block or slot subscription.
 			worker := txrescan.NewCheckoutWatcher(ctx, chain, router.TxRescanService)
 			router.CheckoutWatchers[chain.ChainID()] = worker
 			if err := chain.AddWorker(worker); err != nil {
@@ -2625,10 +2353,9 @@ func startChainInfrastructure(ctx context.Context, bus *dispatcher.Dispatcher, v
 				startupErrors = append(startupErrors, fmt.Errorf("chain %s add worker: %w", chain.Name(), err))
 				continue
 			}
-			subscribeBus(chain)
 		}
 
-		for chainName, startErr := range coreApplication.CORE.Router.Blockchains().StartAllWorkers(ctx) {
+		for chainName, startErr := range router.Blockchains().StartAllWorkers(ctx) {
 			log.Printf("[%s] worker start error: %v\n", chainName, startErr)
 			startupErrors = append(startupErrors, fmt.Errorf("chain %s worker start: %w", chainName, startErr))
 		}
@@ -2700,6 +2427,9 @@ func main() {
 	if *checkProductionFlag && (*installFlag || *migrateFlag || *seedFlag || flag.NArg() != 0) {
 		log.Fatal("-check-production must be run on its own")
 	}
+	if coreHelpers.DistributedModeEnabled() {
+		log.Fatal("distributed mode requires shared checkout subscriptions and realtime delivery")
+	}
 	if _, err := signer.RegisterConfiguredCustodyAdapterFromEnv(); err != nil {
 		log.Fatal("invalid external signer configuration. Check CUSTODY_SIGNER_URL and CUSTODY_SIGNER_HMAC_SECRET")
 	}
@@ -2728,7 +2458,6 @@ func main() {
 			return
 		}
 	}
-	verboseTxLogging := envFlagEnabled("GATEWAY_VERBOSE_TX", "VERBOSE")
 
 	var err error
 	coreApplication.CORE, err = NewApp()
@@ -2738,15 +2467,10 @@ func main() {
 
 	log.Println("Registered chains:", coreApplication.CORE.Router.Blockchains().ListChains())
 
-	bus := dispatcher.NewDispatcher()
-	if err := bus.ValidateScaleMode(); err != nil {
-		log.Fatal(err)
-	}
 	assetRegistry := coreApplication.CORE.Router.AssetRegistry()
 	coreApplication.CORE.Router.TxRescanService = txrescan.New(
 		coreApplication.CORE.Router.Blockchains(),
 		assetRegistry,
-		bus,
 		coreApplication.CORE.Router.TransactionRepo,
 		coreApplication.CORE.Router.WalletRepo,
 	)
@@ -2764,12 +2488,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	compositionRoot, err := coreApplication.NewCompositionRoot(coreApplication.CORE, bus, webhookNotifier, workerSupervisor)
+	compositionRoot, err := coreApplication.NewCompositionRoot(coreApplication.CORE, webhookNotifier, workerSupervisor)
 	if err != nil {
 		log.Fatal(err)
 	}
-	addrIndex = addressindex.NewAddressIndex(mainCtx, coreDB.DB)
-	coreApplication.CORE.Router.WalletRepo.SetAddressObserver(addrIndex.AddWallet)
 	var addressBackfillErr error
 	logStartupTask("AddressBackfill", func() {
 		addressBackfillErr = backfillMissingAddresses(mainCtx)
@@ -2777,22 +2499,7 @@ func main() {
 	if addressBackfillErr != nil {
 		log.Fatalf("Address backfill failed; refusing to serve without complete chain ownership data: %v", addressBackfillErr)
 	}
-	var addressIndexErr error
-	logStartupTask("AddressIndexLoad", func() {
-		if err := addrIndex.Load(); err != nil {
-			addressIndexErr = err
-			return
-		}
-		if !addrIndex.Ready() {
-			addressIndexErr = errors.New("address index is incomplete; remove ADDRESS_INDEX_PRELOAD_LIMIT or leave it unset")
-			return
-		}
-		log.Println("Address index loaded")
-	})
-	if addressIndexErr != nil {
-		log.Fatalf("Address index unavailable; refusing to serve without wallet ownership data: %v", addressIndexErr)
-	}
-	if err := startChainInfrastructure(mainCtx, bus, verboseTxLogging); err != nil {
+	if err := startChainInfrastructure(mainCtx); err != nil {
 		log.Fatalf("Chain infrastructure failed; refusing to serve without all configured checkout watchers: %v", err)
 	}
 	ensureGatewayWorkerLeaseRows(mainCtx)
@@ -2849,5 +2556,4 @@ func main() {
 		log.Printf("[%s] worker stop error: %v\n", chainName, stopErr)
 	}
 	chainWorkerCancel()
-	bus.Shutdown()
 }

@@ -1,0 +1,26 @@
+[Unit]
+Description=Payment gateway
+After=network-online.target postgresql.service gateway-signer.service
+Wants=network-online.target gateway-signer.service
+
+[Service]
+User=gateway
+Group=gateway
+# Holds views/ and the gateway binary. Must not contain a .env file.
+WorkingDirectory=/opt/gateway
+EnvironmentFile=/etc/gateway/gateway.env
+ExecStart=/opt/gateway/gateway
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=180
+TimeoutStopSec=60
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+UMask=0077
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
