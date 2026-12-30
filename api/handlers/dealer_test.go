@@ -18,6 +18,8 @@ import (
 	"core/constants"
 	"core/models"
 	"core/repositories"
+	"core/services/dbmigrations/testdb"
+	"core/types"
 
 	"github.com/gofiber/fiber/v3"
 	fiberhtml "github.com/gofiber/template/html/v3"
@@ -1049,6 +1051,10 @@ func TestAdminReadinessRouteSurfaceUsesV1ReadinessSemantics(t *testing.T) {
 	}
 
 	readiness := extractHandlerFunctionBody(t, source, "dealerAdminReadinessView")
+	if !strings.Contains(readiness, "dealerReadinessFromChecks(checks, checkedAt)") {
+		t.Fatal("admin launch levels must use the common readiness results")
+	}
+	readiness += extractHandlerFunctionBody(t, source, "dealerReadinessFromChecks")
 	for _, token := range []string{
 		"v1RunReadinessChecks",
 		"migration.strategy",
@@ -1101,6 +1107,73 @@ func TestAdminReadinessRouteSurfaceUsesV1ReadinessSemantics(t *testing.T) {
 			t.Fatalf("admin readiness template missing %q", token)
 		}
 	}
+}
+
+func TestAdminReadinessRequiresProductionAndAllCommonChecks(t *testing.T) {
+	names := []string{
+		"database", "migration.strategy", "signer.production", "metrics.access", "portal.jwt_secret",
+		"money_event.outbox_backlog", "webhook.delivery_backlog", "sweep.job_backlog", "reconciliation.drift",
+		"chain.registry", "chain.ethereum.worker", "chain.ethereum.rpc_config", "chain.ethereum.wallet_derivation", "chain.ethereum.provider_health",
+	}
+	require := func(t *testing.T, environment, fail string) {
+		t.Helper()
+		t.Setenv("APP_ENV", environment)
+		var checks []types.V1ReadinessCheck
+		for _, name := range names {
+			checks = append(checks, types.V1ReadinessCheck{Name: name, OK: name != fail})
+		}
+		ready, _, levels, raw := dealerReadinessFromChecks(checks, "2026-12-30T00:00:00Z")
+		want := environment == "production" && fail == ""
+		if ready != want || v1ReadinessOK(checks) != (fail == "") {
+			t.Fatalf("launch readiness = %t, common checks = %t", ready, v1ReadinessOK(checks))
+		}
+		for _, item := range raw {
+			if item.Name == "production.environment" || item.Name == "api.readiness" {
+				t.Fatal("admin launch rules leaked into the common API checks")
+			}
+		}
+		found := 0
+		for _, level := range levels {
+			if level.Key == "real-funds-production" || level.Key == "wallet-provider-custody" {
+				found++
+				if (level.Status == "ready") != want {
+					t.Errorf("%s status=%s, want ready=%t", level.Key, level.Status, want)
+				}
+			}
+			if level.Key == "controlled-beta" && fail == "" && level.Status != "ready" {
+				t.Fatal("development beta checks must remain independent of production")
+			}
+		}
+		if found != 2 {
+			t.Fatal("missing production or custody level")
+		}
+	}
+	for _, env := range []string{"", "development", "staging", "production"} {
+		t.Run("environment="+env, func(t *testing.T) { require(t, env, "") })
+	}
+	for _, name := range names {
+		t.Run("failed="+name, func(t *testing.T) { require(t, "production", name) })
+	}
+}
+
+func TestAdminReadinessUsesConfiguredOutbox(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	db := testdb.Open(t)
+	if err := db.AutoMigrate(&models.MoneyEventOutbox{}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, raw := dealerAdminReadinessView(t.Context(), DealerDeps{
+		MoneyEventOutboxRepo: repositories.NewMoneyEventOutboxRepo(db),
+	})
+	for _, item := range raw {
+		if item.Name == "money_event.outbox_backlog" {
+			if item.Status != "ready" {
+				t.Fatalf("outbox check = %+v", item)
+			}
+			return
+		}
+	}
+	t.Fatal("missing outbox check")
 }
 
 func TestAdminMetricsRouteSurfaceUsesOperationalMetrics(t *testing.T) {

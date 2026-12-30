@@ -169,6 +169,10 @@ func Authorize(ctx context.Context, req Request) (Decision, error) {
 }
 
 func ProductionReadiness() (bool, string, error) {
+	return ProductionReadinessContext(context.Background())
+}
+
+func ProductionReadinessContext(ctx context.Context) (bool, string, error) {
 	if !IsProduction() {
 		return true, "non-production signer policy", nil
 	}
@@ -181,7 +185,7 @@ func ProductionReadiness() (bool, string, error) {
 	case mode == ModeSoftware:
 		return false, "software signer is blocked in production", ErrProductionSoftwareSignerDisabled
 	case IsExternalMode(mode):
-		if ok, provider, err := externalAdapterReady(context.Background(), mode); ok {
+		if ok, provider, err := externalAdapterReady(ctx, mode); ok {
 			details := fmt.Sprintf("SIGNER_MODE=%s external signer adapter is active", mode)
 			if provider != "" {
 				details += " provider=" + provider

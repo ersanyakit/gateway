@@ -57,7 +57,7 @@ func TestWithdrawalRequestRepoCreateWithHoldRequiresLedger(t *testing.T) {
 
 func TestWithdrawalRequestRepoCreateRecoverWithHoldReleasesSweepLockedBalance(t *testing.T) {
 	db := openRepositoryTestDB(t)
-	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.WithdrawalRequest{}, &models.LedgerEntry{}); err != nil {
+	if err := db.AutoMigrate(&models.SweepJob{}, &models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.WithdrawalRequest{}, &models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate recovery withdrawal tables: %v", err)
 	}
 	ctx := context.Background()

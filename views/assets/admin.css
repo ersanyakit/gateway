@@ -1858,7 +1858,7 @@
   outline-offset: 2px;
 }
 
-.admin-vscode-body :is(.adm-table, .admin-metric-kpi) {
+.admin-vscode-body .adm-table {
   font-variant-numeric: tabular-nums;
 }
 
@@ -6157,26 +6157,6 @@ body.merchant-modal-open {
   text-decoration: none;
 }
 
-.merchant-nav-icon {
-  width: 1.15rem;
-  height: 1.15rem;
-  display: block;
-  flex: 0 0 auto;
-  place-items: center;
-  color: currentColor;
-}
-
-.merchant-nav-icon svg {
-  width: 100%;
-  height: 100%;
-  display: block;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.8;
-}
-
 .merchant-nav-label {
   min-width: 0;
   overflow: hidden;
@@ -6211,11 +6191,6 @@ body.merchant-modal-open {
   background: var(--color-accent-soft);
   color: var(--color-accent);
   font-weight: 600;
-}
-
-.merchant-workbench .dash-tab[aria-current="page"] .merchant-nav-icon,
-.merchant-workbench .dash-tab[aria-selected="true"] .merchant-nav-icon {
-  color: var(--color-accent);
 }
 
 .merchant-workbench > section:not(.hidden) {
@@ -6554,8 +6529,6 @@ body.merchant-modal-open {
     padding: 0 .85rem;
   }
 
-  .merchant-titlebar .merchant-titlebar-context,
-  .merchant-live-badge,
   .merchant-titlebar .admin-titlebar-link[href="/swagger/index.html"] {
     display: none;
   }
@@ -6602,11 +6575,6 @@ body.merchant-modal-open {
     min-height: 42px;
     gap: .45rem;
     font-size: .875rem;
-  }
-
-  .merchant-nav-icon {
-    width: 1.05rem;
-    height: 1.05rem;
   }
 
   .merchant-header-actions {
@@ -7683,13 +7651,11 @@ body.merchant-modal-open {
 .panel-tree details[open] summary::after {transform:rotate(45deg) translate(-1px,-1px)}
 .panel-tree .tree-children {margin:3px 0 7px 22px; border-left:1px solid #dce5ef; padding-left:10px}
 .panel-tree .tree-children a {min-height:42px; font-size:15px; font-weight:400; color:#445873}
-.panel-tree img, .panel-tree .merchant-nav-icon {
+.panel-tree img {
   flex:none; display:block; width:30px; height:30px; border-radius:50%;
   object-fit:cover; padding:0; color:var(--color-accent-text); background:var(--color-accent-soft);
 }
-.panel-tree .merchant-nav-icon {padding:6px}
-.panel-tree .tree-children :is(img,.merchant-nav-icon) {width:24px; height:24px}
-.panel-tree .tree-children .merchant-nav-icon {padding:4px}
+.panel-tree .tree-children img {width:24px; height:24px}
 .panel-tree .merchant-nav-label {font-size:inherit; font-weight:inherit; white-space:normal}
 .panel-tree .tree-body :is(a,summary):hover {color:var(--color-accent-text); background:var(--color-accent-hover)}
 .panel-tree .tree-body a[aria-current="page"] {background:var(--color-accent-soft); color:var(--color-accent-text); font-weight:620}

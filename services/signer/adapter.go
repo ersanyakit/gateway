@@ -49,6 +49,8 @@ type SignTransactionRequest struct {
 
 type SignTransactionResponse struct {
 	SignedPayload []byte
+	// BinaryPayload marks decoded bytes that must never be parsed as text.
+	BinaryPayload bool
 	TxHash        string
 	KeyReference  string
 	AuditID       string

@@ -728,8 +728,9 @@ Every HTTP response carries `X-Request-ID`. Request logs are limited to method, 
 
 ## Security Notes
 
-- `MASTER_KEY` and `MNEMONIC_PHRASE` must come from a secret manager, KMS, or an equivalent secure system in production.
-- Startup `AutoMigrate` must not be left enabled in production. `ALLOW_AUTOMIGRATE_IN_PRODUCTION=true` is reported by readiness as a production launch blocker.
+- Load `MASTER_KEY` and session secrets from the production secret manager. Use `MNEMONIC_PHRASE` only for local development and tests.
+- After [migrating the database](docs/production-migration-discipline.md), run `./gateway -check-production` to verify settings, schema and external address derivation on each network. This command sends no transactions. See the [launch checks](docs/controlled-launch-readiness.md).
+- Production startup requires current migration evidence and refuses to run with `ALLOW_AUTOMIGRATE_IN_PRODUCTION=true`.
 - `/metrics` should be exposed in production only behind a private network or reverse proxy allowlist and must require `METRICS_BEARER_TOKEN`.
 - Production custody cannot use in-process software signing or local private-key signing. Do not hold high-volume customer funds before KMS/HSM/MPC/Vault or an equivalent external signer adapter completes chain-specific signing.
 - Admin passwords must be strong and unique.

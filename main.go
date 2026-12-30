@@ -4,8 +4,10 @@ import (
 	"context"
 	apiHandlers "core/api/handlers"
 	"core/api/routes"
+	configuration "core/application/configuration"
 	"core/asset"
 	"core/blockchain"
+	"core/blockchain/chains"
 	"core/blockchain/walletcore"
 	"core/constants"
 	"core/models"
@@ -1050,17 +1052,42 @@ func executeAutoSweepDepositWithJob(ctx context.Context, txModel *models.Transac
 	if err != nil {
 		return nil, fmt.Errorf("re-derive wallet [acct=%d idx=%d] failed: %w", userWallet.HDAccountID, userWallet.HDAddressId, err)
 	}
-	outboundTx, reservation, err := prepareSweepOutbound(ctx, *job, *txModel, *userWallet, reserveAddr)
+	if err := checkSweepWallet(chain, userWallet, userDetails); err != nil {
+		return nil, err
+	}
+	if reserveWallet.MerchantID != userWallet.MerchantID || userWallet.MerchantID != job.MerchantID || !chain.ValidateAddress(reserveAddr) ||
+		repositories.NormalizeWalletLookupAddress(job.ChainID, reserveAddr) == repositories.NormalizeWalletLookupAddress(job.ChainID, userDetails.Address) {
+		return nil, errors.New("sweep reserve wallet mismatch")
+	}
+	// Bound the transfer to this deposit even when other installments have
+	// already reached the same wallet. Only native assets pay their own fee.
+	intent := *txModel
+	var reserveDetails *blockchain.WalletDetails
+	if strings.TrimSpace(ptrValue(txModel.Token)) == "" {
+		fee, quoteErr := chains.EstimateNativeTransferFee(ctx, chain, userDetails.Address, reserveAddr, txModel.Amount)
+		if quoteErr != nil {
+			return nil, fmt.Errorf("sweep network fee quote: %w", quoteErr)
+		}
+		intent.Amount, err = sweepNetAmount(txModel.ChainID, txModel.Amount, fee)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		reserveDetails, err = chain.CreateHDWallet(ctx, int(reserveWallet.HDAccountID), int(reserveWallet.HDAddressId))
+		if err != nil {
+			return nil, fmt.Errorf("re-derive reserve wallet failed: %w", err)
+		}
+		if err := checkSweepWallet(chain, reserveWallet, reserveDetails); err != nil {
+			return nil, err
+		}
+	}
+	outboundTx, reservation, err := prepareSweepOutbound(ctx, *job, intent, *userWallet, reserveAddr)
 	if err != nil {
 		return nil, err
 	}
 	ctx = chainresource.WithDatabaseReservation(ctx)
 
-	if txModel.Token != nil && *txModel.Token != "" {
-		reserveDetails, err := chain.CreateHDWallet(ctx, int(reserveWallet.HDAccountID), int(reserveWallet.HDAddressId))
-		if err != nil {
-			return nil, fmt.Errorf("re-derive reserve wallet failed: %w", err)
-		}
+	if reserveDetails != nil {
 		if shouldAttemptSweepPrefund(job) && reserveSweepPrefundAttempt(ctx, job) {
 			prefunded, err := chain.PrefundGas(ctx, *reserveDetails, userDetails.Address)
 			if err != nil {
@@ -1083,12 +1110,7 @@ func executeAutoSweepDepositWithJob(ctx context.Context, txModel *models.Transac
 		return result, nil
 	}
 
-	var result *blockchain.TransactionResult
-	if constants.IsTRONChain(txModel.ChainID) {
-		result, err = chain.SweepTo(ctx, *userDetails, reserveAddr)
-	} else {
-		result, err = chain.Withdraw(ctx, *userDetails, txModel.Amount, reserveAddr)
-	}
+	result, err := chain.Withdraw(ctx, *userDetails, intent.Amount, reserveAddr)
 	if err != nil {
 		transferErr := fmt.Errorf("sweep native transfer [chain=%d amount=%s]: %w", txModel.ChainID, txModel.Amount, err)
 		return nil, errors.Join(transferErr, handleSweepOutboundFailure(ctx, outboundTx, reservation, err))
@@ -1097,6 +1119,26 @@ func executeAutoSweepDepositWithJob(ctx context.Context, txModel *models.Transac
 		return nil, err
 	}
 	return result, nil
+}
+
+func checkSweepWallet(chain blockchain.Chain, wallet *models.Wallet, derived *blockchain.WalletDetails) error {
+	if wallet == nil || derived == nil || !chain.ValidateAddress(derived.Address) ||
+		repositories.NormalizeWalletLookupAddress(chain.ChainID(), repositories.WalletAddressForChainID(*wallet, chain.ChainID())) != repositories.NormalizeWalletLookupAddress(chain.ChainID(), derived.Address) {
+		return errors.New("sweep derived wallet address mismatch")
+	}
+	return nil
+}
+
+func sweepNetAmount(id constants.ChainID, raw string, fee *big.Int) (string, error) {
+	gross, ok := new(big.Int).SetString(raw, 10)
+	if !ok || fee == nil || fee.Sign() < 0 || gross.Cmp(fee) <= 0 || (fee.Sign() == 0 && !constants.IsTRONChain(id)) {
+		return "", errors.New("sweep amount must be positive after network fees")
+	}
+	net := new(big.Int).Sub(gross, fee)
+	if id == constants.Bitcoin && net.Cmp(big.NewInt(546)) < 0 {
+		return "", errors.New("sweep amount below bitcoin dust threshold")
+	}
+	return net.String(), nil
 }
 
 func prepareSweepOutbound(ctx context.Context, job models.SweepJob, txModel models.Transaction, userWallet models.Wallet, reserveAddr string) (*models.OutboundTransaction, *models.OutboundChainResourceReservation, error) {
@@ -1122,7 +1164,7 @@ func prepareSweepOutbound(ctx context.Context, job models.SweepJob, txModel mode
 	if err != nil {
 		return outboundTx, nil, err
 	}
-	if err := router.OutboundTransactionRepo.MarkBroadcastAttempted(ctx, outboundTx.ID); err != nil {
+	if err := router.OutboundTransactionRepo.MarkSweepAttempted(ctx, *outboundTx, job, txModel, reserveAddr); err != nil {
 		return outboundTx, nil, joinLoggedPersistenceError(err, "release sweep resource after broadcast-attempt persistence error", router.OutboundTransactionRepo.ReleaseResource(ctx, reservation.ID))
 	}
 	return outboundTx, reservation, nil
@@ -1146,8 +1188,8 @@ func handleSweepOutboundFailure(ctx context.Context, outboundTx *models.Outbound
 
 func recordSweepOutboundBroadcast(ctx context.Context, outboundTx *models.OutboundTransaction, reservation *models.OutboundChainResourceReservation, result *blockchain.TransactionResult) error {
 	router := coreApplication.CORE.Router
-	if router == nil || router.OutboundTransactionRepo == nil || outboundTx == nil {
-		return nil
+	if router == nil || router.SweepJobRepo == nil || outboundTx == nil || reservation == nil {
+		return errors.New("sweep broadcast missing reservation")
 	}
 	txHash := ""
 	if result != nil {
@@ -1156,11 +1198,12 @@ func recordSweepOutboundBroadcast(ctx context.Context, outboundTx *models.Outbou
 	if txHash == "" {
 		return errors.New("sweep outbound broadcast missing transaction hash")
 	}
-	if err := router.OutboundTransactionRepo.MarkBroadcasted(ctx, outboundTx.ID, txHash); err != nil {
-		return err
-	}
-	if reservation != nil {
-		return router.OutboundTransactionRepo.ConsumeResource(ctx, reservation.ID, txHash)
+	// Keep a short persistence budget if the signing deadline elapsed during
+	// broadcast. Never route a lost acknowledgement back to the retry queue.
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := router.SweepJobRepo.RecordSweepBroadcast(saveCtx, *outboundTx, reservation.ID, txHash); err != nil {
+		return fmt.Errorf("sweep broadcast persistence failed hash=%s: %w", txHash, err)
 	}
 	return nil
 }
@@ -1916,24 +1959,9 @@ func processSweepJobs(ctx context.Context) {
 			markSweepBroadcastUncertainAndReconcile(ctx, router, job, txModel, "sweep_broadcast_missing_tx_hash", err)
 			continue
 		}
-		if err := router.SweepJobRepo.MarkSucceeded(ctx, job.ID, txHash); err != nil {
-			log.Printf("Sweep job mark succeeded error job=%s: %v\n", job.ID, err)
-			openSweepLedgerReconciliation(ctx, job, txModel, "sweep_mark_succeeded_failed", err)
-			continue
-		}
-		if router.LedgerRepo != nil {
-			if err := router.LedgerRepo.PostSweepRelease(ctx, job, *txModel, txHash); err != nil {
-				log.Printf("Sweep job ledger release error job=%s tx=%s: %v\n", job.ID, job.TransactionUniqueHash, err)
-				openSweepLedgerReconciliation(ctx, job, txModel, "sweep_ledger_release_failed", err)
-			} else {
-				router.PaymentHub.NotifyMerchant(job.MerchantID)
-			}
-		}
-		job.Status = models.SweepJobStatusSucceeded
-		job.SweepTxHash = txHash
-		job.LastError = ""
-		enqueueSweepLifecycleWebhook(ctx, job, txModel, constants.WebhookEventSweepSucceededV1, "")
-		log.Printf("Sweep job succeeded job=%s tx=%s sweep_tx=%s\n", job.ID, job.TransactionUniqueHash, txHash)
+		// RecordSweepBroadcast persisted the hash and excluded the job from
+		// future send attempts. Only the finalizer may release the hold.
+		log.Printf("Sweep broadcast awaiting confirmations job=%s", job.ID)
 	}
 }
 
@@ -2246,7 +2274,7 @@ func finalizeProcessingTransfers(ctx context.Context) {
 
 	changed := make(map[uuid.UUID]struct{})
 	if router.WithdrawalRepo != nil {
-		withdrawals, err := router.WithdrawalRepo.ListProcessingWithTxHash(ctx, 100)
+		withdrawals, err := router.WithdrawalRepo.NextProcessingWithTxHash(ctx, 100)
 		if err != nil {
 			log.Println("Processing withdrawal query error:", err)
 		} else {
@@ -2308,7 +2336,7 @@ func finalizeProcessingTransfers(ctx context.Context) {
 		}
 	}
 	if router.RefundRepo != nil && router.PaymentRepo != nil {
-		refunds, err := router.RefundRepo.ListProcessingWithTxHash(ctx, 100)
+		refunds, err := router.RefundRepo.NextProcessingWithTxHash(ctx, 100)
 		if err != nil {
 			log.Println("Processing refund query error:", err)
 		} else {
@@ -2387,7 +2415,49 @@ func finalizeProcessingTransfers(ctx context.Context) {
 			}
 		}
 	}
+	finalizeSweepTransfers(ctx, router, changed)
 	notifyChangedMerchants(router.PaymentHub, changed)
+}
+
+func finalizeSweepTransfers(ctx context.Context, router *routes.Router, changed map[uuid.UUID]struct{}) {
+	if router.SweepJobRepo == nil || router.TxRescanService == nil {
+		return
+	}
+	jobs, err := router.SweepJobRepo.NextProcessingWithTxHash(ctx, 25)
+	if err != nil {
+		log.Printf("Sweep finality query failed: %v", err)
+		return
+	}
+	for _, job := range jobs {
+		if ctx.Err() != nil {
+			return
+		}
+		expected, err := router.SweepJobRepo.SweepOutbound(ctx, job)
+		if err != nil {
+			openSweepLedgerReconciliation(ctx, job, nil, "sweep_outbound_missing", err)
+			continue
+		}
+		proof, err := outboundTerminalTransaction(ctx, router.TxRescanService, *expected)
+		if err != nil {
+			openSweepLedgerReconciliation(ctx, job, nil, "sweep_finality_lookup_failed", err)
+			continue
+		}
+		if proof == nil {
+			continue
+		}
+		applied, err := router.SweepJobRepo.FinalizeSweep(ctx, job, *proof)
+		if err != nil {
+			openSweepLedgerReconciliation(ctx, job, nil, "sweep_finalization_failed", err)
+			continue
+		}
+		if !applied {
+			continue
+		}
+		changed[job.MerchantID] = struct{}{}
+		if proof.Status == models.TransactionStatusFailed {
+			openSweepLedgerReconciliation(ctx, job, nil, "sweep_execution_failed", errors.New("sweep failed on chain"))
+		}
+	}
 }
 
 // The inbound transaction index may omit external recipients or contain a
@@ -2566,6 +2636,13 @@ func startChainInfrastructure(ctx context.Context, bus *dispatcher.Dispatcher, v
 	return errors.Join(startupErrors...)
 }
 
+var (
+	checkProductionFlag = flag.Bool("check-production", false, "Check production settings, database schema and watch-only signer access, then exit")
+	migrateFlag         = flag.Bool("migrate", false, "Check migrations on startup")
+	seedFlag            = flag.Bool("seed", false, "Run DB seed")
+	installFlag         = flag.Bool("install", false, "Run DB migrate & seed")
+)
+
 func NewApp() (*coreApplication.App, error) {
 	if coreApplication.CORE == nil {
 
@@ -2578,12 +2655,6 @@ func NewApp() (*coreApplication.App, error) {
 			DB:     coreDB.DB,
 			Router: routes.NewRouter(coreDB.DB),
 		}
-
-		migrateFlag := flag.Bool("migrate", false, "Run DB migrations (also runs automatically on startup)")
-		seedFlag := flag.Bool("seed", false, "Run DB seed")
-		installFlag := flag.Bool("install", false, "Run DB migrate & seed")
-
-		flag.Parse()
 
 		if *installFlag {
 			*seedFlag = true
@@ -2625,11 +2696,37 @@ func main() {
 	defer cancel()
 
 	_ = godotenv.Load()
-	if _, err := signer.RegisterConfiguredCustodyAdapterFromEnv(); err != nil {
-		log.Fatal(err)
+	flag.Parse()
+	if *checkProductionFlag && (*installFlag || *migrateFlag || *seedFlag || flag.NArg() != 0) {
+		log.Fatal("-check-production must be run on its own")
 	}
-	if walletcore.IsFallbackBuild() && !envFlagEnabled("ALLOW_WALLETCORE_FALLBACK") {
+	if _, err := signer.RegisterConfiguredCustodyAdapterFromEnv(); err != nil {
+		log.Fatal("invalid external signer configuration. Check CUSTODY_SIGNER_URL and CUSTODY_SIGNER_HMAC_SECRET")
+	}
+	if walletcore.IsFallbackBuild() && (appEnvIsProduction() || !envFlagEnabled("ALLOW_WALLETCORE_FALLBACK")) {
 		log.Fatal("walletcorefallback build cannot run the gateway server; rebuild without -tags walletcorefallback after building Trust Wallet Core")
+	}
+	if appEnvIsProduction() || *checkProductionFlag {
+		checkCtx, done := context.WithTimeout(mainCtx, 60*time.Second)
+		if err := apiHandlers.ValidateProductionConfiguration(checkCtx); err != nil {
+			log.Fatal(err)
+		}
+		if err := apiHandlers.VerifyProductionWalletAccess(checkCtx, configuration.NewChainFactory()); err != nil {
+			log.Fatal(err)
+		}
+		done()
+		if *checkProductionFlag {
+			if err := coreDB.InitDB(); err != nil {
+				log.Fatal(err)
+			}
+			schemaCtx, stop := context.WithTimeout(mainCtx, 60*time.Second)
+			defer stop()
+			if err := coreDB.VerifySchema(schemaCtx, coreDB.DB); err != nil {
+				log.Fatal(err)
+			}
+			log.Printf("Verified production settings, schema and watch-only derivation for %d networks. No transaction was signed or broadcast.", len(constants.AllChainIDs()))
+			return
+		}
 	}
 	verboseTxLogging := envFlagEnabled("GATEWAY_VERBOSE_TX", "VERBOSE")
 
@@ -2718,9 +2815,6 @@ func main() {
 		serverErr <- listenErr
 	})
 
-	if appEnvIsProduction() && strings.TrimSpace(os.Getenv("ADMIN_PASSWORD")) == "" {
-		log.Fatal("ADMIN_PASSWORD must be set in production before bootstrapping admin account")
-	}
 	coreHelpers.GoSafely("startup.bootstrap-admin", func() {
 		bootstrapAdminAccount(mainCtx)
 	})

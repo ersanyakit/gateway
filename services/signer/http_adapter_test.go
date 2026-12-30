@@ -9,6 +9,20 @@ import (
 	"testing"
 )
 
+func TestProductionSignerTransport(t *testing.T) {
+	t.Setenv("APP_ENV", "production")
+	for _, endpoint := range []string{"http://signer.example.test", "https://user:credential@signer.example.test", "https://signer.example.test?token=credential"} {
+		if _, err := NewHTTPAdapter(HTTPAdapterConfig{BaseURL: endpoint}); err == nil || strings.Contains(err.Error(), "credential@") {
+			t.Fatalf("invalid signer transport accepted or disclosed credentials: %v", err)
+		}
+	}
+	for _, endpoint := range []string{"https://signer.example.test", "http://127.0.0.1:1234", "http://[::1]:1234"} {
+		if _, err := NewHTTPAdapter(HTTPAdapterConfig{BaseURL: endpoint}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestHTTPAdapterSignTransactionUsesFirstPartyProtocol(t *testing.T) {
 	const secret = "test-hmac-secret"
 	const bearer = "test-bearer"
@@ -76,6 +90,52 @@ func TestConfiguredHTTPAdapterRequiresHMACInProduction(t *testing.T) {
 
 	if _, _, err := ProductionReadiness(); err == nil {
 		t.Fatal("ProductionReadiness err=nil, want missing HMAC secret failure")
+	}
+}
+
+func TestHTTPAdapterDerivationMetadata(t *testing.T) {
+	for _, body := range []string{
+		`{"address":"addr","key_reference":"key7","derivation_path":"path7","signer_mode":"vault","custody_provider":"test"}`,
+		`{"Address":"addr","KeyReference":"key7","DerivationPath":"path7","SignerMode":"vault","CustodyProvider":"test"}`,
+	} {
+		adapter, err := NewHTTPAdapter(HTTPAdapterConfig{
+			BaseURL: "https://signer.example.test",
+			Client: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				return jsonResponse(http.StatusOK, body), nil
+			})},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := adapter.DeriveAddress(t.Context(), DeriveAddressRequest{DerivationPath: "path7"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Address != "addr" || got.KeyReference != "key7" || got.DerivationPath != "path7" || got.SignerMode != "vault" || got.CustodyProvider != "test" {
+			t.Fatal("lost signer metadata on address derivation")
+		}
+	}
+}
+
+func TestHTTPAdapterNoRedirectOrErrorBody(t *testing.T) {
+	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusInternalServerError} {
+		calls := 0
+		client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			resp := jsonResponse(status, `{"detail":"do-not-log"}`)
+			resp.Header.Set("Location", "https://other.example.test/sign")
+			return resp, nil
+		})}
+		adapter, err := NewHTTPAdapter(HTTPAdapterConfig{
+			BaseURL: "https://signer.example.test", HMACSecret: "fixture", Client: client,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = adapter.SignTransaction(t.Context(), SignTransactionRequest{})
+		if err == nil || strings.Contains(err.Error(), "do-not-log") || calls != 1 || client.CheckRedirect != nil {
+			t.Fatalf("unsafe HTTP error for status %d, calls=%d", status, calls)
+		}
 	}
 }
 

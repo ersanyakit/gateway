@@ -17,7 +17,8 @@ import (
 )
 
 type RefundRepo struct {
-	db *gorm.DB
+	db       *gorm.DB
+	finality transferFinalityPage
 }
 
 func NewRefundRepo(db *gorm.DB) *RefundRepo {

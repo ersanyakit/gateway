@@ -31,7 +31,8 @@ const (
 )
 
 type SweepJobRepo struct {
-	db *gorm.DB
+	db       *gorm.DB
+	finality transferFinalityPage
 }
 
 func NewSweepJobRepo(db *gorm.DB) *SweepJobRepo {
@@ -116,6 +117,7 @@ func (r *SweepJobRepo) EnqueueForTransaction(ctx context.Context, txModel models
 
 func runnableSweep(table string, now time.Time) clause.Expression {
 	return clause.And(
+		clause.Or(eq(table+".sweep_tx_hash", nil), eq(table+".sweep_tx_hash", "")),
 		in(table+".status", []string{models.SweepJobStatusPending, models.SweepJobStatusFailed, models.SweepJobStatusProcessing}),
 		clause.Or(eq(table+".next_run_at", nil), lte(table+".next_run_at", now)),
 		clause.Or(eq(table+".locked_until", nil), lt(table+".locked_until", now)),
@@ -135,7 +137,7 @@ func claimableSweeps(tx *gorm.DB, now time.Time) *gorm.DB {
 		Where(eq("other.wallet_id", column("sweep_jobs.wallet_id"))).
 		Where(eq("other.chain_id", column("sweep_jobs.chain_id"))).
 		Where(clause.Or(
-			clause.And(eq("other.status", models.SweepJobStatusProcessing), gte("other.locked_until", now)),
+			clause.And(eq("other.status", models.SweepJobStatusProcessing), clause.Or(gte("other.locked_until", now), nonBlank("other.sweep_tx_hash"))),
 			clause.And(runnableSweep("other", now), earlier),
 		))
 	return tx.Model(&models.SweepJob{}).
@@ -291,7 +293,7 @@ func (r *SweepJobRepo) MarkSucceeded(ctx context.Context, id uuid.UUID, txHash s
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&job, eq("id", id)).Error; err != nil {
 			return err
 		}
-		if job.Status != models.SweepJobStatusProcessing || (job.LockedUntil != nil && job.LockedUntil.Before(now)) {
+		if job.Status != models.SweepJobStatusProcessing || job.SweepTxHash != "" || (job.LockedUntil != nil && job.LockedUntil.Before(now)) {
 			return ErrSweepJobStateConflict
 		}
 		if err := tx.Model(&models.SweepJob{}).Where(eq("id", id)).Updates(map[string]any{
@@ -313,7 +315,7 @@ func (r *SweepJobRepo) MarkFailed(ctx context.Context, id uuid.UUID, err error) 
 		if readErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&job, eq("id", id)).Error; readErr != nil {
 			return readErr
 		}
-		if job.Status == models.SweepJobStatusSucceeded || job.Status == models.SweepJobStatusDeadLetter {
+		if job.Status == models.SweepJobStatusSucceeded || job.Status == models.SweepJobStatusDeadLetter || job.SweepTxHash != "" {
 			return ErrSweepJobStateConflict
 		}
 		now := time.Now()
@@ -366,6 +368,7 @@ func (r *SweepJobRepo) DeferForNetworkState(ctx context.Context, id uuid.UUID, d
 	result := r.db.WithContext(ctx).
 		Model(&models.SweepJob{}).
 		Where(eq("id", id)).
+		Where(clause.Or(eq("sweep_tx_hash", nil), eq("sweep_tx_hash", ""))).
 		Where(in("status", []string{models.SweepJobStatusPending, models.SweepJobStatusProcessing, models.SweepJobStatusFailed})).
 		Updates(map[string]any{
 			"status":           models.SweepJobStatusPending,
@@ -391,7 +394,8 @@ func (r *SweepJobRepo) MarkBroadcastUncertain(ctx context.Context, id uuid.UUID,
 		if loadErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&job, eq("id", id)).Error; loadErr != nil {
 			return loadErr
 		}
-		if job.Status == models.SweepJobStatusSucceeded || job.Status == models.SweepJobStatusDeadLetter || (job.LockedUntil != nil && job.LockedUntil.Before(now)) {
+		if job.Status == models.SweepJobStatusSucceeded || job.Status == models.SweepJobStatusDeadLetter ||
+			job.SweepTxHash != "" || (job.LockedUntil != nil && job.LockedUntil.Before(now)) {
 			return ErrSweepJobStateConflict
 		}
 		if updateErr := tx.Model(&models.SweepJob{}).Where(eq("id", id)).Updates(map[string]any{

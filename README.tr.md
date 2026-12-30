@@ -728,8 +728,9 @@ HTTP sınırında her response `X-Request-ID` taşır. Request logları method, 
 
 ## Güvenlik Notları
 
-- `MASTER_KEY` ve `MNEMONIC_PHRASE` production ortamında secret manager, KMS veya benzeri güvenli bir sistemden sağlanmalıdır.
-- `APP_ENV=production` altında startup `AutoMigrate` açık bırakılmamalıdır; `ALLOW_AUTOMIGRATE_IN_PRODUCTION=true` readiness tarafından production launch blocker olarak raporlanır.
+- Üretim ortamında `MASTER_KEY` ve oturum sırlarını gizli anahtar yöneticisinden sağlayın. `MNEMONIC_PHRASE` yalnızca yerel geliştirme ve test içindir.
+- Üretimden önce [veritabanı geçişini](docs/production-migration-discipline.md) tamamlayıp `./gateway -check-production` çalıştırın. Bu komut şemayı, zorunlu ayarları ve her ağda dış imzalayıcı üzerinden adres üretimini doğrular. Transfer başlatmaz. Ayrıntılar için [yayına alma kontrollerine](docs/controlled-launch-readiness.md) bakın.
+- `APP_ENV=production` altında otomatik şema değişikliği açıkken veya geçiş sürümü eksikken servis başlamaz.
 - `/metrics` production ortamında sadece private network veya reverse proxy allowlist arkasından ve `METRICS_BEARER_TOKEN` ile açılmalıdır.
 - Production custody için process içi software signer veya local private-key signing kullanılamaz. KMS/HSM/MPC/Vault veya eşdeğer external signer adapter'ı chain-specific signing'i tamamlamadan yüksek hacimli müşteri fonu tutulmamalıdır.
 - Admin parolası güçlü ve benzersiz olmalıdır.

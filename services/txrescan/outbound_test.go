@@ -133,20 +133,24 @@ func TestVerifyOutboundBitcoin(t *testing.T) {
 	hash := strings.Repeat("b", 64)
 	block := strings.Repeat("a", 64)
 	tx := fmt.Sprintf(`{"txid":%q,"status":{"confirmed":true,"block_height":100,"block_hash":%q},"vin":[{"prevout":{"scriptpubkey_address":"source"}}],"vout":[{"scriptpubkey_address":"source","value":42},{"scriptpubkey_address":"recipient","value":42}]}`, hash, block)
-	rpc := outboundResponses{"/tx/" + hash: tx, "/block-height/100": block, "/blocks/tip/height": "102", "/block/" + block + "/txids": fmt.Sprintf("[%q]", hash)}
+	// Both default Esplora providers mount their REST API at /api.
+	txPath, idsPath := "/api/tx/"+hash, "/api/block/"+block+"/txids"
+	const blockPath, heightPath = "/api/block-height/100", "/api/blocks/tip/height"
+	rpc := outboundResponses{txPath: tx, blockPath: block, heightPath: "102", idsPath: fmt.Sprintf("[%q]", hash)}
 	s := newOutboundVerifier(rpc)
 	request := outboundCase{constants.Bitcoin, hash, "source", "recipient", "BTC", ""}
 	request.check(t, s, models.TransactionStatusConfirmed)
-	rpc["/block/"+block+"/txids"] = "[]"
+	rpc[idsPath] = "[]"
 	request.check(t, s, "mismatch")
-	rpc["/block-height/100"] = "reorg"
+	rpc[idsPath] = fmt.Sprintf("[%q]", hash)
+	rpc[blockPath] = "reorg"
 	request.check(t, s, "mismatch")
-	rpc["/block-height/100"] = block
-	rpc["/blocks/tip/height"] = "101"
+	rpc[blockPath] = block
+	rpc[heightPath] = "101"
 	request.check(t, s, "pending")
-	rpc["/tx/"+hash] = strings.Replace(tx, `"confirmed":true`, `"confirmed":false`, 1)
+	rpc[txPath] = strings.Replace(tx, `"confirmed":true`, `"confirmed":false`, 1)
 	request.check(t, s, "pending")
-	rpc["/tx/"+hash] = strings.Replace(tx, "source", "other", 1)
+	rpc[txPath] = strings.Replace(tx, "source", "other", 1)
 	request.check(t, s, "mismatch")
 }
 

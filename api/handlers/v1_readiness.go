@@ -12,6 +12,7 @@ import (
 	"core/constants"
 	"core/models"
 	"core/services/dbmigrations"
+	"core/services/providerhealth"
 	"core/services/signer"
 	"core/types"
 
@@ -19,11 +20,6 @@ import (
 )
 
 const v1ReadinessTimeout = 20 * time.Second
-
-type v1JSONRPCError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-}
 
 // HandleV1CommonReadiness godoc
 // @Summary Production readiness
@@ -99,7 +95,7 @@ func v1RunReadinessChecks(ctx context.Context, deps V1APIDeps) []types.V1Readine
 	migrationOK, migrationDetails, migrationErr := v1MigrationStrategyReadiness()
 	add("migration.strategy", migrationOK, migrationDetails, migrationErr)
 
-	signerOK, signerDetails, signerErr := v1ProductionSignerReadiness()
+	signerOK, signerDetails, signerErr := signer.ProductionReadinessContext(ctx)
 	add("signer.production", signerOK, signerDetails, signerErr)
 
 	metricsOK, metricsDetails, metricsErr := v1MetricsAccessReadiness()
@@ -360,15 +356,10 @@ func v1AppendChainReadinessChecks(ctx context.Context, checks *[]types.V1Readine
 	}
 
 	prefix := "chain." + chain.Name()
-	if constants.IsTRONChain(chain.ChainID()) {
-		add(prefix+".rpc_config", len(v1TronGRPCEndpointsForChain(chain.Name())) > 0, "TRON gRPC endpoint configured", nil)
+	if rpcCount := len(v1ProviderEndpoints(chain)); rpcCount == 0 {
+		add(prefix+".rpc_config", false, "", errors.New("no RPC endpoint configured"))
 	} else {
-		rpcCount := len(chain.RPCs())
-		if rpcCount == 0 {
-			add(prefix+".rpc_config", false, "", errors.New("no RPC endpoint configured"))
-		} else {
-			add(prefix+".rpc_config", true, fmt.Sprintf("%d RPC endpoint(s) configured", rpcCount), nil)
-		}
+		add(prefix+".rpc_config", true, fmt.Sprintf("%d RPC endpoint(s) configured", rpcCount), nil)
 	}
 
 	workerCount := chain.WorkerCount()
@@ -378,19 +369,27 @@ func v1AppendChainReadinessChecks(ctx context.Context, checks *[]types.V1Readine
 		add(prefix+".worker", true, fmt.Sprintf("%d listener worker(s) registered", workerCount), nil)
 	}
 
+	ok, details, err := walletDerivationReadiness(ctx, chain)
+	add(prefix+".wallet_derivation", ok, details, err)
+	v1AppendProviderHealthReadiness(ctx, add, prefix, chain, providerHealth)
+}
+
+func walletDerivationReadiness(ctx context.Context, chain blockchain.Chain) (bool, string, error) {
 	wallet, err := chain.CreateHDWallet(ctx, 0, 0)
 	switch {
 	case err != nil:
-		add(prefix+".wallet_derivation", false, "", err)
+		return false, "", errors.New("wallet derivation failed")
 	case wallet == nil || strings.TrimSpace(wallet.Address) == "":
-		add(prefix+".wallet_derivation", false, "", errors.New("derived wallet address is empty"))
+		return false, "", errors.New("derived wallet address is empty")
 	case !chain.ValidateAddress(wallet.Address):
-		add(prefix+".wallet_derivation", false, "", fmt.Errorf("derived wallet address is invalid for %s", chain.Name()))
+		return false, "", fmt.Errorf("derived wallet address is invalid for %s", chain.Name())
+	case signer.IsProduction() && (!wallet.WatchOnly || wallet.PrivateKey != "" || wallet.MnemonicPhrase != ""):
+		return false, "", errors.New("production requires a watch-only wallet from the external signer")
+	case wallet.WatchOnly:
+		return true, "external signer watch-only address derivation succeeded", nil
 	default:
-		add(prefix+".wallet_derivation", true, "Trust Wallet Core HD derivation succeeded", nil)
+		return true, "Trust Wallet Core HD derivation succeeded", nil
 	}
-
-	v1AppendProviderHealthReadiness(ctx, add, prefix, chain, providerHealth)
 }
 
 func v1AppendProviderHealthReadiness(ctx context.Context, add func(string, bool, string, error), prefix string, chain blockchain.Chain, providerHealth v1ProviderHealthLister) {
@@ -400,57 +399,69 @@ func v1AppendProviderHealthReadiness(ctx context.Context, add func(string, bool,
 	}
 	snapshots, err := providerHealth.ListByChain(ctx, chain.ChainID())
 	if err != nil {
-		add(prefix+".provider_health", false, "", err)
+		add(prefix+".provider_health", false, "", errors.New("provider health snapshot lookup failed"))
 		return
 	}
+	production := strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production")
 	if len(snapshots) == 0 {
 		details := "provider health snapshot unavailable"
-		if strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") {
+		if production {
 			add(prefix+".provider_health", false, details, errors.New("provider health snapshot is required in production"))
 			return
 		}
 		add(prefix+".provider_health", true, details+"; non-production observe mode", nil)
 		return
 	}
-	total := len(snapshots)
-	healthy := 0
-	degraded := 0
-	unhealthy := 0
-	selected := ""
-	var worstErr error
+	// ListByChain retains historical endpoints. Match exact URLs by hash,
+	// including paths and credentials, without displaying any of them.
+	current := make(map[string]bool)
+	if production {
+		for _, endpoint := range v1ProviderEndpoints(chain) {
+			current[providerhealth.URLHash(endpoint)] = true
+		}
+	}
+	cfg := providerhealth.LoadConfigFromEnv()
+	now := time.Now()
+	// Allow one missed probe cycle and the timeout of the next probe.
+	maxAge := 2*cfg.Interval + cfg.Timeout
+	var healthy, degraded, unhealthy, stale, selected, selectedHealthy int
 	for _, snapshot := range snapshots {
-		switch snapshot.Status {
-		case models.ProviderHealthStatusHealthy:
-			healthy++
-		case models.ProviderHealthStatusDegraded:
-			degraded++
-			if worstErr == nil && snapshot.ErrorCategory != "" {
-				worstErr = errors.New(snapshot.ErrorCategory)
-			}
-		default:
-			unhealthy++
-			if worstErr == nil && snapshot.ErrorCategory != "" {
-				worstErr = errors.New(snapshot.ErrorCategory)
-			}
+		if production && (snapshot.ChainID != chain.ChainID() || !current[snapshot.ProviderURLHash]) {
+			continue
 		}
 		if snapshot.Selected {
-			selected = snapshot.ProviderLabel
+			selected++
+		}
+		switch {
+		case production && (snapshot.CheckedAt.IsZero() || snapshot.CheckedAt.After(now) || now.Sub(snapshot.CheckedAt) > maxAge):
+			stale++
+		case snapshot.Status == models.ProviderHealthStatusDegraded:
+			degraded++
+		case snapshot.Status != models.ProviderHealthStatusHealthy:
+			unhealthy++
+		case production && (!snapshot.Reachable || snapshot.LatestHeight <= 0 || snapshot.ErrorCategory != "" ||
+			snapshot.LagFromReference > cfg.StaleLag || cfg.RequireHashes && strings.TrimSpace(snapshot.HeadHash) == ""):
+			unhealthy++
+		default:
+			healthy++
+			if snapshot.Selected {
+				selectedHealthy++
+			}
 		}
 	}
-	details := fmt.Sprintf("providers=%d healthy=%d degraded=%d unhealthy=%d selected=%s", total, healthy, degraded, unhealthy, emptyReadinessValue(selected))
+	total := healthy + degraded + unhealthy + stale
+	details := fmt.Sprintf("providers=%d healthy=%d degraded=%d unhealthy=%d stale=%d selected=%d",
+		total, healthy, degraded, unhealthy, stale, selected)
 	ok := healthy > 0 && unhealthy == 0
-	if strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") {
-		ok = healthy > 0 && degraded == 0 && unhealthy == 0
+	if production {
+		// A failed standby should not disable a working route. If the
+		// probe selected one, it must be unambiguous and healthy.
+		ok = healthy > 0 && (selected == 0 || selected == 1 && selectedHealthy == 1)
 	}
-	add(prefix+".provider_health", ok, details, worstErr)
-}
-
-func emptyReadinessValue(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return "-"
+	if !ok {
+		err = errors.New("no usable provider health evidence for the active route")
 	}
-	return value
+	add(prefix+".provider_health", ok, details, err)
 }
 
 func v1ReadinessOK(checks []types.V1ReadinessCheck) bool {
@@ -465,38 +476,9 @@ func v1ReadinessOK(checks []types.V1ReadinessCheck) bool {
 	return true
 }
 
-func v1TronGRPCEndpointsForChain(chainName string) []string {
-	if strings.EqualFold(strings.TrimSpace(chainName), "tron-testnet") {
-		raw := strings.TrimSpace(os.Getenv("TRON_TESTNET_GRPC_ENDPOINTS"))
-		if raw == "" {
-			raw = strings.TrimSpace(os.Getenv("TRON_TESTNET_GRPC_ENDPOINT"))
-		}
-		if raw == "" {
-			return []string{"grpc.nile.trongrid.io:50051"}
-		}
-		return splitV1TronGRPCEndpoints(raw)
+func v1ProviderEndpoints(chain blockchain.Chain) []string {
+	if constants.IsTRONChain(chain.ChainID()) {
+		return providerhealth.DefaultTRONEndpoints(chain.Name())
 	}
-
-	raw := strings.TrimSpace(os.Getenv("TRON_GRPC_ENDPOINTS"))
-	if raw == "" {
-		raw = strings.TrimSpace(os.Getenv("TRON_GRPC_ENDPOINT"))
-	}
-	if raw == "" {
-		return []string{"grpc.trongrid.io:50051"}
-	}
-
-	return splitV1TronGRPCEndpoints(raw)
-}
-
-func splitV1TronGRPCEndpoints(raw string) []string {
-	parts := strings.Split(raw, ",")
-	endpoints := make([]string, 0, len(parts))
-	for _, part := range parts {
-		endpoint := strings.TrimSpace(part)
-		endpoint = strings.TrimPrefix(endpoint, "grpc://")
-		if endpoint != "" {
-			endpoints = append(endpoints, endpoint)
-		}
-	}
-	return endpoints
+	return chain.RPCs()
 }

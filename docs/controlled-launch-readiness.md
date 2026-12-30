@@ -2,6 +2,13 @@
 
 Gateway readiness levels are intentionally separated. Passing one level does not imply the next.
 
+## Before starting the service
+
+1. Apply and verify the [versioned migrations](production-migration-discipline.md) on the target database. Use the verified version for `GATEWAY_DB_MIGRATION_VERSION` and disable automatic migration.
+2. Supply `APP_ENV=production`, `DATABASE_URL`, `ADMIN_PASSWORD`, `METRICS_BEARER_TOKEN`, persistent dashboard and portal secrets, and the external signer configuration. For the built-in adapter, use `SIGNER_MODE=first-party`, `CUSTODY_SIGNER_URL` and `CUSTODY_SIGNER_HMAC_SECRET`. Use HTTPS for remote signers. A local sidecar may use a loopback IP. Leave private keys and mnemonic phrases outside the gateway.
+3. Run `./gateway -check-production` with the target service configuration and the native release binary. It checks signer health, requests a watch-only address at account/index 0/0 for every registered network, verifies the database schema and exits. It does not start workers, apply migrations, sign transactions or broadcast. The production server enforces the same gates before it listens. Investigate any nonzero exit before starting the service.
+4. After startup, check `/api/v1/common/readiness` and the admin readiness page. Production requires fresh, reachable provider snapshots for the configured endpoints. A selected provider must be healthy. A snapshot expires after twice the probe interval plus the probe timeout. The startup command cannot check worker progress or prove transaction execution by the target signer.
+
 ## Level 1: Controlled Merchant/Dealer Beta
 
 Required evidence:

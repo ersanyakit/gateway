@@ -59,7 +59,7 @@ svg {
 }
 .crypto-header-title { font-size: 21px; letter-spacing: -.04em; line-height: 1.2; font-weight: 550; }
 .crypto-header-sub { display: block; font-size: 12px; color: var(--color-muted); }
-.crypto-steps, .crypto-picker-label, .crypto-token-check { display: none; }
+.crypto-picker-label, .crypto-token-check { display: none; }
 
 /* Language selector stays in flow even when labels wrap. */
 .crypto-lang-trigger, .crypto-lang-close {

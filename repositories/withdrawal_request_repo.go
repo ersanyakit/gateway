@@ -18,7 +18,8 @@ import (
 )
 
 type WithdrawalRequestRepo struct {
-	db *gorm.DB
+	db       *gorm.DB
+	finality transferFinalityPage
 }
 
 var (

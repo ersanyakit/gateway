@@ -1131,7 +1131,7 @@ func TestLedgerRepoPostTransactionReversalSkipsReversalVoidedAndUnrelatedRows(t 
 
 func TestLedgerRepoReorgedSweepHoldCannotFundRecoveryWithdrawal(t *testing.T) {
 	db := openRepositoryTestDB(t)
-	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.WithdrawalRequest{}, &models.LedgerEntry{}); err != nil {
+	if err := db.AutoMigrate(&models.SweepJob{}, &models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.WithdrawalRequest{}, &models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate ledger entries: %v", err)
 	}
 	ctx := context.Background()
@@ -1224,7 +1224,7 @@ func TestLedgerRepoReorgedSweepHoldCannotFundRecoveryWithdrawal(t *testing.T) {
 
 func TestLedgerRepoConcurrentReorgAndRecoveryRetriesConsumeSweepHoldOnce(t *testing.T) {
 	db := openRepositoryTestDB(t)
-	if err := db.AutoMigrate(&models.LedgerEntry{}); err != nil {
+	if err := db.AutoMigrate(&models.SweepJob{}, &models.LedgerEntry{}); err != nil {
 		t.Fatalf("automigrate ledger entries: %v", err)
 	}
 	sqlDB, err := db.DB()

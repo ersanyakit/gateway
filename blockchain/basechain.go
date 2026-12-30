@@ -270,7 +270,9 @@ func (f *BaseChain) GetDerivedPrivateKey(mnemonic string, hdPath string) (string
 }
 
 func (f *BaseChain) CreateHDWalletFromPath(ctx context.Context, hdPath string) (*WalletDetails, error) {
-	if signer.IsProduction() {
+	// Derive from the same key store that will sign the withdrawal, including
+	// when exercising an external signer in staging without a local mnemonic.
+	if signer.IsProduction() || signer.IsExternalMode(signer.CurrentMode()) {
 		return f.GetWatchOnlyWallet(ctx, hdPath)
 	}
 	mnemonic, err := f.GetMnemonicForPath(ctx, hdPath)
@@ -312,18 +314,17 @@ func (f *BaseChain) GetWatchOnlyWallet(ctx context.Context, hdPath string) (*Wal
 	if strings.TrimSpace(response.KeyReference) != "" {
 		keyReference = strings.TrimSpace(response.KeyReference)
 	}
-	derivationPath := hdPath
-	if strings.TrimSpace(response.DerivationPath) != "" {
-		derivationPath = strings.TrimSpace(response.DerivationPath)
+	if path := strings.TrimSpace(response.DerivationPath); path != "" && path != strings.TrimSpace(hdPath) {
+		return nil, errors.New("external custody adapter returned a different derivation path")
 	}
-	signerMode := response.SignerMode
-	if strings.TrimSpace(signerMode) == "" {
-		signerMode = signer.CurrentMode()
+	signerMode := signer.CurrentMode()
+	if mode := signer.NormalizeMode(response.SignerMode); mode != "" && mode != signer.NormalizeMode(signerMode) {
+		return nil, errors.New("external custody adapter returned a different signer mode")
 	}
 	return &WalletDetails{
 		Address:         strings.TrimSpace(response.Address),
 		KeyReference:    keyReference,
-		DerivationPath:  derivationPath,
+		DerivationPath:  hdPath,
 		SignerMode:      signerMode,
 		CustodyProvider: strings.TrimSpace(response.CustodyProvider),
 		WatchOnly:       true,

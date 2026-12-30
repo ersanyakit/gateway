@@ -736,11 +736,14 @@ func normalizeStrategy(raw string) string {
 func splitCSV(raw string) []string {
 	parts := strings.Split(raw, ",")
 	out := make([]string, 0, len(parts))
+	// A probe batch writes each (chain, endpoint hash) at most once.
+	seen := make(map[string]bool, len(parts))
 	for _, part := range parts {
 		part = strings.TrimSpace(part)
 		part = strings.TrimPrefix(part, "grpc://")
-		if part != "" {
+		if part != "" && !seen[part] {
 			out = append(out, part)
+			seen[part] = true
 		}
 	}
 	return out

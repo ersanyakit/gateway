@@ -2503,7 +2503,7 @@ function enhanceAdminGrid(table, tableID, rows, searchInput, countEl, isInteract
   if (toolbar) {
     toolbar.classList.add('kewl-grid-toolbar');
     toolbar.setAttribute('data-grid-toolbar', tableID);
-    enhanceAdminGridToolbar(toolbar, tableID, table);
+    enhanceAdminGridToolbar(toolbar, table);
   }
 
   enhanceAdminGridHeaders(table);
@@ -2538,7 +2538,7 @@ function enhanceAdminGridPagination(wrap, tableID) {
   }
 }
 
-function enhanceAdminGridToolbar(toolbar, tableID, table) {
+function enhanceAdminGridToolbar(toolbar, table) {
   if (toolbar.getAttribute('data-grid-toolbar-ready') === 'true') return;
   toolbar.setAttribute('data-grid-toolbar-ready', 'true');
   toolbar.setAttribute('aria-label', table.getAttribute('data-grid-title') || 'Data grid araçları');

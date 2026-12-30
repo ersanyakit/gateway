@@ -6871,6 +6871,7 @@ func dealerAdminReadinessView(ctx context.Context, deps DealerDeps) (bool, strin
 		RefundRepo:              deps.RefundRepo,
 		LedgerRepo:              deps.LedgerRepo,
 		TransactionRepo:         deps.TransactionRepo,
+		MoneyEventOutboxRepo:    deps.MoneyEventOutboxRepo,
 		WebhookDeliveryRepo:     deps.WebhookDeliveryRepo,
 		SweepJobRepo:            deps.SweepJobRepo,
 		OutboundRepo:            deps.OutboundRepo,
@@ -6886,12 +6887,29 @@ func dealerAdminReadinessView(ctx context.Context, deps DealerDeps) (bool, strin
 		IdempotencyRepo:         nil,
 		TxRescanService:         deps.TxRescanService,
 	})
+	return dealerReadinessFromChecks(checks, checkedAt)
+}
+
+func dealerReadinessFromChecks(checks []types.V1ReadinessCheck, checkedAt string) (bool, string, []DealerReadinessLevelView, []DealerReadinessCheckView) {
 	ready := v1ReadinessOK(checks)
 	raw := dealerReadinessRawChecks(checks, checkedAt)
 	byName := make(map[string]DealerReadinessCheckView, len(raw))
 	for _, check := range raw {
 		byName[check.Name] = check
 	}
+	// The public endpoint reports readiness for the current environment.
+	// Admin launch decisions additionally require a production process.
+	production := strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production")
+	environment := types.V1ReadinessCheck{Name: "production.environment", OK: production}
+	if !production {
+		environment.Error = "APP_ENV=production is required for this level"
+	}
+	common := types.V1ReadinessCheck{Name: "api.readiness", OK: ready}
+	if !ready {
+		common.Error = "Review the failed API readiness checks below"
+	}
+	byName[environment.Name] = dealerReadinessCheckView(environment, checkedAt)
+	byName[common.Name] = dealerReadinessCheckView(common, checkedAt)
 
 	item := func(name string, label string, owner string, evidenceURL string, blocking bool) DealerReadinessCheckView {
 		check, ok := byName[name]
@@ -6920,7 +6938,9 @@ func dealerAdminReadinessView(ctx context.Context, deps DealerDeps) (bool, strin
 			item("sweep.job_backlog", "Sweep backlog", "Treasury Ops", "/admin/sweep", false),
 			item("reconciliation.drift", "Reconciliation drift", "Finance Ops", "/admin/recover", true),
 		}),
-		dealerReadinessLevel("real-funds-production", "Real-funds production", "Real money launch requires production migration, signer, metrics, session secret, and chain registry evidence.", []DealerReadinessCheckView{
+		dealerReadinessLevel("real-funds-production", "Real-funds production", "Real money launch requires production configuration and every common readiness check to pass.", []DealerReadinessCheckView{
+			item("production.environment", "Production environment", "Platform Ops", "/admin/readiness", true),
+			item("api.readiness", "All API readiness checks", "Platform Ops", "/api/v1/common/readiness", true),
 			item("migration.strategy", "Production migration gate", "Platform Ops", "/api/v1/common/readiness", true),
 			item("signer.production", "Production signer policy", "Security", "/admin/security", true),
 			item("metrics.access", "Metrics access protection", "SRE", "/metrics", true),
@@ -6928,6 +6948,8 @@ func dealerAdminReadinessView(ctx context.Context, deps DealerDeps) (bool, strin
 			item("chain.registry", "Chain registry completeness", "Chain Ops", "/admin/readiness", true),
 		}),
 		dealerReadinessLevel("wallet-provider-custody", "Wallet-provider custody", "Custody launch cannot be claimed unless signer readiness and chain/provider health checks are clean.", []DealerReadinessCheckView{
+			item("production.environment", "Production environment", "Platform Ops", "/admin/readiness", true),
+			item("api.readiness", "All API readiness checks", "Platform Ops", "/api/v1/common/readiness", true),
 			item("signer.production", "External custody signer readiness", "Security", "/admin/security", true),
 			item("chain.registry", "Supported chain registry", "Chain Ops", "/admin/readiness", true),
 			item("provider.health.aggregate", "Provider health snapshots", "Chain Ops", "/admin/readiness", true),
@@ -6939,7 +6961,7 @@ func dealerAdminReadinessView(ctx context.Context, deps DealerDeps) (bool, strin
 			item("provider.health.aggregate", "Provider health aggregate", "Chain Ops", "/admin/readiness", true),
 		}),
 	}
-	return ready, checkedAt, levels, raw
+	return production && ready, checkedAt, levels, raw
 }
 
 func dealerReadinessRawChecks(checks []types.V1ReadinessCheck, checkedAt string) []DealerReadinessCheckView {

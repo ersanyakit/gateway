@@ -37,7 +37,8 @@ func NewBitcoinChain() *BitcoinChain {
 			ID:          constants.Bitcoin,
 			ChainName:   "bitcoin",
 			ExplorerURL: "https://www.blockchain.com/explorer",
-			RPCHttp:     []string{"https://open-api.unisat.io", "https://blockstream.info/api", "https://mempool.space/api"},
+			// Balance, transfer, checkout and health requests use the Esplora API.
+			RPCHttp: []string{"https://blockstream.info/api", "https://mempool.space/api"},
 		},
 	}
 }

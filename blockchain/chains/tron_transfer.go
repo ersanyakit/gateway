@@ -518,7 +518,39 @@ func (s *TronChain) signTronRawWithCustody(ctx context.Context, wallet blockchai
 	if err != nil {
 		return "", "", fmt.Errorf("tron external signer transaction missing: %w", err)
 	}
-	return signedTxHex, strings.TrimSpace(response.TxHash), nil
+	txID, err := verifyTronCustodyTransaction(rawTxHex, signedTxHex, wallet.Address)
+	if err != nil {
+		return "", "", err
+	}
+	return signedTxHex, txID, nil
+}
+
+func verifyTronCustodyTransaction(unsigned, signed, source string) (string, error) {
+	expectedID, err := tronSDK.SignStart(unsigned)
+	if err != nil {
+		return "", fmt.Errorf("tron unsigned transaction: %w", err)
+	}
+	txID, err := tronSDK.SignStart(signed)
+	if err != nil || txID != expectedID {
+		return "", fmt.Errorf("tron external signer returned a different transaction")
+	}
+	tx, err := tronSDK.ParseTxStr(signed)
+	if err != nil || len(tx.Signature) != 1 || len(tx.Signature[0]) != crypto.SignatureLength {
+		return "", fmt.Errorf("tron external signer returned invalid signatures")
+	}
+	digest, err := hex.DecodeString(txID)
+	if err != nil {
+		return "", err
+	}
+	key, err := crypto.SigToPub(digest, tx.Signature[0])
+	if err != nil {
+		return "", fmt.Errorf("tron external signer returned invalid signature: %w", err)
+	}
+	sender, err := addrutil.TronAddressFromUncompressedPublicKey(crypto.FromECDSAPub(key))
+	if err != nil || sender != strings.TrimSpace(source) {
+		return "", fmt.Errorf("tron external signer sender mismatch")
+	}
+	return txID, nil
 }
 
 func tronBroadcastSignedWithLease(ctx context.Context, apiBase, signedTxHex string, lease *chainresource.SequenceLease) (string, error) {

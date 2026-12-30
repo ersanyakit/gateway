@@ -163,6 +163,49 @@ func TestBaseChainProductionWatchOnlyWalletUsesCustodyAdapter(t *testing.T) {
 	}
 }
 
+func TestExternalModeDerivesWatchOnlyWithoutLocalMnemonic(t *testing.T) {
+	t.Setenv("APP_ENV", "staging")
+	t.Setenv("SIGNER_MODE", "vault")
+	t.Setenv("MNEMONIC_PHRASE", "")
+	t.Cleanup(signer.RegisterCustodyAdapter(baseChainTestCustodyAdapter{}))
+	chain := BaseChain{ID: constants.Ethereum, ChainName: "ethereum"}
+	const path = "m/44'/60'/0'/0/8"
+	wallet, err := chain.CreateHDWalletFromPath(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !wallet.WatchOnly || wallet.DerivationPath != path || wallet.KeyReference != "vault:key:ethereum-hot" ||
+		wallet.PrivateKey != "" || wallet.MnemonicPhrase != "" {
+		t.Fatal("external derivation did not return the watch-only wallet for the requested path")
+	}
+}
+
+type inconsistentCustodyAdapter struct {
+	baseChainTestCustodyAdapter
+	response signer.DeriveAddressResponse
+}
+
+func (a inconsistentCustodyAdapter) DeriveAddress(context.Context, signer.DeriveAddressRequest) (signer.DeriveAddressResponse, error) {
+	return a.response, nil
+}
+
+func TestWatchOnlyWalletRejectsInconsistentDerivation(t *testing.T) {
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("SIGNER_MODE", "vault")
+	chain := BaseChain{ID: constants.Ethereum, ChainName: "ethereum"}
+	for _, response := range []signer.DeriveAddressResponse{
+		{Address: "0x1111111111111111111111111111111111111111", DerivationPath: "m/44'/60'/0'/0/9"},
+		{Address: "0x1111111111111111111111111111111111111111", SignerMode: "software"},
+	} {
+		restore := signer.RegisterCustodyAdapter(inconsistentCustodyAdapter{response: response})
+		wallet, err := chain.CreateHDWalletFromPath(t.Context(), "m/44'/60'/0'/0/8")
+		restore()
+		if wallet != nil || err == nil {
+			t.Fatal("accepted inconsistent external derivation")
+		}
+	}
+}
+
 func TestBaseChainWorkerCount(t *testing.T) {
 	chain := BaseChain{}
 	worker := &baseChainTestWorker{events: make(chan interface{})}

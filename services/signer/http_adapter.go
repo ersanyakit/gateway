@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -64,14 +65,10 @@ type HTTPAdapter struct {
 
 type httpStatusError struct {
 	statusCode int
-	body       string
 }
 
 func (e httpStatusError) Error() string {
-	if strings.TrimSpace(e.body) == "" {
-		return fmt.Sprintf("custody signer HTTP %d", e.statusCode)
-	}
-	return fmt.Sprintf("custody signer HTTP %d: %s", e.statusCode, strings.TrimSpace(e.body))
+	return fmt.Sprintf("custody signer HTTP %d", e.statusCode)
 }
 
 type httpSignTransactionResponse struct {
@@ -100,22 +97,34 @@ func NewHTTPAdapter(cfg HTTPAdapterConfig) (*HTTPAdapter, error) {
 	}
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
-		return nil, fmt.Errorf("custody signer base URL parse: %w", err)
+		return nil, errors.New("invalid custody signer base URL")
 	}
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return nil, errors.New("custody signer base URL must use http or https")
 	}
-	if strings.TrimSpace(parsed.Host) == "" {
+	if strings.TrimSpace(parsed.Hostname()) == "" {
 		return nil, errors.New("custody signer base URL host is required")
+	}
+	if parsed.User != nil || parsed.Fragment != "" || parsed.RawQuery != "" {
+		return nil, errors.New("custody signer base URL must not contain credentials, a query or a fragment")
+	}
+	if IsProduction() && parsed.Scheme != "https" && !net.ParseIP(parsed.Hostname()).IsLoopback() {
+		return nil, errors.New("production custody signer requires HTTPS outside loopback")
 	}
 	timeout := cfg.Timeout
 	if timeout <= 0 {
 		timeout = defaultHTTPAdapterTimeout
 	}
-	client := cfg.Client
-	if client == nil {
-		client = &http.Client{Timeout: timeout}
+	var client http.Client
+	if cfg.Client != nil {
+		client = *cfg.Client
 	}
+	if client.Timeout <= 0 {
+		client.Timeout = timeout
+	}
+	// Signed requests are bound to one endpoint. Never replay them on a
+	// redirect, even if the caller supplied a client that follows redirects.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	mode := strings.TrimSpace(cfg.Mode)
 	if mode == "" {
 		mode = CurrentMode()
@@ -130,7 +139,7 @@ func NewHTTPAdapter(cfg HTTPAdapterConfig) (*HTTPAdapter, error) {
 		provider:            provider,
 		bearerToken:         strings.TrimSpace(cfg.BearerToken),
 		hmacSecret:          strings.TrimSpace(cfg.HMACSecret),
-		client:              client,
+		client:              &client,
 		healthPath:          defaultString(cfg.HealthPath, defaultHTTPHealthPath),
 		deriveAddressPath:   defaultString(cfg.DeriveAddressPath, defaultHTTPDeriveAddressPath),
 		signTransactionPath: defaultString(cfg.SignTransactionPath, defaultHTTPSignTransactionPath),
@@ -194,16 +203,23 @@ func ensureConfiguredCustodyAdapterFromEnv() error {
 }
 
 func (a *HTTPAdapter) DeriveAddress(ctx context.Context, req DeriveAddressRequest) (DeriveAddressResponse, error) {
-	var response DeriveAddressResponse
-	if err := a.doJSON(ctx, http.MethodPost, a.deriveAddressPath, req, &response); err != nil {
+	// Preserve the original Go field names while accepting the same snake
+	// case metadata used by the other HTTP custody endpoints.
+	var reply struct {
+		DeriveAddressResponse
+		Reference string `json:"key_reference"`
+		Path      string `json:"derivation_path"`
+		Mode      string `json:"signer_mode"`
+		Provider  string `json:"custody_provider"`
+	}
+	if err := a.doJSON(ctx, http.MethodPost, a.deriveAddressPath, req, &reply); err != nil {
 		return DeriveAddressResponse{}, err
 	}
-	if strings.TrimSpace(response.SignerMode) == "" {
-		response.SignerMode = a.mode
-	}
-	if strings.TrimSpace(response.CustodyProvider) == "" {
-		response.CustodyProvider = a.provider
-	}
+	response := reply.DeriveAddressResponse
+	response.KeyReference = defaultString(reply.Reference, response.KeyReference)
+	response.DerivationPath = defaultString(reply.Path, response.DerivationPath)
+	response.SignerMode = defaultString(reply.Mode, defaultString(response.SignerMode, a.mode))
+	response.CustodyProvider = defaultString(reply.Provider, defaultString(response.CustodyProvider, a.provider))
 	return response, nil
 }
 
@@ -218,6 +234,7 @@ func (a *HTTPAdapter) SignTransaction(ctx context.Context, req SignTransactionRe
 	}
 	return SignTransactionResponse{
 		SignedPayload: payload,
+		BinaryPayload: strings.TrimSpace(response.SignedPayloadBase64) != "",
 		TxHash:        strings.TrimSpace(response.TxHash),
 		KeyReference:  strings.TrimSpace(response.KeyReference),
 		AuditID:       strings.TrimSpace(response.AuditID),
@@ -289,7 +306,7 @@ func (a *HTTPAdapter) doJSON(ctx context.Context, method string, path string, pa
 	endpoint := a.endpoint(path)
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("custody signer request build: %w", err)
+		return errors.New("invalid custody signer request")
 	}
 	req.Header.Set("Accept", "application/json")
 	if payload != nil {
@@ -306,21 +323,28 @@ func (a *HTTPAdapter) doJSON(ctx context.Context, method string, path string, pa
 
 	resp, err := a.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("custody signer request failed: %w", err)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return context.DeadlineExceeded
+		}
+		return errors.New("custody signer request failed")
 	}
 	defer func() { _ = resp.Body.Close() }()
-	responseBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return fmt.Errorf("custody signer response read: %w", err)
-	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return httpStatusError{statusCode: resp.StatusCode, body: string(responseBody)}
+		return httpStatusError{statusCode: resp.StatusCode}
 	}
-	if out == nil || len(bytes.TrimSpace(responseBody)) == 0 {
+	const maxResponse = 1 << 20
+	responseBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
+	if err != nil || len(responseBody) > maxResponse {
+		return errors.New("invalid custody signer response")
+	}
+	if out == nil {
 		return nil
 	}
 	if err := json.Unmarshal(responseBody, out); err != nil {
-		return fmt.Errorf("custody signer response decode: %w", err)
+		return errors.New("invalid custody signer JSON response")
 	}
 	return nil
 }

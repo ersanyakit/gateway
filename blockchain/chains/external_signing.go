@@ -1,7 +1,6 @@
 package chains
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/hex"
@@ -89,33 +88,32 @@ func signTransactionWithCustody(ctx context.Context, chainName string, chainID c
 }
 
 func signedPayloadBytes(response signer.SignTransactionResponse) ([]byte, error) {
-	payload := bytes.TrimSpace(response.SignedPayload)
+	payload := response.SignedPayload
 	if len(payload) == 0 {
 		return nil, errors.New("external signer returned empty signed payload")
 	}
-	text := strings.TrimSpace(string(payload))
-	text = strings.TrimPrefix(text, "0x")
+	// Decoded transaction bytes can start or end in whitespace (TRON's
+	// raw_data tag is 0x0a). Only inspect text for legacy adapter encodings.
+	if response.BinaryPayload {
+		return payload, nil
+	}
+	text := strings.TrimPrefix(string(payload), "0x")
 	if text != "" && len(text)%2 == 0 && isHexText(text) {
 		decoded, err := hex.DecodeString(text)
 		if err == nil && len(decoded) > 0 {
 			return decoded, nil
 		}
 	}
-	if decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(payload))); err == nil && len(decoded) > 0 {
+	if decoded, err := base64.StdEncoding.DecodeString(string(payload)); err == nil && len(decoded) > 0 {
 		return decoded, nil
 	}
 	return payload, nil
 }
 
 func signedPayloadHex(response signer.SignTransactionResponse) (string, error) {
-	payload := bytes.TrimSpace(response.SignedPayload)
-	if len(payload) == 0 {
-		return "", errors.New("external signer returned empty signed payload")
-	}
-	text := strings.TrimSpace(string(payload))
-	text = strings.TrimPrefix(text, "0x")
-	if text != "" && len(text)%2 == 0 && isHexText(text) {
-		return strings.ToLower(text), nil
+	payload, err := signedPayloadBytes(response)
+	if err != nil {
+		return "", err
 	}
 	return hex.EncodeToString(payload), nil
 }

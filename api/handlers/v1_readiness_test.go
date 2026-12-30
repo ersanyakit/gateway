@@ -6,11 +6,13 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"core/blockchain"
 	"core/constants"
 	"core/models"
 	"core/services/dbmigrations"
+	"core/services/providerhealth"
 	"core/services/signer"
 	"core/types"
 )
@@ -40,19 +42,21 @@ func (f fakeV1ProviderHealth) ListByChain(ctx context.Context, chainID constants
 }
 
 type fakeReadinessChain struct {
-	id   constants.ChainID
-	name string
+	id     constants.ChainID
+	name   string
+	rpcs   []string
+	wallet *blockchain.WalletDetails
 }
 
 func (f fakeReadinessChain) ChainID() constants.ChainID { return f.id }
 func (f fakeReadinessChain) Name() string               { return f.name }
 func (f fakeReadinessChain) WSS() []string              { return nil }
-func (f fakeReadinessChain) RPCs() []string             { return nil }
+func (f fakeReadinessChain) RPCs() []string             { return f.rpcs }
 func (f fakeReadinessChain) Create(context.Context) (*blockchain.WalletDetails, error) {
 	return nil, nil
 }
 func (f fakeReadinessChain) CreateHDWallet(context.Context, int, int) (*blockchain.WalletDetails, error) {
-	return nil, nil
+	return f.wallet, nil
 }
 func (f fakeReadinessChain) Deposit(context.Context, blockchain.WalletDetails, string, string) (*blockchain.TransactionResult, error) {
 	return nil, nil
@@ -87,8 +91,44 @@ func (f fakeReadinessChain) BatchBalances(context.Context, []string, int) []mode
 func (f fakeReadinessChain) StartWorkers(context.Context) error { return nil }
 func (f fakeReadinessChain) StopWorkers() error                 { return nil }
 
+func TestV1ReadinessProductionWalletMustBeWatchOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name, env string
+		wallet    blockchain.WalletDetails
+		ok        bool
+	}{
+		{"watch only", "production", blockchain.WalletDetails{WatchOnly: true}, true},
+		{"regular wallet", "production", blockchain.WalletDetails{}, false},
+		{"private material", "production", blockchain.WalletDetails{WatchOnly: true, PrivateKey: "private-marker"}, false},
+		{"seed material", "production", blockchain.WalletDetails{WatchOnly: true, MnemonicPhrase: "private-marker"}, false},
+		{"development", "development", blockchain.WalletDetails{}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("APP_ENV", tc.env)
+			tc.wallet.Address = "test-address"
+			chain := fakeReadinessChain{id: constants.Ethereum, name: "ethereum", wallet: &tc.wallet}
+			var checks []types.V1ReadinessCheck
+			v1AppendChainReadinessChecks(t.Context(), &checks, chain, fakeV1ProviderHealth{})
+			for _, check := range checks {
+				if check.Name != "chain.ethereum.wallet_derivation" {
+					continue
+				}
+				if check.OK != tc.ok || strings.Contains(check.Error+check.Details, "private-marker") {
+					t.Fatal("unexpected wallet readiness or sensitive diagnostic")
+				}
+				if tc.ok && strings.Contains(check.Details, "external signer watch-only") != tc.wallet.WatchOnly {
+					t.Fatalf("wrong derivation description: %s", check.Details)
+				}
+				return
+			}
+			t.Fatal("missing wallet readiness check")
+		})
+	}
+}
+
 func TestV1ProviderHealthReadinessUsesSnapshots(t *testing.T) {
 	t.Setenv("APP_ENV", "production")
+	t.Setenv("PROVIDER_HEALTH_REQUIRE_HASH", "false")
 	added := make([]types.V1ReadinessCheck, 0)
 	add := func(name string, ok bool, details string, err error) {
 		check := types.V1ReadinessCheck{Name: name, OK: ok, Details: details}
@@ -97,15 +137,115 @@ func TestV1ProviderHealthReadinessUsesSnapshots(t *testing.T) {
 		}
 		added = append(added, check)
 	}
-	v1AppendProviderHealthReadiness(context.Background(), add, "chain.ethereum", fakeReadinessChain{id: constants.Ethereum, name: "ethereum"}, fakeV1ProviderHealth{{
-		ChainID:       constants.Ethereum,
-		ChainName:     "ethereum",
-		ProviderLabel: "rpc.example.com",
-		Status:        models.ProviderHealthStatusHealthy,
-		Selected:      true,
+	chain := fakeReadinessChain{id: constants.Ethereum, name: "ethereum", rpcs: []string{"https://rpc.example.com"}}
+	v1AppendProviderHealthReadiness(context.Background(), add, "chain.ethereum", chain, fakeV1ProviderHealth{{
+		ChainID:         constants.Ethereum,
+		ChainName:       "ethereum",
+		ProviderLabel:   "rpc.example.com",
+		ProviderURLHash: providerhealth.URLHash(chain.rpcs[0]),
+		Reachable:       true,
+		LatestHeight:    10,
+		CheckedAt:       time.Now(),
+		Status:          models.ProviderHealthStatusHealthy,
+		Selected:        true,
 	}})
 	if len(added) != 1 || !added[0].OK || !strings.Contains(added[0].Details, "healthy=1") {
 		t.Fatalf("readiness checks = %#v, want healthy provider ok", added)
+	}
+}
+
+func TestV1ProviderHealthReadinessProductionFailover(t *testing.T) {
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("PROVIDER_HEALTH_INTERVAL", "30s")
+	t.Setenv("PROVIDER_HEALTH_TIMEOUT", "5s")
+	t.Setenv("PROVIDER_HEALTH_REQUIRE_HASH", "false")
+	t.Setenv("PROVIDER_HEALTH_STALE_LAG_BLOCKS", "3")
+	const first = "https://rpc.example.com/path?key=private-marker"
+	const second = "https://other.example.com"
+	chain := fakeReadinessChain{id: constants.Ethereum, name: "ethereum", rpcs: []string{first, second}}
+	newSnapshot := func(url string, selected bool) models.ProviderHealthSnapshot {
+		return models.ProviderHealthSnapshot{
+			ChainID: chain.id, ChainName: chain.name, ProviderLabel: first, ProviderURLHash: providerhealth.URLHash(url),
+			Status: models.ProviderHealthStatusHealthy, Reachable: true, LatestHeight: 100,
+			CheckedAt: time.Now().Add(-time.Second), Selected: selected,
+		}
+	}
+	check := func(t *testing.T, want bool, rows ...models.ProviderHealthSnapshot) {
+		t.Helper()
+		calls := 0
+		v1AppendProviderHealthReadiness(t.Context(), func(name string, ok bool, details string, err error) {
+			calls++
+			if strings.Contains(details, "private-marker") || err != nil && strings.Contains(err.Error(), "private-marker") {
+				t.Fatal("endpoint metadata leaked into readiness diagnostics")
+			}
+			if name != "chain."+chain.name+".provider_health" || ok != want || (err == nil) != want {
+				t.Errorf("got ok=%v details=%q err=%v, want ok=%v", ok, details, err, want)
+			}
+		}, "chain."+chain.name, chain, fakeV1ProviderHealth(rows))
+		if calls != 1 {
+			t.Fatalf("provider checks = %d", calls)
+		}
+	}
+	primary, standby := newSnapshot(first, true), newSnapshot(second, false)
+	check(t, true, standby)
+	check(t, true, primary, standby)
+	check(t, false, primary, newSnapshot(second, true))
+	check(t, false, newSnapshot("https://rpc.example.com/path?key=old", true))
+	check(t, true, primary, newSnapshot("https://retired.example.com", true))
+	for _, tc := range []struct {
+		name   string
+		change func(*models.ProviderHealthSnapshot)
+	}{
+		{"missing hash", func(s *models.ProviderHealthSnapshot) { s.ProviderURLHash = "" }},
+		{"missing timestamp", func(s *models.ProviderHealthSnapshot) { s.CheckedAt = time.Time{} }},
+		{"stale", func(s *models.ProviderHealthSnapshot) { s.CheckedAt = time.Now().Add(-66 * time.Second) }},
+		{"future", func(s *models.ProviderHealthSnapshot) { s.CheckedAt = time.Now().Add(time.Minute) }},
+		{"unreachable", func(s *models.ProviderHealthSnapshot) { s.Reachable = false }},
+		{"missing height", func(s *models.ProviderHealthSnapshot) { s.LatestHeight = 0 }},
+		{"lagging", func(s *models.ProviderHealthSnapshot) { s.LagFromReference = 4 }},
+		{"degraded", func(s *models.ProviderHealthSnapshot) { s.Status = models.ProviderHealthStatusDegraded }},
+		{"failed", func(s *models.ProviderHealthSnapshot) { s.Status = models.ProviderHealthStatusUnhealthy }},
+		{"unknown", func(s *models.ProviderHealthSnapshot) { s.Status = models.ProviderHealthStatusUnknown }},
+		{"error", func(s *models.ProviderHealthSnapshot) { s.ErrorCategory = "private-marker" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := primary
+			tc.change(&bad)
+			check(t, false, bad)
+			// A selected provider must be usable. Unmatched historical
+			// rows are ignored even when marked selected.
+			check(t, bad.ProviderURLHash == "", bad, standby)
+			bad.Selected = false
+			check(t, true, bad, newSnapshot(second, true))
+		})
+	}
+	t.Run("head hash policy changed", func(t *testing.T) {
+		t.Setenv("PROVIDER_HEALTH_REQUIRE_HASH", "true")
+		check(t, false, primary)
+		withHash := primary
+		withHash.HeadHash = "0x123"
+		check(t, true, withHash)
+	})
+	t.Run("TRON uses configured gRPC probes", func(t *testing.T) {
+		t.Setenv("TRON_GRPC_ENDPOINTS", "grpc://tron.example:50051,tron.example:50051")
+		chain.id, chain.name = constants.TRON, "tron"
+		if len(v1ProviderEndpoints(chain)) != 1 {
+			t.Fatal("duplicate TRON probes would conflict in a single batch")
+		}
+		check(t, false, newSnapshot(first, true))
+		check(t, true, newSnapshot("tron.example:50051", true))
+	})
+}
+
+func TestV1ProviderHealthReadinessDevelopmentWithoutSnapshot(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	chain := fakeReadinessChain{id: constants.Bitcoin, name: "bitcoin"}
+	var ready bool
+	v1AppendProviderHealthReadiness(t.Context(), func(_ string, ok bool, _ string, err error) {
+		ready = ok && err == nil
+	}, "chain.bitcoin", chain, fakeV1ProviderHealth{})
+	if !ready {
+		t.Fatal("development observe mode should not require a periodic probe")
 	}
 }
 

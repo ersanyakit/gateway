@@ -2111,9 +2111,23 @@ func (r *LedgerRepo) ReleaseSweepHoldsForWithdrawalWithDB(ctx context.Context, t
 	}
 
 	db := tx.WithContext(ctx)
+	// Recovery cannot spend a deposit a second time while a sweep is being
+	// signed, awaits confirmations or still requires broadcast reconciliation.
+	// Read without taking a job lock here: finalization locks the job before
+	// the asset, and this transaction already owns the asset lock.
+	inFlight := db.Model(&models.SweepJob{}).Select("id").
+		Where(eq("sweep_jobs.id", column("ledger_entries.sweep_job_id"))).
+		Where(clause.Or(
+			eq("status", models.SweepJobStatusProcessing),
+			clause.And(
+				clause.Or(nonBlank("sweep_tx_hash"), eq("failure_category", models.SweepFailureCategoryBroadcastUncertain)),
+				clause.Or(eq("recovery_action", nil), ne("recovery_action", models.SweepRecoveryActionReleaseHold)),
+			),
+		))
 	pending := db.Model(&models.LedgerEntry{}).
 		Select("id", "sweep_job_id", "amount_raw").
 		Where(ne("sweep_job_id", nil)).
+		Where(clause.Not(existsQuery(inFlight))).
 		Where(map[string]any{
 			"entry_type":  models.LedgerEntryTypeSweepHold,
 			"account":     models.LedgerAccountSweepTransit,

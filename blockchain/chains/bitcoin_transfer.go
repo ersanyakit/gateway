@@ -465,11 +465,15 @@ func (b *BitcoinChain) signBitcoinWithCustody(ctx context.Context, wallet blockc
 	if err != nil {
 		return "", "", err
 	}
-	rawTxHex, err := signedPayloadHex(response)
+	signed, err := signedPayloadBytes(response)
 	if err != nil {
 		return "", "", fmt.Errorf("bitcoin external signer transaction missing: %w", err)
 	}
-	return rawTxHex, strings.TrimSpace(response.TxHash), nil
+	txID, err := verifyBitcoinCustodyTransaction(signed, wallet.Address, toAddress, amountSat, useMax, utxos, feeRate)
+	if err != nil {
+		return "", "", err
+	}
+	return hex.EncodeToString(signed), txID, nil
 }
 
 func bitcoinTrustWalletInputV2(utxo btcUTXO, script []byte) (*twbitcoinv2.Input, error) {

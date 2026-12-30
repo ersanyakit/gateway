@@ -97,6 +97,10 @@ func (s *SolanaChain) signAndSendSolanaTransaction(ctx context.Context, rpcClien
 			_ = lease.Release()
 			return solana.Signature{}, fmt.Errorf("%s external signer returned transaction for a different message", s.Name())
 		}
+		if err := signedTx.VerifySignatures(); err != nil {
+			_ = lease.Release()
+			return solana.Signature{}, fmt.Errorf("%s external signer returned invalid signatures: %w", s.Name(), err)
+		}
 		signature, err := rpcClient.SendTransaction(ctx, signedTx)
 		if err != nil {
 			_ = lease.Consume(signedTx.Signatures[0].String())

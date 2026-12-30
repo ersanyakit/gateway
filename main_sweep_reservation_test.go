@@ -1,15 +1,20 @@
 package main
 
 import (
+	"core/constants"
 	"core/models"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"math/big"
 	"os"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestExecuteAutoSweepDepositWithJobUsesReservedTokenAndNativeTronSweep(t *testing.T) {
+func TestExecuteAutoSweepDepositWithJobBoundsNativeAndTokenAmounts(t *testing.T) {
 	sourceBytes, err := os.ReadFile("main.go")
 	if err != nil {
 		t.Fatal(err)
@@ -17,15 +22,16 @@ func TestExecuteAutoSweepDepositWithJobUsesReservedTokenAndNativeTronSweep(t *te
 	body := extractMainSweepFunctionBody(t, string(sourceBytes), "executeAutoSweepDepositWithJob")
 	for _, token := range []string{
 		"chain.WithdrawToken(ctx, *userDetails, *txModel.Token, txModel.Amount, reserveAddr)",
-		"constants.IsTRONChain(txModel.ChainID)",
-		"chain.SweepTo(ctx, *userDetails, reserveAddr)",
-		"chain.Withdraw(ctx, *userDetails, txModel.Amount, reserveAddr)",
+		"chains.EstimateNativeTransferFee(",
+		"checkSweepWallet(chain, userWallet, userDetails)",
+		"checkSweepWallet(chain, reserveWallet, reserveDetails)",
+		"chain.Withdraw(ctx, *userDetails, intent.Amount, reserveAddr)",
 	} {
 		if !strings.Contains(body, token) {
 			t.Fatalf("executeAutoSweepDepositWithJob missing sweep transfer token %q", token)
 		}
 	}
-	if strings.Contains(body, "chain.SweepERC20To(") {
+	if strings.Contains(body, "chain.SweepERC20To(") || strings.Contains(body, "chain.SweepTo(") {
 		t.Fatal("executeAutoSweepDepositWithJob must not use full-token sweep; ledger amount stays txModel.Amount")
 	}
 }
@@ -220,28 +226,20 @@ func TestFinalizeProcessingTransfersRequiresFinalityEvidence(t *testing.T) {
 	}
 }
 
-func TestProcessSweepJobsRequiresTxHashAndMarksSuccessBeforeRelease(t *testing.T) {
+func TestProcessSweepJobsDefersReleaseUntilVerifiedFinality(t *testing.T) {
 	sourceBytes, err := os.ReadFile("main.go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	body := extractMainSweepFunctionBody(t, string(sourceBytes), "processSweepJobs")
-	for _, token := range []string{
-		"sweep broadcast missing transaction hash",
-		"router.SweepJobRepo.MarkFailed(ctx, job.ID, err)",
-		"openSweepLedgerReconciliation(ctx, job, txModel, \"sweep_mark_succeeded_failed\", err)",
-	} {
-		if !strings.Contains(body, token) {
-			t.Fatalf("processSweepJobs missing guard token %q", token)
-		}
+	if !strings.Contains(body, "sweep broadcast missing transaction hash") || strings.Contains(body, ".MarkSucceeded(") || strings.Contains(body, ".PostSweepRelease(") || strings.Contains(body, "WebhookEventSweepSucceededV1") {
+		t.Fatal("sweep broadcast must require a hash and cannot settle funds")
 	}
-	successIndex := strings.Index(body, "router.SweepJobRepo.MarkSucceeded(ctx, job.ID, txHash)")
-	releaseIndex := strings.Index(body, "router.LedgerRepo.PostSweepRelease(ctx, job, *txModel, txHash)")
-	if successIndex == -1 || releaseIndex == -1 {
-		t.Fatalf("processSweepJobs missing success/release calls")
-	}
-	if successIndex > releaseIndex {
-		t.Fatal("processSweepJobs must mark the sweep job succeeded before posting ledger release")
+	finalizer := extractMainSweepFunctionBody(t, string(sourceBytes), "finalizeSweepTransfers")
+	verify := strings.Index(finalizer, "outboundTerminalTransaction(")
+	apply := strings.Index(finalizer, ".FinalizeSweep(")
+	if verify < 0 || apply < verify {
+		t.Fatal("sweep release must follow verified network finality")
 	}
 }
 
@@ -424,37 +422,41 @@ func TestSweepFailureBroadcastUncertainClassifiesPostBroadcastErrors(t *testing.
 	}
 }
 
+func TestSweepAmountUsesOnlyThisDeposit(t *testing.T) {
+	for _, tc := range []struct {
+		id   constants.ChainID
+		raw  string
+		fee  int64
+		want string
+	}{
+		{constants.Ethereum, "1000000000000000000", 42000, "999999999999958000"},
+		{constants.Solana, "5100", 5000, "100"},
+		{constants.TRON, "1200000", 100000, "1100000"},
+		{constants.TRONTestnet, "70000", 0, "70000"},
+		{constants.Bitcoin, "1000", 454, "546"},
+		{constants.Bitcoin, "1000", 455, ""},
+		{constants.Ethereum, "5", 0, ""},
+		{constants.Solana, "50", 50, ""},
+		{constants.Ethereum, "100", -1, ""},
+	} {
+		got, err := sweepNetAmount(tc.id, tc.raw, big.NewInt(tc.fee))
+		if got != tc.want || (err == nil) != (tc.want != "") {
+			t.Fatalf("net amount for %+v: %s %v", tc, got, err)
+		}
+	}
+}
+
 func extractMainSweepFunctionBody(t *testing.T, source, functionName string) string {
 	t.Helper()
-	start := strings.Index(source, "func ")
-	for start != -1 {
-		remaining := source[start:]
-		open := strings.Index(remaining, "{")
-		if open == -1 {
-			t.Fatalf("function %s has no opening brace", functionName)
+	set := token.NewFileSet()
+	file, err := parser.ParseFile(set, "main.go", source, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, decl := range file.Decls {
+		if f, ok := decl.(*ast.FuncDecl); ok && f.Name.Name == functionName && f.Body != nil {
+			return source[set.Position(f.Body.Pos()).Offset:set.Position(f.Body.End()).Offset]
 		}
-		signature := remaining[:open]
-		if strings.Contains(signature, " "+functionName+"(") {
-			index := start + open
-			depth := 0
-			for i := index; i < len(source); i++ {
-				switch source[i] {
-				case '{':
-					depth++
-				case '}':
-					depth--
-					if depth == 0 {
-						return source[index : i+1]
-					}
-				}
-			}
-			t.Fatalf("function %s has no closing brace", functionName)
-		}
-		next := strings.Index(remaining[5:], "func ")
-		if next == -1 {
-			break
-		}
-		start += 5 + next
 	}
 	t.Fatalf("function %s not found", functionName)
 	return ""

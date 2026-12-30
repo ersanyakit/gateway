@@ -18,6 +18,12 @@ Token sweeps that need native gas use linked parent state on `sweep_jobs`:
 - When prefund attempts hit the limit, `operator_action` becomes `review_gas_funding`.
 - Funding and the later sweep remain under the same wallet/chain claim policy, so the same wallet cannot be funded and swept by competing workers.
 
+## Broadcast and confirmation
+
+Native sweeps use the deposit's gross amount less a network fee estimate. The transfer is limited to that deposit even when the wallet has received additional installments. The ledger hold covers the gross principal. The outbound record stores the net amount used for verification. The operator must fund reserve liquidity for fees and reconcile any difference between estimated and actual costs.
+
+After broadcast, `processing` with a nonempty `sweep_tx_hash` means the job is waiting for network confirmation. The worker checks that transaction directly. It does not rebroadcast or release funds during the wait. A matching confirmed transfer commits the success event, outbound finalization and hold release together. A confirmed failure keeps the hold and opens a reconciliation case. Check the existing hash and resolve the case before recovering funds.
+
 ## Operator Recovery
 
 Broadcast-uncertain jobs must not retry blindly. They move to dead-letter with `operator_action=reconcile_broadcast` and a scoped reconciliation job. The operator must inspect chain outcome and then choose one recovery action:
