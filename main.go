@@ -695,6 +695,7 @@ func processDepositFacts(ctx context.Context) {
 		return
 	}
 	if summary.FactsProcessed > 0 || summary.Finalized > 0 || summary.PaymentsSettled > 0 {
+		router.PaymentHub.NotifyMerchants()
 		log.Printf(
 			"Deposit facts processed=%d created=%d matched=%d unmatched=%d finalized=%d transactions=%d payments=%d\n",
 			summary.FactsProcessed,
@@ -1308,6 +1309,7 @@ func publishPaymentUpdate(session *models.PaymentSession) {
 		return
 	}
 	coreApplication.CORE.Router.PaymentHub.Broadcast(session.SessionToken, paymentRealtimeBroadcastEvent(session))
+	coreApplication.CORE.Router.PaymentHub.NotifyMerchant(session.MerchantID)
 }
 
 func paymentRealtimeBroadcastEvent(session *models.PaymentSession) realtime.PaymentEvent {
@@ -1686,6 +1688,7 @@ func startSessionExpiryWorker(ctx context.Context) {
 			if err != nil {
 				log.Println("Session expiry sweep error:", err)
 			} else if n > 0 {
+				coreApplication.CORE.Router.PaymentHub.NotifyMerchants()
 				log.Printf("Expired %d payment sessions\n", n)
 			}
 		}

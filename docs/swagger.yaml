@@ -3356,6 +3356,33 @@ paths:
       summary: Get checkout QR code
       tags:
       - Payments
+  /checkout/{token}/qr.svg:
+    get:
+      description: Returns a vector QR code containing the payment URI or deposit address, with an empty centre for the asset logo.
+      parameters:
+      - description: Payment session token
+        in: path
+        name: token
+        required: true
+        type: string
+      produces:
+      - image/svg+xml
+      responses:
+        "200":
+          description: SVG QR code
+          schema:
+            type: file
+        "404":
+          description: Not found
+          schema:
+            type: string
+        "500":
+          description: QR generation failed
+          schema:
+            type: string
+      summary: Get checkout QR code as SVG
+      tags:
+      - Payments
   /checkout/{token}/return/success:
     get:
       description: Redirects a paid checkout session to the merchant success URL or

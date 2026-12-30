@@ -109,11 +109,9 @@
           <div class="crypto-payment-qr-pane">
             <section class="crypto-qr-wrap">
               <div class="crypto-qr-outer">
-                <img src="{{.QRCodeURL}}" alt="Payment QR">
+                <img src="{{.QRCodeURL}}" width="272" height="272" alt="{{if .IsEnglish}}Payment QR code{{else}}Ödeme QR kodu{{end}}">
                 {{if .SelectedAssetLogoURL}}
-                  <span class="crypto-qr-logo" style="background:#fff;padding:4px;">
-                    <img src="{{.SelectedAssetLogoURL}}" alt="{{.Session.SelectedSymbol}}" style="width:26px;height:26px;object-fit:contain;">
-                  </span>
+                  <span class="crypto-qr-logo"><img src="{{.SelectedAssetLogoURL}}" alt="{{.Session.SelectedSymbol}}"></span>
                 {{else}}
                   <span class="crypto-qr-logo">{{.Session.SelectedSymbol}}</span>
                 {{end}}

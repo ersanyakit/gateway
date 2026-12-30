@@ -807,14 +807,14 @@ func TestMerchantActivityDefaultsToBlockchainDepositsFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := string(dashboard)
-	depositTab := strings.Index(html, `data-products-tab="deposits">Blockchain deposits`)
-	paymentTab := strings.Index(html, `data-products-tab="payments">Ödeme aktiviteleri`)
-	auditTab := strings.Index(html, `data-products-tab="audit">Audit logger`)
+	depositTab := strings.Index(html, `data-products-tab="deposits">Gelen transferler`)
+	paymentTab := strings.Index(html, `data-products-tab="payments">Ödemeler`)
+	auditTab := strings.Index(html, `data-products-tab="audit">Hesap hareketleri`)
 	if depositTab < 0 || paymentTab < 0 || auditTab < 0 {
 		t.Fatal("activity tabs must include deposits, payments and audit")
 	}
 	if !(depositTab < paymentTab && paymentTab < auditTab) {
-		t.Fatal("activity tabs must order Blockchain deposits before payments and audit")
+		t.Fatal("activity tabs must order Gelen transferler before payments and audit")
 	}
 	if strings.Contains(html, `aria-selected="{{if or (eq .ActivityTab "") (eq .ActivityTab "audit")}}true`) {
 		t.Fatal("audit tab must not be selected for empty activity tab")
@@ -1448,14 +1448,14 @@ func TestMerchantTransactionsPanelUsesServerPaginationAndCompactColumns(t *testi
 
 	html := string(dashboard)
 	for _, token := range []string{
-		"Blockchain",
-		"Asset",
-		"Amount",
-		"Customer",
-		"Webhook",
-		"Status",
-		"Action",
-		`{{.TransactionPage.From}}–{{.TransactionPage.To}} / {{.TransactionPage.Total}} tx`,
+		">Ağ <",
+		">Varlık <",
+		">Tutar <",
+		">Müşteri <",
+		">Webhook <",
+		">Durum <",
+		"<th>İşlem</th>",
+		`{{.TransactionPage.From}}–{{.TransactionPage.To}} / {{.TransactionPage.Total}} işlem`,
 		`{{range .TransactionPage.PageURLs}}`,
 		`colspan="7"`,
 	} {
@@ -1492,24 +1492,24 @@ func TestMerchantActivityPanelUsesServerPaginationInsteadOfClientDatatables(t *t
 
 	html := string(dashboard)
 	for _, token := range []string{
-		`{{.AuditPage.From}}–{{.AuditPage.To}} / {{.AuditPage.Total}} audit`,
-		`{{.ActivityPaymentPage.From}}–{{.ActivityPaymentPage.To}} / {{.ActivityPaymentPage.Total}} session`,
-		`{{.ActivityDepositPage.From}}–{{.ActivityDepositPage.To}} / {{.ActivityDepositPage.Total}} deposit`,
+		`{{.AuditPage.From}}–{{.AuditPage.To}} / {{.AuditPage.Total}} hareket`,
+		`{{.ActivityPaymentPage.From}}–{{.ActivityPaymentPage.To}} / {{.ActivityPaymentPage.Total}} ödeme`,
+		`{{.ActivityDepositPage.From}}–{{.ActivityDepositPage.To}} / {{.ActivityDepositPage.Total}} transfer`,
 		`{{range .AuditPage.PageURLs}}`,
 		`{{range .ActivityPaymentPage.PageURLs}}`,
 		`{{range .ActivityDepositPage.PageURLs}}`,
 		"Yeni kayıtlar önce",
-		"Yeni depositler önce",
-		"<th>Blockchain</th>",
+		"Yeni transferler önce",
+		"<th>Ağ</th>",
 		`colspan="7"`,
 		`?status=underpaid`,
 		`?status=overpaid`,
 		`?status=partial_paid`,
-		"Status copy: awaiting_payment",
+		`?status=awaiting_payment`,
 		`<span class="merchant-status-pill {{.StatusClass}}" title="{{.Status}}">{{.StatusLabel}}</span>`,
 		"<th>Webhook</th>",
-		"<th>Status</th>",
-		"<th>Request</th>",
+		"<th>Durum</th>",
+		"<th>İstek</th>",
 	} {
 		if !strings.Contains(html, token) {
 			t.Fatalf("merchant activity template missing server pagination token %q", token)
@@ -1578,12 +1578,13 @@ func TestMerchantDashboardPanelsUseSharedHeaders(t *testing.T) {
 	}
 	for _, title := range []string{
 		"Biriken varlıklar",
-		"Network kasaları",
-		"Users &amp; Wallets",
-		"Transaction yeniden işleme",
-		"Activity",
-		"Transactions",
-		"Integrations",
+		"Hazine",
+		"Ağ kasaları",
+		"Kullanıcılar ve cüzdanlar",
+		"İşlemi yeniden işle",
+		"Aktivite",
+		"İşlemler",
+		"Entegrasyonlar",
 		"Çekim talepleri",
 		"Ağ görünürlüğü",
 	} {
@@ -2754,7 +2755,7 @@ func TestDealerDonationPaymentLinkCreateAndUpdateContracts(t *testing.T) {
 		`data-required-when-fixed="true"`,
 		`data-product-edit-form`,
 		`data-edit-product="{{.ID}}"`,
-		`Donation / serbest tutar`,
+		`Serbest tutar`,
 	} {
 		if !strings.Contains(dashboardHTML, token) {
 			t.Fatalf("merchant dashboard missing payment link UI token %q", token)

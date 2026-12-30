@@ -166,6 +166,93 @@ function initMerchantFastNavigation() {
     }
     navigate(url, null, false);
   });
+
+  // Payment changes arrive as a bare signal; the current view is then fetched
+  // again and only the parts that differ are touched.
+  var liveTimer = 0;
+  var liveBusy = false;
+  var livePending = false;
+  var liveLast = 0;
+
+  function scheduleLiveRefresh() {
+    livePending = true;
+    cache.clear();
+    if (liveTimer || liveBusy || document.hidden) return;
+    liveTimer = window.setTimeout(refreshLiveRegions, Math.max(100, liveLast + 1000 - Date.now()));
+  }
+
+  function refreshLiveRegions() {
+    liveTimer = 0;
+    if (document.hidden) return;
+    livePending = false;
+    liveLast = Date.now();
+    if (!document.querySelector('[data-merchant-live]')) return;
+    liveBusy = true;
+    var sequence = navigationSequence;
+    loadRoute(new URL(window.location.href)).then(function (html) {
+      if (sequence !== navigationSequence) {
+        livePending = true;
+        return;
+      }
+      var incoming = new DOMParser().parseFromString(html, 'text/html').querySelectorAll('[data-merchant-live]');
+      var current = document.querySelectorAll('[data-merchant-live]');
+      if (incoming.length !== current.length) return;
+      current.forEach(function (region, index) {
+        patchLiveChildren(region, incoming[index]);
+        if (region.tagName === 'TBODY') enhanceAdminGridRows(region.parentNode, Array.from(region.rows), false);
+      });
+    }).catch(function () {}).finally(function () {
+      liveBusy = false;
+      if (livePending) scheduleLiveRefresh();
+    });
+  }
+
+  function connectLive(attempt) {
+    var opened = false;
+    var socket = new WebSocket((window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host + '/merchant/live');
+    socket.addEventListener('open', function () {
+      opened = true;
+      if (attempt) scheduleLiveRefresh();
+    });
+    socket.addEventListener('message', function (event) {
+      if (JSON.parse(event.data).event === 'payments.changed') scheduleLiveRefresh();
+    });
+    socket.addEventListener('close', function () {
+      var next = opened ? 1 : attempt + 1;
+      window.setTimeout(connectLive, Math.min(30000, 1000 * Math.pow(2, next)), next);
+    });
+  }
+
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && livePending) scheduleLiveRefresh();
+  });
+  if ('WebSocket' in window) connectLive(0);
+}
+
+// Makes current's children match incoming's while keeping every node that did
+// not change, so images, scroll position and focus stay where they are.
+function patchLiveChildren(current, incoming) {
+  var from = Array.from(current.childNodes);
+  var to = Array.from(incoming.childNodes);
+  to.forEach(function (next, index) {
+    var node = from[index];
+    if (!node) {
+      current.appendChild(next);
+    } else if (node.nodeName !== next.nodeName) {
+      node.replaceWith(next);
+    } else if (node.nodeType !== Node.ELEMENT_NODE) {
+      if (node.nodeValue !== next.nodeValue) node.nodeValue = next.nodeValue;
+    } else if (!node.isEqualNode(next)) {
+      Array.from(node.attributes).forEach(function (attribute) {
+        if (!next.hasAttribute(attribute.name)) node.removeAttribute(attribute.name);
+      });
+      Array.from(next.attributes).forEach(function (attribute) {
+        if (node.getAttribute(attribute.name) !== attribute.value) node.setAttribute(attribute.name, attribute.value);
+      });
+      patchLiveChildren(node, next);
+    }
+  });
+  from.slice(to.length).forEach(function (node) { node.remove(); });
 }
 
 function handleTestWebhookClick(event) {

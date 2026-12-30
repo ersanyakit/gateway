@@ -286,6 +286,7 @@ func NewRouter(db *gorm.DB) *Router {
 		Blockchains:                 r.blockchains,
 		TxRescanService:             func() *txrescan.Service { return r.TxRescanService },
 		Notifier:                    webhooksvc.NewNotifier(),
+		PaymentHub:                  r.PaymentHub,
 		PriceOracle:                 priceOracle,
 	}
 	registerMerchantPortal := func(prefix string) {
@@ -294,6 +295,7 @@ func NewRouter(db *gorm.DB) *Router {
 		r.fiber.Get(prefix+"/register", handlers.HandleDealerRegister())
 		r.fiber.Post(prefix+"/register", handlers.HandleDealerRegisterSubmit(dealerDeps))
 		r.fiber.Get(prefix, handlers.HandleDealerDashboard(dealerDeps))
+		r.fiber.Get(prefix+"/live", handlers.HandleDealerLive(dealerDeps))
 		r.fiber.Get(prefix+"/dashboard", handlers.HandleDealerDashboard(dealerDeps))
 		r.fiber.Get(prefix+"/dashboard/:section/:subsection", handlers.HandleDealerDashboard(dealerDeps))
 		r.fiber.Get(prefix+"/dashboard/:section", handlers.HandleDealerDashboard(dealerDeps))
@@ -388,6 +390,7 @@ func NewRouter(db *gorm.DB) *Router {
 	r.fiber.Get("/checkout/:token/pay", middleware.RateLimitCheckout(), handlers.HandleCheckoutPay(paymentDeps))
 	r.fiber.Get("/checkout/:token/ws", handlers.HandleCheckoutSocket(paymentDeps))
 	r.fiber.Get("/checkout/:token/qr.png", handlers.HandleCheckoutQRCode(paymentDeps))
+	r.fiber.Get("/checkout/:token/qr.svg", handlers.HandleCheckoutQRCodeSVG(paymentDeps))
 	r.fiber.Get("/checkout/:token/status.json", handlers.HandleCheckoutStatus(paymentDeps))
 	r.fiber.Get("/checkout/:token/cancel", checkoutPostOnly)
 	r.fiber.Post("/checkout/:token/cancel", checkoutSameOrigin, middleware.RateLimitCheckout(), handlers.HandleCheckoutCancel(paymentDeps))

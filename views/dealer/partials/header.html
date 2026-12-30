@@ -14,43 +14,17 @@
 </header>
 {{else if and .HasSession (ne .Active "home")}}
 <header class="admin-titlebar merchant-titlebar" role="banner">
-  <a class="admin-titlebar-brand" href="{{.DashboardURL}}" aria-label="Gateway Merchant Console ana sayfası">
-    <span class="admin-titlebar-mark" aria-hidden="true">G</span>
-    <span class="merchant-brand-copy">
-      <span class="admin-titlebar-name">Gateway</span>
-      <span class="merchant-brand-kicker">Merchant Console</span>
-    </span>
+  <a class="merchant-titlebar-brand" href="{{.DashboardURL}}" aria-label="Gateway işletme paneli">
+    <img src="/assets/illustrations/gateway.avif" width="600" height="200" alt="Gateway">
   </a>
-  <div class="admin-titlebar-command merchant-titlebar-context" aria-label="Aktif merchant çalışma alanı">
-    <span class="merchant-context-label">Çalışma alanı</span>
-    <strong class="merchant-context-value">
-      {{if or (eq .ActivePanel "") (eq .ActivePanel "overview")}}Genel Bakış
-      {{else if eq .ActivePanel "treasury"}}Hazine
-      {{else if eq .ActivePanel "activity"}}Aktivite
-      {{else if eq .ActivePanel "transactions"}}İşlemler
-      {{else if eq .ActivePanel "users"}}Kullanıcılar
-      {{else if or (eq .ActivePanel "products") (eq .ActivePanel "domains")}}Entegrasyonlar
-      {{else if eq .ActivePanel "withdrawals"}}Çekimler
-      {{else if eq .ActivePanel "rescan"}}Yeniden İşleme
-      {{else if eq .ActivePanel "settings"}}Ayarlar
-      {{else}}{{.ActivePanel}}{{end}}
-    </strong>
-    <span class="merchant-live-badge">
-      <span class="merchant-live-dot" aria-hidden="true"></span>
-      Canlı
-    </span>
-  </div>
-  <nav class="admin-titlebar-actions" aria-label="Merchant hesabı ve yardım bağlantıları">
-    <a class="admin-titlebar-link" href="/swagger/index.html">API Docs</a>
+  <nav class="admin-titlebar-actions" aria-label="Hesap ve yardım">
+    <a class="admin-titlebar-link" href="/swagger/index.html">API belgeleri</a>
     {{if .MerchantEmail}}
     <span class="merchant-titlebar-account">
-      <span class="merchant-user-avatar" aria-hidden="true">M</span>
+      <span class="merchant-user-avatar" aria-hidden="true">{{printf "%.1s" (or .MerchantName .MerchantEmail)}}</span>
       <span class="merchant-account-copy">
+        {{if .MerchantName}}<strong>{{.MerchantName}}</strong>{{end}}
         <span class="merchant-account-label">{{.MerchantEmail}}</span>
-        <span class="merchant-secure-note">
-          <span class="merchant-status-dot" aria-hidden="true"></span>
-          Güvenli oturum
-        </span>
       </span>
     </span>
     {{end}}

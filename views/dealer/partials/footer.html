@@ -5,14 +5,6 @@
   <span>{{.MerchantEmail}}</span>
 </footer>
 {{else if and .HasSession (ne .Active "home")}}
-<footer class="admin-statusbar merchant-statusbar" aria-label="Merchant çalışma alanı durumu">
-  <span class="merchant-secure-note">
-    <span class="merchant-status-dot" aria-hidden="true"></span>
-    Güvenli çalışma alanı
-  </span>
-  <span>Gateway Merchant Console</span>
-  <span>Oturum etkin</span>
-</footer>
 {{else if eq .Active "home"}}
 {{$lang := or .Language "tr"}}
 {{$tr := eq $lang "tr"}}

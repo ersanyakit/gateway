@@ -291,25 +291,53 @@ span.crypto-token-icon, .crypto-network-dot {
 .crypto-warning, .crypto-result-state-pill, .crypto-success-circle { color: #885000; background: #fff8e9; }
 .crypto-bouncing-dots { display: flex; gap: 4px; margin-left: auto; }
 .crypto-bouncing-dots i { height: 5px; width: 5px; border-radius: 50%; background: var(--color-accent); }
+.crypto-bouncing-dots[hidden] { display: none; }
+.crypto-bouncing-dots i { animation: crypto-dot 1.2s ease-in-out infinite; }
+.crypto-bouncing-dots i:nth-child(2) { animation-delay: .15s; }
+.crypto-bouncing-dots i:nth-child(3) { animation-delay: .3s; }
+/* While a transfer is awaited, the signal icon listens: rings spread and its arcs light up. */
+.crypto-status-orb { position: relative; }
+.crypto-status-box:has(.crypto-bouncing-dots:not([hidden])) .crypto-status-orb::before,
+.crypto-status-box:has(.crypto-bouncing-dots:not([hidden])) .crypto-status-orb::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+  animation: crypto-ring 2.4s ease-out infinite;
+}
+.crypto-status-box:has(.crypto-bouncing-dots:not([hidden])) .crypto-status-orb::after { animation-delay: 1.2s; }
+.crypto-status-box:has(.crypto-bouncing-dots:not([hidden])) .crypto-status-orb path { animation: crypto-signal 2.4s ease-in-out infinite; }
+.crypto-status-orb path:nth-child(3) { animation-delay: .2s !important; }
+.crypto-status-orb path:nth-child(1) { animation-delay: .4s !important; }
+.crypto-status-orb path:nth-child(2) { animation-delay: .6s !important; }
+@keyframes crypto-dot { 0%, 60%, 100% { transform: none; opacity: .45; } 30% { transform: translateY(-6px); opacity: 1; } }
+@keyframes crypto-ring { from { transform: scale(1); opacity: .55; } to { transform: scale(1.75); opacity: 0; } }
+@keyframes crypto-signal { 0%, 70%, 100% { opacity: .3; } 25%, 45% { opacity: 1; } }
 .crypto-progress-bar { height: 4px; background: var(--color-surface-strong); border-radius: 8px; overflow: hidden; }
 .crypto-progress-bar span { display: block; height: 100%; transition: width 1s linear; }
 .crypto-payment-pane { gap: 14px; }
 .crypto-payment-pane:not(:has(> :not([hidden]))) { display: none; }
 .crypto-payment-board, .crypto-payment-detail-pane { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
 .crypto-qr-wrap { display: grid; justify-items: center; gap: 6px; }
-.crypto-qr-outer { width: min(216px, 100%); position: relative; }
-.crypto-qr-outer > img { width: 100%; aspect-ratio: 1; object-fit: contain; }
+.crypto-qr-outer { width: min(272px, 100%); position: relative; }
+.crypto-qr-outer > img { display: block; width: 100%; height: auto; aspect-ratio: 1; }
+/* Sits on the 7.4 module pad that the QR code leaves free in its centre. */
 .crypto-qr-logo {
   position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  max-width: 18%;
-  background: white;
-  border-radius: 50%;
+  inset: 0;
+  margin: auto;
+  display: grid;
+  place-items: center;
+  width: 11%;
+  height: 11%;
   color: var(--color-accent-text);
-  font-size: 11px;
+  font-size: 10px;
+  font-weight: 600;
 }
+.crypto-qr-logo img { width: 100%; height: 100%; object-fit: contain; }
 .crypto-net-pill {
   display: inline-flex;
   align-items: center;

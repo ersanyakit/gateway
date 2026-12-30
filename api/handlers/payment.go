@@ -372,6 +372,7 @@ func handlePaymentCreate(deps PaymentHandlerDeps, mode paymentCreateMode) fiber.
 			log.Printf("payment creation failed stage=%q error_type=%T", failure, err)
 			return paymentCreateError(c, mode, fiber.StatusInternalServerError, failure)
 		}
+		deps.PaymentHub.NotifyMerchant(session.MerchantID)
 		return c.Status(fiber.StatusCreated).JSON(response)
 	}
 }
@@ -1062,6 +1063,7 @@ func HandleCheckoutSelectAsset(deps PaymentHandlerDeps) fiber.Handler {
 		if err != nil {
 			return renderCheckoutWithError(c, deps, session, "Could not select this asset.")
 		}
+		deps.PaymentHub.NotifyMerchant(updatedSession.MerchantID)
 
 		return c.Redirect().To(checkoutLocalizedURL(updatedSession.SessionToken, "/pay", lang, ""))
 	}
@@ -1109,6 +1111,7 @@ func HandleCheckoutChangeAsset(deps PaymentHandlerDeps) fiber.Handler {
 		if err != nil {
 			return renderPaymentError(c, fiber.StatusInternalServerError, "Could not change this checkout asset.")
 		}
+		deps.PaymentHub.NotifyMerchant(updatedSession.MerchantID)
 		return c.Redirect().To(checkoutLocalizedURL(updatedSession.SessionToken, "", lang, ""))
 	}
 }
@@ -1176,7 +1179,7 @@ func HandleCheckoutPay(deps PaymentHandlerDeps) fiber.Handler {
 			statusTitle = checkoutState.TitleEN
 			statusBody = checkoutState.BodyEN
 		}
-		qrURL := "/checkout/" + session.SessionToken + "/qr.png"
+		qrURL := "/checkout/" + session.SessionToken + "/qr.svg"
 		productName, productDesc, productLogo := lookupCheckoutProduct(c.Context(), deps, session.ProductID)
 		selectedLogoURL := ""
 		if deps.AssetRegistry != nil {
@@ -1254,6 +1257,38 @@ func HandleCheckoutSocket(deps PaymentHandlerDeps) fiber.Handler {
 // @Failure 500 {string} string "QR generation failed"
 // @Router /checkout/{token}/qr.png [get]
 func HandleCheckoutQRCode(deps PaymentHandlerDeps) fiber.Handler {
+	return handleCheckoutQRCode(deps, func(c fiber.Ctx, payload string) error {
+		png, err := qrcode.Encode(payload, qrcode.Medium, 300)
+		if err != nil {
+			return c.SendStatus(fiber.StatusInternalServerError)
+		}
+		c.Set("Content-Type", "image/png")
+		return c.Send(png)
+	})
+}
+
+// HandleCheckoutQRCodeSVG returns the branded QR code shown on the payment page.
+// @Summary Get checkout QR code as SVG
+// @Description Returns a vector QR code containing the payment URI or deposit address, with an empty centre for the asset logo.
+// @Tags Payments
+// @Produce image/svg+xml
+// @Param token path string true "Payment session token"
+// @Success 200 {file} binary "SVG QR code"
+// @Failure 404 {string} string "Not found"
+// @Failure 500 {string} string "QR generation failed"
+// @Router /checkout/{token}/qr.svg [get]
+func HandleCheckoutQRCodeSVG(deps PaymentHandlerDeps) fiber.Handler {
+	return handleCheckoutQRCode(deps, func(c fiber.Ctx, payload string) error {
+		svg, err := checkoutQRCodeSVG(payload)
+		if err != nil {
+			return c.SendStatus(fiber.StatusInternalServerError)
+		}
+		c.Set("Content-Type", "image/svg+xml")
+		return c.SendString(svg)
+	})
+}
+
+func handleCheckoutQRCode(deps PaymentHandlerDeps, send func(fiber.Ctx, string) error) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		session, err := deps.PaymentRepo.FindByToken(c.Context(), c.Params("token"))
 		if err != nil {
@@ -1272,12 +1307,7 @@ func HandleCheckoutQRCode(deps PaymentHandlerDeps) fiber.Handler {
 		if payload == "" {
 			payload = session.DepositAddress
 		}
-		png, err := qrcode.Encode(payload, qrcode.Medium, 300)
-		if err != nil {
-			return c.SendStatus(fiber.StatusInternalServerError)
-		}
-		c.Set("Content-Type", "image/png")
-		return c.Send(png)
+		return send(c, payload)
 	}
 }
 
@@ -2072,6 +2102,7 @@ func markPaymentCanceledOrExpired(ctx context.Context, deps PaymentHandlerDeps, 
 			*session = *updatedSession
 		}
 		if changed {
+			deps.PaymentHub.NotifyMerchant(session.MerchantID)
 			deliverPaymentWebhook(ctx, deps, session)
 		}
 		return nil

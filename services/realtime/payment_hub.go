@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/fasthttp/websocket"
+	"github.com/google/uuid"
 )
 
 type PaymentEvent struct {
@@ -23,6 +24,15 @@ type PaymentEvent struct {
 	Terminal     bool   `json:"terminal"`
 	UpdatedAt    int64  `json:"updated_at"`
 }
+
+// MerchantEvent tells an open merchant panel that its payments changed. It
+// carries no payment data: the panel reloads its own authorized view.
+type MerchantEvent struct {
+	Event     string `json:"event"`
+	UpdatedAt int64  `json:"updated_at"`
+}
+
+const merchantRoomPrefix = "merchant:"
 
 type paymentClient struct {
 	conn *websocket.Conn
@@ -53,15 +63,6 @@ func (h *PaymentHub) Subscribe(token string, conn *websocket.Conn, initial Payme
 		return
 	}
 
-	client := &paymentClient{conn: conn}
-	h.add(token, client)
-	defer h.remove(token, client)
-	defer func() {
-		if err := conn.Close(); err != nil {
-			log.Printf("payment realtime connection close error=%v", err)
-		}
-	}()
-
 	initial.Event = "payment.connected"
 	initial.SessionToken = token
 	if initial.Status == "" {
@@ -76,6 +77,59 @@ func (h *PaymentHub) Subscribe(token string, conn *websocket.Conn, initial Payme
 	if initial.UpdatedAt == 0 {
 		initial.UpdatedAt = time.Now().UnixMilli()
 	}
+	h.serve(token, conn, initial)
+}
+
+// SubscribeMerchant keeps a merchant panel connected until the browser leaves.
+func (h *PaymentHub) SubscribeMerchant(merchantID uuid.UUID, conn *websocket.Conn) {
+	h.serve(merchantRoomPrefix+merchantID.String(), conn, MerchantEvent{Event: "merchant.connected", UpdatedAt: time.Now().UnixMilli()})
+}
+
+// NotifyMerchant announces a payment change to the merchant's open panels. It
+// does not wait for the browsers, so a slow panel cannot delay a payer.
+func (h *PaymentHub) NotifyMerchant(merchantID uuid.UUID) {
+	if h == nil || merchantID == uuid.Nil {
+		return
+	}
+	h.notifyRoom(merchantRoomPrefix + merchantID.String())
+}
+
+// NotifyMerchants announces a change made by a batch worker, which does not
+// report whose payments it touched, to every open panel.
+func (h *PaymentHub) NotifyMerchants() {
+	if h == nil {
+		return
+	}
+	h.mu.RLock()
+	rooms := make([]string, 0, len(h.rooms))
+	for room := range h.rooms {
+		if strings.HasPrefix(room, merchantRoomPrefix) {
+			rooms = append(rooms, room)
+		}
+	}
+	h.mu.RUnlock()
+	for _, room := range rooms {
+		h.notifyRoom(room)
+	}
+}
+
+func (h *PaymentHub) notifyRoom(room string) {
+	event := MerchantEvent{Event: "payments.changed", UpdatedAt: time.Now().UnixMilli()}
+	for _, client := range h.clients(room) {
+		go h.send(room, client, event)
+	}
+}
+
+func (h *PaymentHub) serve(room string, conn *websocket.Conn, initial any) {
+	client := &paymentClient{conn: conn}
+	h.add(room, client)
+	defer h.remove(room, client)
+	defer func() {
+		if err := conn.Close(); err != nil {
+			log.Printf("payment realtime connection close error=%v", err)
+		}
+	}()
+
 	if err := client.write(initial); err != nil {
 		log.Printf("payment realtime initial write error=%v", err)
 		return
@@ -99,14 +153,17 @@ func (h *PaymentHub) Broadcast(token string, event PaymentEvent) {
 		event.UpdatedAt = time.Now().UnixMilli()
 	}
 
-	clients := h.clients(token)
-	for _, client := range clients {
-		if err := client.write(event); err != nil {
-			log.Printf("payment realtime broadcast write error=%v", err)
-			h.remove(token, client)
-			if closeErr := client.conn.Close(); closeErr != nil {
-				log.Printf("payment realtime broadcast connection close error=%v", closeErr)
-			}
+	for _, client := range h.clients(token) {
+		h.send(token, client, event)
+	}
+}
+
+func (h *PaymentHub) send(room string, client *paymentClient, event any) {
+	if err := client.write(event); err != nil {
+		log.Printf("payment realtime broadcast write error=%v", err)
+		h.remove(room, client)
+		if closeErr := client.conn.Close(); closeErr != nil {
+			log.Printf("payment realtime broadcast connection close error=%v", closeErr)
 		}
 	}
 }
@@ -147,7 +204,7 @@ func (h *PaymentHub) clients(token string) []*paymentClient {
 	return clients
 }
 
-func (c *paymentClient) write(event PaymentEvent) error {
+func (c *paymentClient) write(event any) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {

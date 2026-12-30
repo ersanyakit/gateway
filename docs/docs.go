@@ -2551,6 +2551,47 @@ const docTemplate = `{
                 }
             }
         },
+        "/checkout/{token}/qr.svg": {
+            "get": {
+                "description": "Returns a vector QR code containing the payment URI or deposit address, with an empty centre for the asset logo.",
+                "produces": [
+                    "image/svg+xml"
+                ],
+                "tags": [
+                    "Payments"
+                ],
+                "summary": "Get checkout QR code as SVG",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Payment session token",
+                        "name": "token",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "SVG QR code",
+                        "schema": {
+                            "type": "file"
+                        }
+                    },
+                    "404": {
+                        "description": "Not found",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "500": {
+                        "description": "QR generation failed",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
         "/checkout/{token}/return/success": {
             "get": {
                 "description": "Redirects a paid checkout session to the merchant success URL or renders the built-in success page.",

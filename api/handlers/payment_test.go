@@ -741,6 +741,7 @@ func TestSelectedCheckoutGETRejectsDepositBlockedNetwork(t *testing.T) {
 		{name: "checkout", route: "/checkout/:token", path: "/checkout/selected-maintenance-token", handler: HandleCheckout},
 		{name: "payment instructions", route: "/checkout/:token/pay", path: "/checkout/selected-maintenance-token/pay", handler: HandleCheckoutPay},
 		{name: "QR code", route: "/checkout/:token/qr.png", path: "/checkout/selected-maintenance-token/qr.png", handler: HandleCheckoutQRCode},
+		{name: "QR code SVG", route: "/checkout/:token/qr.svg", path: "/checkout/selected-maintenance-token/qr.svg", handler: HandleCheckoutQRCodeSVG},
 		{name: "invoice", route: "/invoice/:token", path: "/invoice/selected-maintenance-token", handler: HandlePaymentInvoice},
 	}
 	for _, tt := range tests {
@@ -803,6 +804,7 @@ func TestPaidCheckoutSurfacesRemainReadableDuringNetworkMaintenance(t *testing.T
 		{name: "checkout", route: "/checkout/:token", path: "/checkout/paid-maintenance-token", handler: HandleCheckout},
 		{name: "payment result", route: "/checkout/:token/return/success", path: "/checkout/paid-maintenance-token/return/success", handler: HandleCheckoutSuccessReturn},
 		{name: "QR code", route: "/checkout/:token/qr.png", path: "/checkout/paid-maintenance-token/qr.png", handler: HandleCheckoutQRCode},
+		{name: "QR code SVG", route: "/checkout/:token/qr.svg", path: "/checkout/paid-maintenance-token/qr.svg", handler: HandleCheckoutQRCodeSVG},
 		{name: "invoice", route: "/invoice/:token", path: "/invoice/paid-maintenance-token", handler: HandlePaymentInvoice},
 	}
 	for _, tt := range tests {

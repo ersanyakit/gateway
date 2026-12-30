@@ -14,6 +14,7 @@ import (
 	"core/repositories"
 	"core/services/networkops"
 	"core/services/pricing"
+	"core/services/realtime"
 	services "core/services/system"
 	"core/services/txrescan"
 	webhooksvc "core/services/webhook"
@@ -42,6 +43,7 @@ import (
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient"
+	"github.com/fasthttp/websocket"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/paginate"
 	"github.com/google/uuid"
@@ -121,6 +123,7 @@ type DealerDeps struct {
 	Blockchains                 *blockchain.ChainFactory
 	TxRescanService             func() *txrescan.Service
 	Notifier                    WebhookNotifier
+	PaymentHub                  *realtime.PaymentHub
 	PriceOracle                 pricing.PriceOracle
 }
 
@@ -1213,6 +1216,24 @@ func HandleDealerRegisterSubmit(deps DealerDeps) fiber.Handler {
 	}
 }
 
+// HandleDealerLive keeps the merchant panel informed about payment changes.
+func HandleDealerLive(deps DealerDeps) fiber.Handler {
+	upgrader := websocket.FastHTTPUpgrader{ReadBufferSize: 1024, WriteBufferSize: 1024}
+	return func(c fiber.Ctx) error {
+		if deps.PaymentHub == nil {
+			return c.SendStatus(fiber.StatusServiceUnavailable)
+		}
+		merchant, ok := requireDealerMerchant(c, deps.MerchantService)
+		if !ok {
+			return c.SendStatus(fiber.StatusUnauthorized)
+		}
+		merchantID := merchant.ID
+		return upgrader.Upgrade(c.RequestCtx(), func(conn *websocket.Conn) {
+			deps.PaymentHub.SubscribeMerchant(merchantID, conn)
+		})
+	}
+}
+
 // HandleDealerDashboard renders the authenticated merchant portal.
 // @Summary Show merchant dashboard
 // @Description Renders the authenticated merchant portal with merchant info, domain creation form, and current domains.
@@ -1522,6 +1543,7 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 				data.Error = "Ödeme özeti yüklenemedi. Sayfayı yenileyin."
 			} else {
 				overview.setBalances(dealerTreasuryBalanceGroups(data.Balances, deps.AssetRegistry))
+				overview.Networks, _ = dealerSettingsNetworkViews(true, merchant.HiddenChains)
 				data.Overview = overview
 			}
 		}
@@ -1924,6 +1946,7 @@ func HandleDealerInvoiceCreate(deps DealerDeps) fiber.Handler {
 			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "invoice.create", "failed", "payment", orderID, "Ödeme oluşturulamadı.")
 			return redirectWithError(c, merchantDashboardLinksURL, "Ödeme oluşturulamadı.")
 		}
+		deps.PaymentHub.NotifyMerchant(session.MerchantID)
 
 		checkoutURL := baseURL(c) + "/checkout/" + session.SessionToken
 		invoiceURL := baseURL(c) + "/invoice/" + session.SessionToken
@@ -2030,6 +2053,7 @@ func HandlePaymentLink(deps DealerDeps) fiber.Handler {
 			log.Printf("payment link checkout failed product=%s error_type=%T", product.ID, err)
 			return renderPaymentLinkError(c, "Checkout oluşturulamadı.")
 		}
+		deps.PaymentHub.NotifyMerchant(session.MerchantID)
 
 		return c.Redirect().To("/checkout/" + session.SessionToken + "?lang=" + url.QueryEscape(language))
 	}
@@ -4574,6 +4598,7 @@ func handleAdminTestPaymentFailure(c fiber.Ctx, deps DealerDeps, adminEmail stri
 	if session == nil || session.ID == uuid.Nil || session.Status != models.PaymentStatusFailed {
 		return redirectWithError(c, "/admin/test-deposit", "Bu checkout fail testi için uygun değil.")
 	}
+	deps.PaymentHub.NotifyMerchant(session.MerchantID)
 
 	var enqueueErrors []string
 	if enqueuePaymentWebhook {
@@ -7475,6 +7500,7 @@ func deliverAdminPaymentWebhookIfMatched(ctx context.Context, deps DealerDeps, t
 		return false, err
 	}
 	session := matchResult.Session
+	deps.PaymentHub.NotifyMerchant(session.MerchantID)
 	if deps.MoneyEventOutboxRepo != nil {
 		ownedByOutbox, err := deps.MoneyEventOutboxRepo.HasAggregateEvent(ctx, "payment", session.ID.String(), session.WebhookEvent)
 		if err != nil {

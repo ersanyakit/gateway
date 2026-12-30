@@ -79,6 +79,7 @@ func HandleV1PaymentCancel(deps V1APIDeps) fiber.Handler {
 func notifyPaymentCancellation(ctx context.Context, deps PaymentHandlerDeps, s *models.PaymentSession) {
 	if deps.PaymentHub != nil {
 		deps.PaymentHub.Broadcast(s.SessionToken, checkoutRealtimeEvent(*s, time.Now()))
+		deps.PaymentHub.NotifyMerchant(s.MerchantID)
 	}
 	deliverPaymentWebhook(ctx, deps, s)
 }

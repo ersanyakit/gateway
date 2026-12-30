@@ -44,3 +44,35 @@ func TestMerchantOverviewShowsOnlyFundedBalances(t *testing.T) {
 		t.Fatalf("balances = %+v, more = %d", view.Balances, view.MoreBalances)
 	}
 }
+
+func TestMerchantOverviewComparesWithPreviousPeriod(t *testing.T) {
+	now := time.Date(2026, 3, 10, 15, 0, 0, 0, time.UTC)
+	start := merchantOverviewStart(now)
+	paid := func(amount string, at time.Time) models.PaymentSession {
+		return models.PaymentSession{Amount: amount, Currency: "USD", LinkType: "fixed", PaidAt: &at}
+	}
+	view := merchantOverviewFrom([]models.PaymentSession{
+		paid("150", now),
+		paid("200", start.Add(-time.Hour)),
+		paid("900", start.AddDate(0, 0, -merchantOverviewDays).Add(-time.Second)),
+	}, now)
+	if view.SettledCount != 1 || view.Volume[0].Amount != "150.00" || view.Trend != "%25" || view.TrendUp {
+		t.Fatalf("overview = %+v", view)
+	}
+	if first := merchantOverviewFrom([]models.PaymentSession{paid("150", now)}, now); first.Trend != "" {
+		t.Fatalf("trend without earlier volume = %q", first.Trend)
+	}
+}
+
+func TestMerchantOverviewStatusBreakdown(t *testing.T) {
+	view := &DealerOverviewView{OpenCount: 2, MismatchCount: 1}
+	view.setStatuses(map[string]int64{models.PaymentStatusPaid: 6, models.PaymentStatusExpired: 1})
+	if len(view.Statuses) != 4 || view.Statuses[0].Percent != 60 || view.Statuses[1].Percent != 20 || view.Statuses[3].Count != 1 {
+		t.Fatalf("statuses = %+v", view.Statuses)
+	}
+	empty := &DealerOverviewView{}
+	empty.setStatuses(nil)
+	if empty.Statuses != nil {
+		t.Fatalf("empty statuses = %+v", empty.Statuses)
+	}
+}
