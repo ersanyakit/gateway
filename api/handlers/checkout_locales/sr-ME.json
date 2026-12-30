@@ -120,5 +120,8 @@
     "linkPriceTitle": "Kurs nije dostupan",
     "unsupportedX402": "x402 ne podržava izabranu kriptoimovinu.",
     "cancelError": "Ovo plaćanje nije moguće otkazati."
+  },
+  "networkForms": {
+    "few": "mreže"
   }
 }

@@ -3,7 +3,7 @@
   "flag": "vn",
   "text": {
     "secure": "Thanh toán an toàn",
-    "changeLanguage": "Đổi ngôn ngữ, ngôn ngữ hiện tại là tiếng Việt",
+    "changeLanguage": "Đổi ngôn ngữ, ngôn ngữ hiện tại là Tiếng Việt",
     "language": "Ngôn ngữ thanh toán",
     "chooseLanguage": "Chọn ngôn ngữ",
     "close": "Đóng danh sách ngôn ngữ",
@@ -118,6 +118,7 @@
     "linkWalletError": "Không thể chuẩn bị ví thanh toán.",
     "linkCheckoutError": "Không thể tạo phiên thanh toán.",
     "linkPriceTitle": "Không có thông tin giá",
-    "unsupportedX402": "x402 không hỗ trợ tài sản đã chọn."
+    "unsupportedX402": "x402 không hỗ trợ tài sản đã chọn.",
+    "cancelError": "Không thể hủy lần thanh toán này."
   }
 }

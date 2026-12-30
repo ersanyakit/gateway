@@ -107,3 +107,20 @@ func TestCheckoutLocaleLinksAreRequestLocal(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckoutNetworkLabel(t *testing.T) {
+	for _, tc := range []struct {
+		code  string
+		count int
+		label string
+	}{
+		{"de", 1, "Netzwerk"}, {"de", 2, "Netzwerke"},
+		{"pl", 2, "sieci"}, {"ru", 2, "сети"}, {"ru", 5, "сетей"}, {"ru", 21, "сеть"},
+		{"cs", 3, "sítě"}, {"sl", 2, "omrežji"}, {"sl", 4, "omrežja"},
+		{"zh-HK", 1, "個網絡"}, {"zh-HK", 3, "個網絡"},
+	} {
+		if got := CheckoutMenu(tc.code, "", "").NetworkLabel(tc.count); got != tc.label {
+			t.Errorf("%s, %d: got %q, want %q", tc.code, tc.count, got, tc.label)
+		}
+	}
+}

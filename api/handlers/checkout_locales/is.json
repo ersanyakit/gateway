@@ -51,7 +51,7 @@
     "amount": "Upphæð",
     "expectedAmount": "Áætluð upphæð",
     "confirmed": "Greiðsla staðfest",
-    "redirecting": "Áframsendi á staðfestingarsíðuna.",
+    "redirecting": "Verið er að opna staðfestingarsíðuna.",
     "confirming": "Verið er að staðfesta greiðsluna",
     "confirmingBody": "Færsla hefur greinst og bíður endanlegrar staðfestingar.",
     "waiting": "Beðið eftir greiðslu",

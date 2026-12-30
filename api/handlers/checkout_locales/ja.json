@@ -118,6 +118,7 @@
     "linkWalletError": "支払い用ウォレットを準備できませんでした。",
     "linkCheckoutError": "支払い画面を作成できませんでした。",
     "linkPriceTitle": "価格を取得できません",
-    "unsupportedX402": "x402は選択した資産に対応していません。"
+    "unsupportedX402": "x402は選択した資産に対応していません。",
+    "cancelError": "このお支払いをキャンセルできませんでした。"
   }
 }

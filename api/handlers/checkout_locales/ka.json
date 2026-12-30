@@ -97,7 +97,7 @@
     "successTitle": "გადახდა დასრულებულია",
     "cancelTitle": "გადახდა გაუქმებულია",
     "paymentID": "გადახდის ID",
-    "trackID": "თვალთვალის ID",
+    "trackID": "თრექინგის ID",
     "orderID": "შეკვეთის ID",
     "transaction": "ტრანზაქცია",
     "paymentUnavailable": "გადახდა მიუწვდომელია",

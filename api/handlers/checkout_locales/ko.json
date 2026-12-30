@@ -118,6 +118,7 @@
     "linkWalletError": "결제 지갑을 준비하지 못했습니다.",
     "linkCheckoutError": "결제 화면을 생성하지 못했습니다.",
     "linkPriceTitle": "가격 확인 불가",
-    "unsupportedX402": "x402에서 선택한 자산을 지원하지 않습니다."
+    "unsupportedX402": "x402에서 선택한 자산을 지원하지 않습니다.",
+    "cancelError": "이 결제를 취소할 수 없습니다."
   }
 }

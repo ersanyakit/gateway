@@ -120,5 +120,8 @@
     "linkPriceTitle": "Kurss nav pieejams",
     "unsupportedX402": "x402 neatbalsta izvēlēto kriptoaktīvu.",
     "cancelError": "Neizdevās atcelt šo maksājumu."
+  },
+  "networkForms": {
+    "zero": "tīklu"
   }
 }

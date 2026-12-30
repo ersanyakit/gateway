@@ -118,6 +118,7 @@
     "linkWalletError": "无法准备支付钱包。",
     "linkCheckoutError": "无法创建支付页面。",
     "linkPriceTitle": "价格暂不可用",
-    "unsupportedX402": "x402 不支持所选资产。"
+    "unsupportedX402": "x402 不支持所选资产。",
+    "cancelError": "无法取消本次支付。"
   }
 }

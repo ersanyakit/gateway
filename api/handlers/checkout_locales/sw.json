@@ -118,6 +118,7 @@
     "linkWalletError": "Hatukuweza kuandaa pochi ya malipo.",
     "linkCheckoutError": "Hatukuweza kuunda ukurasa wa malipo.",
     "linkPriceTitle": "Bei haipatikani",
-    "unsupportedX402": "x402 haitumii mali iliyochaguliwa."
+    "unsupportedX402": "x402 haitumii mali iliyochaguliwa.",
+    "cancelError": "Haikuwezekana kughairi malipo haya."
   }
 }

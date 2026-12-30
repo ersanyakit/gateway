@@ -112,6 +112,25 @@ func TestV1PaymentLinkProductFromRequestBuildsDonationLink(t *testing.T) {
 	}
 }
 
+func TestV1PaymentLinkLanguages(t *testing.T) {
+	domain := &models.Domain{ID: uuid.New(), MerchantID: uuid.New()}
+	for _, tc := range []struct{ input, want string }{
+		{"pl-PL", "pl"}, {"de-DE", "de"}, {"ru-RU", "ru"}, {"fr-CA", "fr-CA"},
+		{"zh-Hant-HK", "zh-HK"}, {"zh_TW", "zh-TW"}, {"ja-JP", "ja"}, {"ne-NP", "ne"},
+		{"", "tr"}, {"../unsupported", "tr"},
+	} {
+		product, err := v1PaymentLinkProductFromRequest(domain, types.V1PaymentLinkCreateRequest{
+			Name: "Order", Amount: "10.00", Currency: "USD", Language: tc.input,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if product.Language != tc.want {
+			t.Errorf("language %q stored as %q, want %q", tc.input, product.Language, tc.want)
+		}
+	}
+}
+
 func TestNormalizePaymentLinkDefaultAssetResolvesTRONUSDT(t *testing.T) {
 	registry := asset.NewRegistry()
 	registry.Register(asset.NewTRC20(constants.TRON, "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "USDT", "Tether USD", 6))

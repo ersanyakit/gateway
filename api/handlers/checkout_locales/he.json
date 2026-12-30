@@ -118,7 +118,8 @@
     "linkWalletError": "לא ניתן להכין את ארנק התשלום.",
     "linkCheckoutError": "לא ניתן ליצור את דף התשלום.",
     "linkPriceTitle": "המחיר אינו זמין",
-    "unsupportedX402": "הנכס שנבחר אינו נתמך על ידי x402."
+    "unsupportedX402": "הנכס שנבחר אינו נתמך על ידי x402.",
+    "cancelError": "לא ניתן היה לבטל את התשלום הזה."
   },
   "rtl": true
 }

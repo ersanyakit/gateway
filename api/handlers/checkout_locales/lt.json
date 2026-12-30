@@ -120,5 +120,8 @@
     "linkPriceTitle": "Kursas nepasiekiamas",
     "unsupportedX402": "„x402“ nepalaiko pasirinkto kriptoturto.",
     "cancelError": "Nepavyko atšaukti šio mokėjimo."
+  },
+  "networkForms": {
+    "other": "tinklų"
   }
 }

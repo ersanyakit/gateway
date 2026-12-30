@@ -275,6 +275,14 @@
             </select>
           </label>
         </div>
+        {{block "admin-test-checkout-language" .}}
+        <label class="grid gap-1.5">
+          <span class="text-xs font-black uppercase tracking-[0.06em] text-muted">Dil</span>
+          <select class="min-h-10 rounded-2xl border border-line bg-wash px-3 text-sm font-semibold text-ink outline-none focus:border-accent focus:bg-white" name="language">
+            {{range .CheckoutLanguages}}<option value="{{.Code}}">{{.Name}}</option>{{end}}
+          </select>
+        </label>
+        {{end}}
         <button class="inline-flex min-h-9 items-center justify-center rounded-full bg-ink px-4 text-xs font-extrabold text-white hover:opacity-80" type="submit" {{if not .AdminTestDomains}}disabled{{end}}>Oluştur</button>
       </div>
     </form>
@@ -289,12 +297,7 @@
             {{range .AdminTestDomains}}<option value="{{.ID}}">{{.Label}}</option>{{end}}
           </select>
         </label>
-        <label class="grid gap-1.5">
-          <span class="text-xs font-black uppercase tracking-[0.06em] text-muted">Dil</span>
-          <select class="min-h-10 rounded-2xl border border-line bg-wash px-3 text-sm font-semibold text-ink outline-none focus:border-accent focus:bg-white" name="language">
-            {{range .CheckoutLanguages}}<option value="{{.Code}}">{{.Name}}</option>{{end}}
-          </select>
-        </label>
+        {{template "admin-test-checkout-language" .}}
         <button class="inline-flex min-h-9 items-center justify-center rounded-full bg-ink px-4 text-xs font-extrabold text-white hover:opacity-80" type="submit" {{if not .AdminTestDomains}}disabled{{end}}>Oluştur</button>
       </div>
     </form>

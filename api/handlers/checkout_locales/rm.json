@@ -97,7 +97,7 @@
     "successTitle": "Pajament terminà",
     "cancelTitle": "Pajament annullà",
     "paymentID": "ID dal pajament",
-    "trackID": "ID da persecuziun",
+    "trackID": "Code per suandar il pajament",
     "orderID": "Numer d’empustaziun",
     "transaction": "Transacziun",
     "paymentUnavailable": "Pajament betg disponibel",

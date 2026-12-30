@@ -13,7 +13,7 @@
     "setInWallet": "Suidhich san sporan i",
     "order": "Òrdugh",
     "noExpiry": "Gun cheann-là crìochnachaidh",
-    "priceSource": "Tùs a’ phrìs",
+    "priceSource": "Tùs na prìse",
     "notUsed": "Gun chleachdadh",
     "pricing": "Reat Gateway",
     "total": "Iomlan",
@@ -97,7 +97,7 @@
     "successTitle": "Pàigheadh deiseil",
     "cancelTitle": "Chaidh am pàigheadh a chur dheth",
     "paymentID": "ID a’ phàighidh",
-    "trackID": "ID tracadh",
+    "trackID": "ID tracaidh",
     "orderID": "Àireamh an òrduigh",
     "transaction": "Tar-ghnìomh",
     "paymentUnavailable": "Chan eil pàigheadh ri làimh",
@@ -120,5 +120,8 @@
     "linkPriceTitle": "Chan eil a’ phrìs ri làimh",
     "unsupportedX402": "Chan eil x402 a’ cur taic ris a’ mhaoin a thagh thu.",
     "cancelError": "Cha b’ urrainn dhuinn am pàigheadh seo a chur dheth."
+  },
+  "networkForms": {
+    "two": "lìonra"
   }
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
+	"golang.org/x/text/feature/plural"
 	"golang.org/x/text/language"
 )
 
@@ -21,11 +22,13 @@ var checkoutFiles embed.FS
 const defaultCheckoutLanguage = "tr"
 
 type checkoutLocale struct {
-	Code string            `json:"-"`
-	Name string            `json:"name"`
-	Flag string            `json:"flag"`
-	RTL  bool              `json:"rtl"`
-	Text map[string]string `json:"text"`
+	tag          language.Tag
+	Code         string            `json:"-"`
+	Name         string            `json:"name"`
+	Flag         string            `json:"flag"`
+	RTL          bool              `json:"rtl"`
+	Text         map[string]string `json:"text"`
+	NetworkForms map[string]string `json:"networkForms"`
 }
 
 type checkoutLanguageOption struct {
@@ -57,12 +60,16 @@ func loadCheckoutLanguages() (map[string]checkoutLocale, []checkoutLanguageOptio
 			panic(fmt.Errorf("%s: %w", entry.Name(), err))
 		}
 		loc.Code = strings.TrimSuffix(entry.Name(), ".json")
+		loc.tag = language.MustParse(loc.Code)
 		catalog[loc.Code] = loc
 		options = append(options, checkoutLanguageOption{Code: loc.Code, Name: loc.Name, Flag: loc.Flag})
 	}
-	// Keep the original default for newly created merchant products.
+	// Show the default first, then sort by the names the payer sees.
 	sort.SliceStable(options, func(i, j int) bool {
-		return options[i].Code == defaultCheckoutLanguage && options[j].Code != defaultCheckoutLanguage
+		if options[i].Code == defaultCheckoutLanguage || options[j].Code == defaultCheckoutLanguage {
+			return options[i].Code == defaultCheckoutLanguage && options[j].Code != defaultCheckoutLanguage
+		}
+		return options[i].Name < options[j].Name
 	})
 	return catalog, options
 }
@@ -114,6 +121,9 @@ func normalizeLanguage(value string) string {
 }
 
 func checkoutLanguage(c fiber.Ctx) string {
+	if lang, ok := c.Locals(checkoutLangKey{}).(string); ok {
+		return lang
+	}
 	requested := strings.TrimSpace(c.Query("lang"))
 	if requested == "" {
 		requested = c.Cookies("gateway_lang")
@@ -132,8 +142,24 @@ func checkoutLanguage(c fiber.Ctx) string {
 	return lang
 }
 
+type checkoutLangKey struct{}
+
 func setCheckoutLanguage(c fiber.Ctx, lang string) {
+	c.Locals(checkoutLangKey{}, lang)
 	c.Cookie(&fiber.Cookie{Name: "gateway_lang", Value: lang, Path: "/", HTTPOnly: true, SameSite: "Lax", MaxAge: 60 * 60 * 24 * 365})
+}
+
+// Some languages have separate forms for counts like 2, 5 and 21.
+func (v CheckoutLocaleView) NetworkLabel(count int) string {
+	form := plural.Cardinal.MatchPlural(v.tag, count, 0, 0, 0, 0)
+	if form == plural.One {
+		return v.Text["networkOne"]
+	}
+	names := [...]string{plural.Two: "two", plural.Few: "few", plural.Many: "many", plural.Other: "other", plural.Zero: "zero"}
+	if word := v.NetworkForms[names[form]]; word != "" {
+		return word
+	}
+	return v.Text["networkMany"]
 }
 
 func checkoutText(lang, key string) string {

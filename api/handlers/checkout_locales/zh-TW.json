@@ -118,6 +118,7 @@
     "linkWalletError": "無法準備付款錢包。",
     "linkCheckoutError": "無法建立結帳頁面。",
     "linkPriceTitle": "目前無法取得價格",
-    "unsupportedX402": "x402 不支援所選資產。"
+    "unsupportedX402": "x402 不支援所選資產。",
+    "cancelError": "無法取消本次結帳。"
   }
 }

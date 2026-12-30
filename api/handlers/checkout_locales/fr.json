@@ -84,7 +84,7 @@
     "networkOne": "réseau",
     "networkMany": "réseaux",
     "copied": "Copié",
-    "warning": "Envoyez uniquement du {asset} sur le réseau {network}. Tout autre actif envoyé risque d’être définitivement perdu.",
+    "warning": "Envoyez uniquement l’actif {asset} sur le réseau {network}. Tout autre actif envoyé risque d’être définitivement perdu.",
     "paid": "Payé",
     "received": "Paiement bien reçu.",
     "expired": "Expiré",

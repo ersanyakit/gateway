@@ -120,5 +120,8 @@
     "linkPriceTitle": "Kurz nie je dostupný",
     "unsupportedX402": "Protokol x402 vybrané aktívum nepodporuje.",
     "cancelError": "Túto platbu sa nepodarilo zrušiť."
+  },
+  "networkForms": {
+    "few": "siete"
   }
 }

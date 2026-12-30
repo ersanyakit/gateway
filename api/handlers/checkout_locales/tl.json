@@ -118,6 +118,7 @@
     "linkWalletError": "Hindi maihanda ang wallet para sa pagbabayad.",
     "linkCheckoutError": "Hindi magawa ang pahina ng pagbabayad.",
     "linkPriceTitle": "Walang makuhang presyo",
-    "unsupportedX402": "Hindi sinusuportahan ng x402 ang napiling asset."
+    "unsupportedX402": "Hindi sinusuportahan ng x402 ang napiling asset.",
+    "cancelError": "Hindi makansela ang pagbabayad na ito."
   }
 }

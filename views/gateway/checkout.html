@@ -96,7 +96,7 @@
                   <small>{{.Name}}</small>
                 </span>
                 <span class="crypto-token-action">
-                  <span class="crypto-token-count">{{.ChainCount}} {{if eq .ChainCount 1}}{{$.Locale.Text.networkOne}}{{else}}{{$.Locale.Text.networkMany}}{{end}}</span>
+                  <span class="crypto-token-count">{{.ChainCount}} {{$.Locale.NetworkLabel .ChainCount}}</span>
                   <span class="crypto-token-check">✓</span>
                 </span>
               </button>

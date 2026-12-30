@@ -118,6 +118,7 @@
     "linkWalletError": "Boorsada lacag-bixinta lama diyaarin karin.",
     "linkCheckoutError": "Bogga lacag-bixinta lama samayn karin.",
     "linkPriceTitle": "Qiimaha lama heli karo",
-    "unsupportedX402": "x402 ma taageero hantida la doortay."
+    "unsupportedX402": "x402 ma taageero hantida la doortay.",
+    "cancelError": "Lama joojin karin lacag-bixintan."
   }
 }

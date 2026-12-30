@@ -118,6 +118,7 @@
     "linkWalletError": "Dompet pembayaran tidak dapat disediakan.",
     "linkCheckoutError": "Sesi pembayaran tidak dapat diwujudkan.",
     "linkPriceTitle": "Harga tidak tersedia",
-    "unsupportedX402": "x402 tidak menyokong aset yang dipilih."
+    "unsupportedX402": "x402 tidak menyokong aset yang dipilih.",
+    "cancelError": "Pembayaran ini tidak dapat dibatalkan."
   }
 }

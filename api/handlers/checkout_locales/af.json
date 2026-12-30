@@ -118,6 +118,7 @@
     "linkWalletError": "Kon nie die betalingsbeursie voorberei nie.",
     "linkCheckoutError": "Kon nie die betaalblad skep nie.",
     "linkPriceTitle": "Prys nie beskikbaar nie",
-    "unsupportedX402": "x402 ondersteun nie die gekose bate nie."
+    "unsupportedX402": "x402 ondersteun nie die gekose bate nie.",
+    "cancelError": "Hierdie betaling kon nie gekanselleer word nie."
   }
 }

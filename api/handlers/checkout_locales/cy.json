@@ -120,5 +120,8 @@
     "linkPriceTitle": "Pris ddim ar gael",
     "unsupportedX402": "Nid yw x402 yn cefnogi’r ased a ddewiswyd.",
     "cancelError": "Ni ellid canslo’r taliad hwn."
+  },
+  "networkForms": {
+    "two": "rwydwaith"
   }
 }

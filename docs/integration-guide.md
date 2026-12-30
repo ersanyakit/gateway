@@ -251,10 +251,15 @@ POST /api/v1/payment/link/create
 
 The request body is the payment-link product itself. `chain_id`, `symbol`, and optional `token` are an optional default asset. If they are omitted, the hosted checkout presents every available asset; for example, `chain_id=99999998`, `symbol=USDT`, and the TRON USDT token address starts checkout with TRON/USDT selected while still allowing the payer to change asset.
 
+Set `language` to a [bundled checkout language](../api/handlers/checkout_locales/) using its filename without `.json`. A reusable link opens in the product language by default. To override it for a single session, append `?lang=pl` to the payment URL. Changing the display language leaves the original product snapshot unchanged.
+
+Direct checkout URLs use the `lang` query parameter, then the saved `gateway_lang` cookie, then the browser's preferred supported language. The fallback is Turkish (`tr`). Regional tags such as `de-DE` and `fr-FR` resolve to `de` and `fr`. Use `zh` for Simplified Chinese, `zh-TW` for Taiwan and `zh-HK` for Hong Kong. The payer can change the language on the asset picker, payment page and receipt.
+
 ```json
 {
   "name": "Order 1001",
   "description": "Product purchase",
+  "language": "zh-TW",
   "link_type": "fixed",
   "amount": "25.00",
   "currency": "USD",

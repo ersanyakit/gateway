@@ -120,5 +120,8 @@
     "linkPriceTitle": "Curs indisponibil",
     "unsupportedX402": "Protocolul x402 nu acceptă activul selectat.",
     "cancelError": "Nu am putut anula această plată."
+  },
+  "networkForms": {
+    "other": "de rețele"
   }
 }

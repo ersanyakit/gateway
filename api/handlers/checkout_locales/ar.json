@@ -118,7 +118,13 @@
     "linkWalletError": "تعذر إعداد محفظة الدفع.",
     "linkCheckoutError": "تعذر إنشاء صفحة الدفع.",
     "linkPriceTitle": "السعر غير متاح",
-    "unsupportedX402": "لا يدعم x402 الأصل المحدد."
+    "unsupportedX402": "لا يدعم x402 الأصل المحدد.",
+    "cancelError": "تعذّر إلغاء عملية الدفع هذه."
   },
-  "rtl": true
+  "rtl": true,
+  "networkForms": {
+    "two": "شبكتان",
+    "many": "شبكة",
+    "other": "شبكة"
+  }
 }

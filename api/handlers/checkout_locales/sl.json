@@ -120,5 +120,9 @@
     "linkPriceTitle": "Tečaj ni na voljo",
     "unsupportedX402": "Protokol x402 ne podpira izbranega kriptosredstva.",
     "cancelError": "Tega plačila ni bilo mogoče preklicati."
+  },
+  "networkForms": {
+    "two": "omrežji",
+    "few": "omrežja"
   }
 }
