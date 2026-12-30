@@ -23,7 +23,7 @@ func TestCleanToken(t *testing.T) {
 func TestPaymentHubMerchantRooms(t *testing.T) {
 	var none *PaymentHub
 	none.NotifyMerchant(uuid.New())
-	none.NotifyMerchants()
+	none.Broadcast("token", PaymentEvent{})
 
 	hub := NewPaymentHub()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -55,10 +55,10 @@ func TestPaymentHubMerchantRooms(t *testing.T) {
 	expect(a, "merchant.connected")
 	expect(b, "merchant.connected")
 
+	hub.Broadcast(merchantRoomPrefix+first.String(), PaymentEvent{Status: "private"})
 	hub.NotifyMerchant(first)
 	expect(a, "payments.changed")
-	hub.NotifyMerchants()
-	expect(a, "payments.changed")
+	hub.NotifyMerchant(second)
 	expect(b, "payments.changed")
 	_ = b.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
 	if _, extra, err := b.ReadMessage(); err == nil {
@@ -80,5 +80,31 @@ func TestPaymentHubAddRemoveAndClients(t *testing.T) {
 	}
 	if _, ok := hub.rooms["token"]; ok {
 		t.Fatal("empty room should be deleted")
+	}
+}
+
+func TestCheckoutReceivesTerminalPaymentUpdate(t *testing.T) {
+	hub := NewPaymentHub()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err == nil {
+			hub.Subscribe("checkout-one", conn, PaymentEvent{Status: "active", Payable: true})
+		}
+	}))
+	defer server.Close()
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var initial, update PaymentEvent
+	if err := conn.ReadJSON(&initial); err != nil || initial.Event != "payment.connected" || !initial.Payable {
+		t.Fatalf("initial snapshot: %+v, %v", initial, err)
+	}
+	hub.Broadcast("checkout-two", PaymentEvent{Event: "payment.updated", Status: "failed"})
+	hub.Broadcast("checkout-one", PaymentEvent{Event: "payment.updated", Status: "paid", Paid: true, Terminal: true})
+	if err := conn.ReadJSON(&update); err != nil || update.Event != "payment.updated" || update.SessionToken != "checkout-one" || !update.Paid || !update.Terminal || update.Payable {
+		t.Fatalf("terminal event: %+v, %v", update, err)
 	}
 }

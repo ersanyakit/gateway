@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"net/http"
 	"os"
@@ -63,7 +64,18 @@ type Service struct {
 	LedgerRepo          *repositories.LedgerRepo
 	MoneyEventInboxRepo *repositories.MoneyEventInboxRepo
 	Confirmations       depositsvc.ConfirmationRequirementFunc
+	NotifyMerchant      func(uuid.UUID)
+	OnPaymentChanged    func(*models.PaymentSession)
 	client              *http.Client
+}
+
+func (s *Service) notifyChanges(changed map[uuid.UUID]struct{}) {
+	if s == nil || s.NotifyMerchant == nil {
+		return
+	}
+	for id := range changed {
+		s.NotifyMerchant(id)
+	}
 }
 
 type Result struct {
@@ -213,6 +225,8 @@ func (s *Service) ReplayHistoricalRange(ctx context.Context, req HistoricalRange
 		return result, nil
 	}
 
+	changed := make(map[uuid.UUID]struct{})
+	defer s.notifyChanges(changed)
 	for blockNumber := startBlock; blockNumber <= req.To; blockNumber++ {
 		events, err := req.Scanner.ScanBlock(ctx, req.ChainID, blockNumber)
 		if err != nil {
@@ -267,11 +281,11 @@ func (s *Service) ReplayHistoricalRange(ctx context.Context, req HistoricalRange
 					result.UniqueHashes = append(result.UniqueHashes, unique)
 				}
 			}
-			if fact != nil {
-				if _, err := s.processDepositFact(ctx, *fact); err != nil {
-					return result, err
-				}
+			summary, err := s.processDepositFact(ctx, *fact)
+			if err != nil {
+				return result, err
 			}
+			maps.Copy(changed, summary.ChangedMerchants)
 			if err := s.applyTransactionFinality(ctx, candidate); err != nil {
 				return result, err
 			}
@@ -442,6 +456,8 @@ func (s *Service) rescan(ctx context.Context, chainID constants.ChainID, hash st
 	}
 
 	result := &Result{ChainID: chainID, Chain: constants.ChainName(chainID), Hash: hash}
+	changed := make(map[uuid.UUID]struct{})
+	defer s.notifyChanges(changed)
 	for _, candidate := range events {
 		if candidate.Tx == nil {
 			continue
@@ -470,13 +486,12 @@ func (s *Service) rescan(ctx context.Context, chainID constants.ChainID, hash st
 				result.UniqueHashes = append(result.UniqueHashes, unique)
 			}
 		}
-		if fact != nil {
-			summary, err := s.processDepositFact(ctx, *fact)
-			if err != nil {
-				return result, err
-			}
-			result.addDepositSummary(summary)
+		summary, err := s.processDepositFact(ctx, *fact)
+		if err != nil {
+			return result, err
 		}
+		maps.Copy(changed, summary.ChangedMerchants)
+		result.addDepositSummary(summary)
 		if err := s.applyTransactionFinality(ctx, candidate); err != nil {
 			return result, err
 		}
@@ -668,6 +683,7 @@ func (s *Service) depositProcessor() *depositsvc.Service {
 		WalletRepo:          s.WalletRepo,
 		TransactionRepo:     s.TransactionRepo,
 		PaymentRepo:         s.PaymentRepo,
+		OnPaymentChanged:    s.OnPaymentChanged,
 		LedgerRepo:          s.LedgerRepo,
 		MoneyEventInboxRepo: inboxRepo,
 	}, s.Confirmations)
@@ -776,6 +792,10 @@ func candidateSourceAddresses(candidate eventCandidate) []string {
 }
 
 func (s *Service) scanEVM(ctx context.Context, chain blockchain.Chain, hash string) ([]eventCandidate, error) {
+	return s.scanEVMTransaction(ctx, chain, hash, nil)
+}
+
+func (s *Service) scanEVMTransaction(ctx context.Context, chain blockchain.Chain, hash string, outbound *outboundTransfer) ([]eventCandidate, error) {
 	var tx evmTx
 	if err := s.evmRPC(ctx, chain, "eth_getTransactionByHash", []any{hash}, &tx); err != nil {
 		return nil, err
@@ -827,7 +847,7 @@ func (s *Service) scanEVM(ctx context.Context, chain blockchain.Chain, hash stri
 	txIndex := hexToDec(receipt.TransactionIndex)
 	confirmationsRequired := s.confirmationsRequired(chain.ChainID())
 	confirmations := uint(0)
-	if strings.EqualFold(status, models.TransactionStatusConfirmed) {
+	if outbound != nil || strings.EqualFold(status, models.TransactionStatusConfirmed) {
 		parsedBlock, parseErr := strconv.ParseInt(blockNumber, 10, 64)
 		if parseErr != nil || parsedBlock <= 0 {
 			return nil, fmt.Errorf("%w: EVM receipt block number %q is invalid", ErrIncompleteProviderResponse, receipt.BlockNumber)
@@ -855,6 +875,22 @@ func (s *Service) scanEVM(ctx context.Context, chain blockchain.Chain, hash stri
 	value, err := parseHexBigStrict(tx.Value)
 	if err != nil {
 		return nil, fmt.Errorf("%w: EVM transaction value: %v", ErrIncompleteProviderResponse, err)
+	}
+	if outbound != nil {
+		if tx.ChainID == "" {
+			if err := s.evmRPC(ctx, chain, "eth_chainId", []any{}, &tx.ChainID); err != nil {
+				return nil, err
+			}
+		}
+		if err := outbound.checkEVM(tx, value); err != nil {
+			return nil, err
+		}
+		if status == models.TransactionStatusFailed {
+			if len(receipt.Logs) > 0 {
+				return nil, fmt.Errorf("%w: reverted EVM transfer has logs", ErrIncompleteProviderResponse)
+			}
+			return outbound.failure(blockNumber, blockHash, confirmations, confirmationsRequired), nil
+		}
 	}
 
 	eventType := "transaction"
@@ -944,6 +980,10 @@ func (s *Service) scanEVM(ctx context.Context, chain blockchain.Chain, hash stri
 				GasPrice:   optionalHexBigString(receipt.EffectiveGasPrice),
 			},
 		})
+	}
+	// A signed payout is a direct send or a token call, never an internal trace.
+	if outbound != nil {
+		return events, nil
 	}
 	internalEvents, err := s.scanEVMInternalTransfers(ctx, chain, tx, receipt, blockNumber, blockHash, parentHash, status, confirmations, confirmationsRequired, native.GetSymbol(), native.GetDecimals())
 	if err != nil {
@@ -1438,6 +1478,10 @@ func (s *Service) bitcoinGet(ctx context.Context, chain blockchain.Chain, path s
 }
 
 func (s *Service) scanSolana(ctx context.Context, chain blockchain.Chain, hash string) ([]eventCandidate, error) {
+	return s.scanSolanaTransaction(ctx, chain, hash, nil)
+}
+
+func (s *Service) scanSolanaTransaction(ctx context.Context, chain blockchain.Chain, hash string, outbound *outboundTransfer) ([]eventCandidate, error) {
 	var blockTx *solanaBlockTx
 	if err := s.solanaRPC(ctx, chain, "getTransaction", []any{
 		hash,
@@ -1499,6 +1543,14 @@ func (s *Service) scanSolana(ctx context.Context, chain blockchain.Chain, hash s
 	}
 	confirmationsRequired := s.confirmationsRequired(chain.ChainID())
 	confirmations := confirmationsRequired
+	if outbound != nil {
+		if err := outbound.checkSolana(blockTx, parsedKeys); err != nil {
+			return nil, err
+		}
+		if status == models.TransactionStatusFailed {
+			return outbound.failure(blockNumber, blockHash, confirmations, confirmationsRequired), nil
+		}
+	}
 	if status == "failed" {
 		confirmations = 0
 	}
@@ -1790,6 +1842,10 @@ func (s *Service) solanaRPC(ctx context.Context, chain blockchain.Chain, method 
 }
 
 func (s *Service) scanTron(ctx context.Context, chain blockchain.Chain, hash string) ([]eventCandidate, error) {
+	return s.scanTronTransaction(ctx, chain, hash, nil)
+}
+
+func (s *Service) scanTronTransaction(ctx context.Context, chain blockchain.Chain, hash string, outbound *outboundTransfer) ([]eventCandidate, error) {
 	chainID := chain.ChainID()
 	tx, err := s.tronPost(ctx, chain, "/wallet/gettransactionbyid", map[string]string{"value": hash})
 	if err != nil {
@@ -1815,7 +1871,7 @@ func (s *Service) scanTron(ctx context.Context, chain blockchain.Chain, hash str
 	if err := json.Unmarshal(info, &infoObj); err != nil {
 		return nil, fmt.Errorf("decode TRON transaction info: %w", err)
 	}
-	if infoObj.InternalTransactions == nil {
+	if outbound == nil && infoObj.InternalTransactions == nil {
 		return nil, fmt.Errorf("%w: TRON transaction info omitted internal_transactions completeness evidence", ErrIncompleteProviderResponse)
 	}
 	if strings.TrimSpace(txObj.TxID) == "" || !strings.EqualFold(strings.TrimSpace(txObj.TxID), strings.TrimSpace(hash)) {
@@ -1834,32 +1890,36 @@ func (s *Service) scanTron(ctx context.Context, chain blockchain.Chain, hash str
 
 	blockNumber := fmt.Sprintf("%d", infoObj.BlockNumber)
 	blockHash := blockID
-	status := "confirmed"
-	executionOutcomeKnown := false
+	outcomes := []string{infoObj.Receipt.Result, infoObj.Result}
 	for _, result := range txObj.Ret {
-		switch strings.ToUpper(strings.TrimSpace(result.ContractRet)) {
-		case "SUCCESS":
-			executionOutcomeKnown = true
-		case "FAILED", "REVERT", "OUT_OF_ENERGY", "OUT_OF_TIME", "BAD_JUMP_DESTINATION", "OUT_OF_MEMORY", "ILLEGAL_OPERATION", "STACK_TOO_SMALL", "STACK_TOO_LARGE", "JVM_STACK_OVER_FLOW", "UNKNOWN":
-			executionOutcomeKnown = true
-			status = "failed"
-		}
+		outcomes = append(outcomes, result.ContractRet)
 	}
-	for _, result := range []string{infoObj.Receipt.Result, infoObj.Result} {
+	status := ""
+	for _, result := range outcomes {
+		var outcome string
 		switch strings.ToUpper(strings.TrimSpace(result)) {
-		case "SUCCESS":
-			executionOutcomeKnown = true
-		case "FAILED", "REVERT":
-			executionOutcomeKnown = true
-			status = "failed"
+		case "":
+			continue
+		case "SUCCESS", "SUCESS":
+			outcome = models.TransactionStatusConfirmed
+		case "FAILED", "REVERT", "BAD_JUMP_DESTINATION", "OUT_OF_MEMORY", "PRECOMPILED_CONTRACT",
+			"STACK_TOO_SMALL", "STACK_TOO_LARGE", "ILLEGAL_OPERATION", "STACK_OVERFLOW",
+			"OUT_OF_ENERGY", "OUT_OF_TIME", "JVM_STACK_OVER_FLOW":
+			outcome = models.TransactionStatusFailed
+		default:
+			return nil, fmt.Errorf("%w: unknown TRON execution result %q", ErrIncompleteProviderResponse, result)
 		}
+		if status != "" && status != outcome {
+			return nil, fmt.Errorf("%w: contradictory TRON execution results", ErrIncompleteProviderResponse)
+		}
+		status = outcome
 	}
-	if !executionOutcomeKnown {
+	if status == "" {
 		return nil, fmt.Errorf("%w: TRON transaction %s omitted execution outcome", ErrIncompleteProviderResponse, hash)
 	}
 	confirmationsRequired := s.confirmationsRequired(chainID)
 	confirmations := uint(0)
-	if strings.EqualFold(status, "confirmed") {
+	if outbound != nil || strings.EqualFold(status, "confirmed") {
 		latest, err := s.tronLatestBlockNumber(ctx, chain)
 		if err != nil {
 			return nil, fmt.Errorf("load latest TRON block for finality: %w", err)
@@ -1868,6 +1928,14 @@ func (s *Service) scanTron(ctx context.Context, chain blockchain.Chain, hash str
 			return nil, fmt.Errorf("%w: latest TRON block %d is behind transaction block %d", ErrIncompleteProviderResponse, latest, infoObj.BlockNumber)
 		}
 		confirmations = uint(latest - infoObj.BlockNumber + 1)
+	}
+	if outbound != nil {
+		if err := outbound.checkTron(txObj, infoObj, status); err != nil {
+			return nil, err
+		}
+		if status == models.TransactionStatusFailed {
+			return outbound.failure(blockNumber, blockHash, confirmations, confirmationsRequired), nil
+		}
 	}
 	memo := tronRawDataMemo(txObj.RawData.Data)
 	var events []eventCandidate
@@ -1907,6 +1975,9 @@ func (s *Service) scanTron(ctx context.Context, chain blockchain.Chain, hash str
 			From: helpers.StrPtr(tronTopicToAddress(logEntry.Topics[1])), To: helpers.StrPtr(tronTopicToAddress(logEntry.Topics[2])),
 			Amount: helpers.StrPtr(amount.String()), LogIndex: helpers.StrPtr(fmt.Sprintf("log:%d", idx)), Status: helpers.StrPtr(status), Memo: optionalMemoPtr(memo),
 		}})
+	}
+	if outbound != nil {
+		return events, nil
 	}
 	seenInternalHashes := make(map[string]struct{}, len(infoObj.InternalTransactions))
 	for internalIndex, internal := range infoObj.InternalTransactions {
@@ -2759,6 +2830,7 @@ type rpcError struct {
 }
 
 type evmTx struct {
+	ChainID          string `json:"chainId"`
 	Hash             string `json:"hash"`
 	From             string `json:"from"`
 	To               string `json:"to"`
@@ -2939,9 +3011,12 @@ type tronTx struct {
 			Type      string `json:"type"`
 			Parameter struct {
 				Value struct {
-					Amount       int64  `json:"amount"`
-					OwnerAddress string `json:"owner_address"`
-					ToAddress    string `json:"to_address"`
+					Amount          int64  `json:"amount"`
+					OwnerAddress    string `json:"owner_address"`
+					ToAddress       string `json:"to_address"`
+					ContractAddress string `json:"contract_address"`
+					Data            string `json:"data"`
+					CallValue       int64  `json:"call_value"`
 				} `json:"value"`
 			} `json:"parameter"`
 		} `json:"contract"`

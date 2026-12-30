@@ -25,7 +25,7 @@ type PaymentEvent struct {
 	UpdatedAt    int64  `json:"updated_at"`
 }
 
-// MerchantEvent tells an open merchant panel that its payments changed. It
+// MerchantEvent tells an open merchant panel that its data changed. It
 // carries no payment data: the panel reloads its own authorized view.
 type MerchantEvent struct {
 	Event     string `json:"event"`
@@ -35,8 +35,8 @@ type MerchantEvent struct {
 const merchantRoomPrefix = "merchant:"
 
 type paymentClient struct {
-	conn *websocket.Conn
-	mu   sync.Mutex
+	conn    *websocket.Conn
+	updates chan any
 }
 
 type PaymentHub struct {
@@ -85,43 +85,23 @@ func (h *PaymentHub) SubscribeMerchant(merchantID uuid.UUID, conn *websocket.Con
 	h.serve(merchantRoomPrefix+merchantID.String(), conn, MerchantEvent{Event: "merchant.connected", UpdatedAt: time.Now().UnixMilli()})
 }
 
-// NotifyMerchant announces a payment change to the merchant's open panels. It
-// does not wait for the browsers, so a slow panel cannot delay a payer.
+// NotifyMerchant coalesces invalidations for slow browsers. The event name is
+// retained for panels already open when the gateway is upgraded.
 func (h *PaymentHub) NotifyMerchant(merchantID uuid.UUID) {
 	if h == nil || merchantID == uuid.Nil {
 		return
 	}
-	h.notifyRoom(merchantRoomPrefix + merchantID.String())
-}
-
-// NotifyMerchants announces a change made by a batch worker, which does not
-// report whose payments it touched, to every open panel.
-func (h *PaymentHub) NotifyMerchants() {
-	if h == nil {
-		return
-	}
-	h.mu.RLock()
-	rooms := make([]string, 0, len(h.rooms))
-	for room := range h.rooms {
-		if strings.HasPrefix(room, merchantRoomPrefix) {
-			rooms = append(rooms, room)
-		}
-	}
-	h.mu.RUnlock()
-	for _, room := range rooms {
-		h.notifyRoom(room)
-	}
-}
-
-func (h *PaymentHub) notifyRoom(room string) {
 	event := MerchantEvent{Event: "payments.changed", UpdatedAt: time.Now().UnixMilli()}
-	for _, client := range h.clients(room) {
-		go h.send(room, client, event)
+	for _, client := range h.clients(merchantRoomPrefix + merchantID.String()) {
+		select {
+		case client.updates <- event:
+		default:
+		}
 	}
 }
 
 func (h *PaymentHub) serve(room string, conn *websocket.Conn, initial any) {
-	client := &paymentClient{conn: conn}
+	client := &paymentClient{conn: conn, updates: make(chan any, 1)}
 	h.add(room, client)
 	defer h.remove(room, client)
 	defer func() {
@@ -135,7 +115,18 @@ func (h *PaymentHub) serve(room string, conn *websocket.Conn, initial any) {
 		return
 	}
 
+	// One writer per socket keeps snapshots and updates in order. Neither a
+	// blocked socket nor an unresponsive browser can stall the deposit worker.
+	done := make(chan struct{})
+	defer close(done)
+	go client.writeUpdates(done)
+
 	conn.SetReadLimit(1024)
+	extend := func(string) error { return conn.SetReadDeadline(time.Now().Add(75 * time.Second)) }
+	conn.SetPongHandler(extend)
+	if err := extend(""); err != nil {
+		return
+	}
 	for {
 		if _, _, err := conn.ReadMessage(); err != nil {
 			return
@@ -145,7 +136,7 @@ func (h *PaymentHub) serve(room string, conn *websocket.Conn, initial any) {
 
 func (h *PaymentHub) Broadcast(token string, event PaymentEvent) {
 	token = cleanToken(token)
-	if token == "" {
+	if h == nil || token == "" {
 		return
 	}
 	event.SessionToken = token
@@ -154,16 +145,32 @@ func (h *PaymentHub) Broadcast(token string, event PaymentEvent) {
 	}
 
 	for _, client := range h.clients(token) {
-		h.send(token, client, event)
+		select {
+		case client.updates <- event:
+		default:
+			// Never discard a terminal result behind a queued partial payment.
+			// The client reconnects and receives the latest durable state.
+			_ = client.conn.Close()
+		}
 	}
 }
 
-func (h *PaymentHub) send(room string, client *paymentClient, event any) {
-	if err := client.write(event); err != nil {
-		log.Printf("payment realtime broadcast write error=%v", err)
-		h.remove(room, client)
-		if closeErr := client.conn.Close(); closeErr != nil {
-			log.Printf("payment realtime broadcast connection close error=%v", closeErr)
+func (c *paymentClient) writeUpdates(done <-chan struct{}) {
+	ticker := time.NewTicker(25 * time.Second)
+	defer ticker.Stop()
+	for {
+		var err error
+		select {
+		case <-done:
+			return
+		case update := <-c.updates:
+			err = c.write(update)
+		case <-ticker.C:
+			err = c.conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second))
+		}
+		if err != nil {
+			_ = c.conn.Close()
+			return
 		}
 	}
 }
@@ -205,8 +212,6 @@ func (h *PaymentHub) clients(token string) []*paymentClient {
 }
 
 func (c *paymentClient) write(event any) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if err := c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		return err
 	}
@@ -214,5 +219,9 @@ func (c *paymentClient) write(event any) error {
 }
 
 func cleanToken(token string) string {
-	return strings.TrimSpace(token)
+	token = strings.TrimSpace(token)
+	if strings.HasPrefix(token, merchantRoomPrefix) {
+		return ""
+	}
+	return token
 }

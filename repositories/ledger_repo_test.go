@@ -1881,3 +1881,28 @@ func extractLedgerFunctionBody(t *testing.T, source, functionName string) string
 	t.Fatalf("function %s not found", functionName)
 	return ""
 }
+
+func TestMerchantDomainBalancesIsolateAndRecoverMissingProjection(t *testing.T) {
+	db := openRepositoryTestDB(t)
+	if err := db.AutoMigrate(&models.LedgerEntry{}, &models.LedgerBalanceProjection{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, repo := t.Context(), NewLedgerRepo(db)
+	merchant, a, b, foreign := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	for _, tx := range []models.Transaction{
+		ledgerTestTransaction(merchant, a, uuid.New(), uuid.NewString(), "10"),
+		ledgerTestTransaction(merchant, b, uuid.New(), uuid.NewString(), "20"),
+		ledgerTestTransaction(uuid.New(), foreign, uuid.New(), uuid.NewString(), "100"),
+	} {
+		if err := repo.PostStandaloneDepositAvailable(ctx, tx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Where(eq("domain_id", b)).Delete(&models.LedgerBalanceProjection{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	rows, err := repo.MerchantDomainBalances(ctx, merchant, []uuid.UUID{a, b, foreign, uuid.New()})
+	if err != nil || len(rows) != 2 || ledgerRowsByAccount(rows[a])[models.LedgerAccountMerchantAvailable] != "10" || ledgerRowsByAccount(rows[b])[models.LedgerAccountMerchantAvailable] != "20" {
+		t.Fatalf("domain balances=%v, err=%v", rows, err)
+	}
+}

@@ -66,6 +66,7 @@ type DeliveryBoundary struct {
 	Transactions    DeliveryTransactionStore
 	Payments        DeliveryPaymentStore
 	Notifier        DeliveryNotifier
+	NotifyMerchant  func(uuid.UUID)
 	Logger          *slog.Logger
 	DeliveryTimeout time.Duration
 }
@@ -110,6 +111,9 @@ func (b DeliveryBoundary) DeliverOne(ctx context.Context, row models.WebhookDeli
 	}
 	if sourceErr := b.markSourceAttempt(ctx, row, delivered, safeDeliveryErr); sourceErr != nil {
 		b.logSourceProjectionError(ctx, row, sourceErr)
+	}
+	if b.NotifyMerchant != nil {
+		b.NotifyMerchant(row.MerchantID)
 	}
 	b.logAttempt(ctx, row, delivered, deliveryErr)
 	return deliveryErr

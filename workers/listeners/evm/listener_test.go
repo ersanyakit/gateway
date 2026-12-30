@@ -454,7 +454,7 @@ func TestProcessBlockHoldsBeforeDispatchWhenCanonicalObserverFails(t *testing.T)
 }
 
 func TestValidateBlockResponseRejectsIdentityErrors(t *testing.T) {
-	valid := Block{Number: "0x65", Hash: evmTestHash(101), ParentHash: evmTestHash(100)}
+	valid := Block{Number: "0x65", Hash: evmTestHash(101), ParentHash: evmTestHash(100), Transactions: []RawTx{}}
 	cases := []struct {
 		name  string
 		block Block
@@ -464,6 +464,7 @@ func TestValidateBlockResponseRejectsIdentityErrors(t *testing.T) {
 		{name: "malformed hash", block: Block{Number: valid.Number, Hash: "0x1234", ParentHash: valid.ParentHash}},
 		{name: "missing parent", block: Block{Number: valid.Number, Hash: valid.Hash}},
 		{name: "hash equals parent", block: Block{Number: valid.Number, Hash: valid.Hash, ParentHash: valid.Hash}},
+		{name: "missing transactions", block: Block{Number: valid.Number, Hash: valid.Hash, ParentHash: valid.ParentHash}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -643,6 +644,9 @@ func TestValidateReceiptForTransactionRejectsIdentityErrors(t *testing.T) {
 		{name: "wrong transaction", mutate: func(receipt *Receipt) { receipt.TransactionHash = evmTestHash(1002) }},
 		{name: "wrong block number", mutate: func(receipt *Receipt) { receipt.BlockNumber = "0x64" }},
 		{name: "wrong block hash", mutate: func(receipt *Receipt) { receipt.BlockHash = evmTestHash(102) }},
+		{name: "missing logs", mutate: func(receipt *Receipt) { receipt.Logs = nil }},
+		{name: "removed log", mutate: func(receipt *Receipt) { receipt.Logs[0].Removed = true }},
+		{name: "duplicate log index", mutate: func(receipt *Receipt) { receipt.Logs = append(receipt.Logs, receipt.Logs[0]) }},
 		{name: "wrong log transaction", mutate: func(receipt *Receipt) { receipt.Logs[0].TransactionHash = evmTestHash(1002) }},
 		{name: "wrong log block number", mutate: func(receipt *Receipt) { receipt.Logs[0].BlockNumber = "0x64" }},
 		{name: "wrong log block hash", mutate: func(receipt *Receipt) { receipt.Logs[0].BlockHash = evmTestHash(102) }},

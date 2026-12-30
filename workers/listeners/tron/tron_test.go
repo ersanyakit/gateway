@@ -529,6 +529,29 @@ func TestHandleTRC20LogsSkipsZeroAmountTransfer(t *testing.T) {
 	}
 }
 
+func TestRegisteredTRC20RejectsTruncatedTransferLogs(t *testing.T) {
+	token := tronTestAddress(0xaa)
+	registry := asset.NewRegistry()
+	registry.Register(asset.NewDeploymentAsset(
+		asset.AssetDefinition{Symbol: "USDT", Name: "Tether", Decimals: 6},
+		asset.Deployment{ChainID: constants.TRON, Address: tronAddress(token), Decimals: 6, Type: asset.AssetTRC20, Enabled: true},
+	))
+	listener := &RpcListener{chain: chainpkg.NewTronChain(), registry: registry, events: make(chan interface{}, 2)}
+	from, to := tronTopicAddress(tronTestAddress(1)), tronTopicAddress(tronTestAddress(2))
+	for _, entry := range []*pb.TransactionInfo_Log{
+		{Address: token, Topics: [][]byte{transferEventHash, from, to}, Data: []byte{1}},
+		{Address: token, Topics: [][]byte{transferEventHash, from, to[1:]}, Data: make([]byte, 32)},
+	} {
+		info := &pb.TransactionInfo{Log: []*pb.TransactionInfo_Log{entry}}
+		if err := listener.handleTRC20Logs(t.Context(), info, "tx", "block", "parent", "100", "confirmed", ""); err == nil {
+			t.Fatal("truncated transfer log accepted")
+		}
+	}
+	if len(listener.events) != 0 {
+		t.Fatal("truncated transfer produced an event")
+	}
+}
+
 func TestHandleInternalTRXTransfersEmitsNativeValue(t *testing.T) {
 	from := tronTestAddress(0x31)
 	to := tronTestAddress(0x32)
@@ -622,12 +645,46 @@ func TestTronTransactionStatusRequiresExplicitResultAndNeverUpgradesFailure(t *t
 }
 
 func TestTronHTTPInfoFailureParsingIsFailClosed(t *testing.T) {
+	if _, err := (tronHTTPTransactionInfo{BlockNumber: 100}).toProto(); err == nil {
+		t.Fatal("accepted receipt without transaction identity")
+	}
 	failed, err := tronHTTPInfoFailed(nil, "OUT_OF_ENERGY")
 	if err != nil || !failed {
 		t.Fatalf("OUT_OF_ENERGY failed=%v err=%v", failed, err)
 	}
 	if _, err := tronHTTPInfoFailed(json.RawMessage(`{"unexpected":true}`), ""); err == nil {
 		t.Fatal("malformed HTTP execution result was accepted")
+	}
+}
+
+func TestTronNativeTransferRejectsIncompleteContract(t *testing.T) {
+	listener := &RpcListener{chain: chainpkg.NewTronChain(), events: make(chan interface{}, 1)}
+	owner := tronTestAddress(0x01)
+	noParameter := tronNativeTransferTx(t, owner, tronTestAddress(0x02), 1)
+	noParameter.RawData.Contract[0].Parameter = nil
+	for _, tx := range []*pb.Transaction{noParameter, tronNativeTransferTx(t, owner, nil, 1)} {
+		if err := listener.handleNativeTransfers(t.Context(), tx, "tx", "block", "parent", "100", 0, "confirmed", "", asset.NewTRX(constants.TRON)); err == nil {
+			t.Fatal("incomplete transfer was accepted")
+		}
+	}
+	if len(listener.events) != 0 {
+		t.Fatal("incomplete transfer was dispatched")
+	}
+}
+
+func TestTronReceiptFailureOverridesSuccess(t *testing.T) {
+	info := &pb.TransactionInfo{Result: pb.TransactionInfo_SUCESS}
+	if tronReceiptFailed(info) {
+		t.Fatal("native transfer without a TVM result was rejected")
+	}
+	info.Receipt = &pb.ResourceReceipt{Result: pb.Transaction_Result_OUT_OF_ENERGY}
+	if !tronReceiptFailed(info) {
+		t.Fatal("explicit TVM failure was ignored")
+	}
+	info.Receipt.Result = pb.Transaction_Result_SUCCESS
+	info.Result = pb.TransactionInfo_FAILED
+	if !tronReceiptFailed(info) {
+		t.Fatal("explicit transaction failure was ignored")
 	}
 }
 

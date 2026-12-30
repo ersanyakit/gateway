@@ -55,7 +55,9 @@ func (r *DepositRepo) ListPendingFinality(ctx context.Context, limit int) ([]mod
 	err := r.db.WithContext(ctx).
 		Where(ne("wallet_id", nil)).
 		Where(in("status", []string{models.DepositStatusPending, models.DepositStatusConfirming})).
-		Order(asc("created_at")).
+		// Rotate checks across networks. A full batch waiting on a slow
+		// network must not indefinitely block later, already confirmed rows.
+		Order(asc("updated_at")).Order(asc("id")).
 		Limit(limit).
 		Find(&deposits).Error
 	return deposits, err
@@ -361,7 +363,7 @@ func depositMemoStatusFromFact(fact models.ChainFact) string {
 }
 
 func depositTransactionUniqueHash(fact models.ChainFact) string {
-	return fmt.Sprintf("%d-%s-%s", fact.ChainID, normalizeChainFactTransactionHash(fact.ChainID, fact.TxHash), strings.TrimSpace(fact.LogIndex))
+	return fmt.Sprintf("%d-%s-%s", fact.ChainID, normalizeChainFactTransactionHash(fact.ChainID, fact.TxHash), normalizeTransactionLogIndex(&fact.LogIndex))
 }
 
 func firstNonEmptyString(values ...string) string {

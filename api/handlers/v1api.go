@@ -670,6 +670,7 @@ func HandleV1WalletCreate(deps V1APIDeps) fiber.Handler {
 			}
 		}
 
+		deps.PaymentHub.NotifyMerchant(domain.MerchantID)
 		return c.Status(fiber.StatusCreated).JSON(fiber.Map{
 			"result": "ok",
 			"data":   v1WalletResponse(wallet),
@@ -903,6 +904,7 @@ func HandleV1PaymentLinkCreate(deps V1APIDeps) fiber.Handler {
 		if err := deps.ProductRepo.Create(c.Context(), product); err != nil {
 			return v1Err(c, fiber.StatusInternalServerError, "payment link creation failed")
 		}
+		deps.PaymentHub.NotifyMerchant(domain.MerchantID)
 
 		return c.Status(fiber.StatusCreated).JSON(fiber.Map{
 			"result": "ok",
@@ -980,6 +982,7 @@ func HandleV1PaymentStaticAddressCreate(deps V1APIDeps) fiber.Handler {
 			return v1Err(c, fiber.StatusInternalServerError, "deposit address unavailable")
 		}
 
+		deps.PaymentHub.NotifyMerchant(domain.MerchantID)
 		resp, err := v1StaticAddressResponseForScope(wallet, scope, body.Label)
 		if err != nil {
 			return v1Err(c, fiber.StatusInternalServerError, "deposit address unavailable")
@@ -1519,6 +1522,9 @@ func HandleV1PayoutCreate(deps V1APIDeps) fiber.Handler {
 			return v1Err(c, fiber.StatusBadRequest, err.Error())
 		}
 
+		if !validWithdrawalDestination(chain, toAddress) {
+			return v1Err(c, fiber.StatusBadRequest, "invalid destination address for selected chain")
+		}
 		idempotencyKey := v1CreateIdempotencyKey(c)
 		correlationID := v1RequestID(c)
 		if err := validateV1CreateMetadata(idempotencyKey, correlationID); err != nil {
@@ -1597,6 +1603,7 @@ func HandleV1PayoutCreate(deps V1APIDeps) fiber.Handler {
 			}
 			return v1Err(c, status, transferErrorMessage(err, "payout creation failed"))
 		}
+		deps.PaymentHub.NotifyMerchant(req.MerchantID)
 		response := fiber.Map{
 			"result": "ok",
 			"data":   v1PayoutResponse(*req),
@@ -1861,6 +1868,7 @@ func HandleV1RefundCreate(deps V1APIDeps) fiber.Handler {
 			}
 			return v1Err(c, status, transferErrorMessage(err, "refund creation failed"))
 		}
+		deps.PaymentHub.NotifyMerchant(refund.MerchantID)
 		response := fiber.Map{"result": "ok", "data": v1RefundResponse(*refund)}
 		if err := completeV1CreateIdempotencyWithCompleteResource(c.Context(), deps.IdempotencyRepo, idempotencyRecord, "refund", refund.ID, response); err != nil {
 			domainID := refund.DomainID

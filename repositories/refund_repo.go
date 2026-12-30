@@ -577,6 +577,9 @@ func (r *RefundRepo) RecordBroadcast(ctx context.Context, id uuid.UUID, reviewed
 			First(&refund, clause.And(eq("id", id), eq("status", models.RefundStatusProcessing))).Error; err != nil {
 			return err
 		}
+		if refund.TxHash != "" {
+			return checkBroadcastHash(refund.Chain, refund.TxHash, txHash)
+		}
 		result := tx.Model(&models.Refund{}).
 			Where(clause.And(eq("id", id), eq("status", models.RefundStatusProcessing))).
 			Updates(map[string]any{
@@ -636,6 +639,9 @@ func (r *RefundRepo) MarkSucceeded(ctx context.Context, id uuid.UUID, reviewedBy
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&refund, clause.And(eq("id", id), in("status", statuses))).Error; err != nil {
 			return err
 		}
+		if err := checkBroadcastHash(refund.Chain, refund.TxHash, txHash); err != nil {
+			return err
+		}
 		result := tx.Model(&models.Refund{}).
 			Where(clause.And(eq("id", id), in("status", statuses))).
 			Updates(map[string]any{
@@ -677,6 +683,9 @@ func (r *RefundRepo) MarkSucceededWithLedger(ctx context.Context, id uuid.UUID, 
 		var refund models.Refund
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
 			First(&refund, clause.And(eq("id", id), in("status", []string{models.RefundStatusProcessing, models.RefundStatusApproved}))).Error; err != nil {
+			return err
+		}
+		if err := checkBroadcastHash(refund.Chain, refund.TxHash, txHash); err != nil {
 			return err
 		}
 		if err := NewLedgerRepo(tx).PostRefundDebitWithDB(ctx, tx, refund, session, txHash); err != nil {

@@ -461,6 +461,12 @@ func TestWithdrawalRequestRepoRecordBroadcastRequiresTxHashAndStoresTimestamp(t 
 	if err := repo.RecordBroadcast(ctx, request.ID, "admin@example.com", "0xbroadcast"); err != nil {
 		t.Fatalf("record broadcast: %v", err)
 	}
+	if err := repo.RecordBroadcast(ctx, request.ID, "retry", "0xother"); !errors.Is(err, ErrTxHashConflict) {
+		t.Fatalf("conflicting withdrawal broadcast: %v", err)
+	}
+	if err := repo.MarkApproved(ctx, request.ID, "retry", "0xother"); !errors.Is(err, ErrTxHashConflict) {
+		t.Fatalf("conflicting withdrawal finality: %v", err)
+	}
 	var after models.WithdrawalRequest
 	if err := db.WithContext(ctx).First(&after, eq("id", request.ID)).Error; err != nil {
 		t.Fatal(err)

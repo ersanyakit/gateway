@@ -8,6 +8,9 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 
 function initMerchantWorkspace() {
+  document.querySelectorAll('[data-merchant-live], [data-dashboard-modal]').forEach(function (region) {
+    region._serverHTML = region.innerHTML;
+  });
   initPortalJWTProtection();
   initPaymentLinkTypeToggle();
   initNotificationModeToggle();
@@ -56,6 +59,7 @@ function initMerchantFastNavigation() {
     var promise = fetch(key, {
       method: 'GET',
       credentials: 'same-origin',
+      cache: 'no-store',
       headers: {
         'Accept': 'text/html',
         'X-Merchant-Navigation': 'partial',
@@ -86,13 +90,14 @@ function initMerchantFastNavigation() {
 
   function finishPending() {
     document.body.removeAttribute('data-merchant-route-loading');
+    if (livePending) scheduleLiveRefresh();
   }
 
   function renderRoute(url, html, pushHistory) {
     var parsed = new DOMParser().parseFromString(html, 'text/html');
     var incoming = parsed.querySelector('.merchant-workbench');
     var current = document.querySelector('.merchant-workbench');
-    if (!incoming || !current) throw new Error('Merchant workspace bulunamadı.');
+    if (!incoming || !current || incoming.dataset.merchantId !== current.dataset.merchantId) throw new Error('Merchant workspace bulunamadı.');
 
     document.body.classList.remove('merchant-modal-open');
     current.querySelectorAll('.adm-wrap.kewl-grid').forEach(function (grid) {
@@ -167,66 +172,196 @@ function initMerchantFastNavigation() {
     navigate(url, null, false);
   });
 
-  // Payment changes arrive as a bare signal; the current view is then fetched
-  // again and only the parts that differ are touched.
+  // A notification contains no account data. Fetch the authorized view again,
+  // keeping the current query, draft forms, table state and scroll position.
   var liveTimer = 0;
   var liveBusy = false;
   var livePending = false;
   var liveLast = 0;
+  var liveRetry = 0;
 
   function scheduleLiveRefresh() {
     livePending = true;
     cache.clear();
-    if (liveTimer || liveBusy || document.hidden) return;
-    liveTimer = window.setTimeout(refreshLiveRegions, Math.max(100, liveLast + 1000 - Date.now()));
+    if (liveTimer || liveBusy || document.hidden || document.body.hasAttribute('data-merchant-route-loading')) return;
+    liveTimer = window.setTimeout(refreshLiveRegions, Math.max(100, liveRetry, liveLast + 1000 - Date.now()));
   }
 
   function refreshLiveRegions() {
     liveTimer = 0;
-    if (document.hidden) return;
+    if (document.hidden || document.body.hasAttribute('data-merchant-route-loading')) return;
     livePending = false;
     liveLast = Date.now();
     if (!document.querySelector('[data-merchant-live]')) return;
     liveBusy = true;
     var sequence = navigationSequence;
     loadRoute(new URL(window.location.href)).then(function (html) {
-      if (sequence !== navigationSequence) {
+      if (sequence !== navigationSequence || document.hidden) {
         livePending = true;
         return;
       }
-      var incoming = new DOMParser().parseFromString(html, 'text/html').querySelectorAll('[data-merchant-live]');
-      var current = document.querySelectorAll('[data-merchant-live]');
-      if (incoming.length !== current.length) return;
-      current.forEach(function (region, index) {
-        patchLiveChildren(region, incoming[index]);
-        if (region.tagName === 'TBODY') enhanceAdminGridRows(region.parentNode, Array.from(region.rows), false);
-      });
-    }).catch(function () {}).finally(function () {
+      var incoming = new DOMParser().parseFromString(html, 'text/html').querySelector('.merchant-workbench');
+      var current = document.querySelector('.merchant-workbench');
+      if (!incoming || incoming.dataset.merchantId !== current.dataset.merchantId) {
+        // Session expired or the account changed in a different tab.
+        window.location.reload();
+        return;
+      }
+      refreshMerchantWorkspace(current, incoming);
+      liveRetry = 0;
+    }).catch(function () {
+      livePending = true;
+      liveRetry = Math.min(30000, liveRetry * 2 || 1000);
+    }).finally(function () {
       liveBusy = false;
       if (livePending) scheduleLiveRefresh();
     });
   }
 
   function connectLive(attempt) {
-    var opened = false;
-    var socket = new WebSocket((window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host + '/merchant/live');
-    socket.addEventListener('open', function () {
-      opened = true;
-      if (attempt) scheduleLiveRefresh();
-    });
+    var socket;
+    function retry() {
+      window.setTimeout(connectLive, Math.min(30000, 1000 * Math.pow(2, attempt)), attempt + 1);
+    }
+    try {
+      socket = new WebSocket((window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host + '/merchant/live');
+    } catch (error) {
+      retry();
+      return;
+    }
     socket.addEventListener('message', function (event) {
-      if (JSON.parse(event.data).event === 'payments.changed') scheduleLiveRefresh();
+      var payload;
+      try { payload = JSON.parse(event.data); } catch (error) { return; }
+      if (payload.event === 'merchant.connected') attempt = 0;
+      if (payload.event === 'merchant.connected' || payload.event === 'payments.changed') scheduleLiveRefresh();
     });
-    socket.addEventListener('close', function () {
-      var next = opened ? 1 : attempt + 1;
-      window.setTimeout(connectLive, Math.min(30000, 1000 * Math.pow(2, next)), next);
-    });
+    socket.addEventListener('close', retry);
   }
 
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden && livePending) scheduleLiveRefresh();
+    if (!document.hidden) scheduleLiveRefresh();
+  });
+  window.addEventListener('online', scheduleLiveRefresh);
+  window.addEventListener('pageshow', function (event) {
+    if (event.persisted) scheduleLiveRefresh();
   });
   if ('WebSocket' in window) connectLive(0);
+}
+
+function refreshMerchantWorkspace(current, incoming) {
+  var regions = current.querySelectorAll('[data-merchant-live]');
+  var updates = incoming.querySelectorAll('[data-merchant-live]');
+  if (regions.length !== updates.length) return;
+  regions.forEach(function (region, i) {
+    var next = updates[i];
+    var html = next.innerHTML;
+    if (region._serverHTML === html) return;
+    switch (region.dataset.merchantLive) {
+      case 'grid':
+        refreshMerchantTablePanel(region, next);
+        break;
+      case 'settings':
+        if (region.querySelector('[data-settings-dirty]')) return;
+        region.replaceChildren(...next.childNodes);
+        initMerchantChainVisibility();
+        break;
+      case 'domains':
+        // Keep local test results and one-time secrets with their own domain.
+        next.querySelectorAll('[data-domain-id]').forEach(function (card) {
+          var previous = region.querySelector('[data-domain-id="' + card.dataset.domainId + '"]');
+          if (!previous) return;
+          card.querySelector('details').open = previous.querySelector('details').open;
+          card.querySelectorAll('.merchant-secret-result, .merchant-webhook-result').forEach(function (slot) {
+            slot.replaceWith(previous.querySelector('#' + slot.id));
+          });
+        });
+        region.replaceChildren(...next.childNodes);
+        break;
+      default:
+        patchLiveChildren(region, next);
+        if (region.tagName === 'TBODY') enhanceAdminGridRows(region.parentNode, Array.from(region.rows), false);
+    }
+    region._serverHTML = html;
+  });
+
+  var newForms = false;
+  incoming.querySelectorAll('[data-dashboard-modal]').forEach(function (next) {
+    var name = next.dataset.dashboardModal;
+    var modal = current.querySelector('[data-dashboard-modal="' + name + '"]');
+    var html = next.innerHTML;
+    if (modal && modal._serverHTML === html) return;
+    if (modal && modal.querySelector('form') && !name.startsWith('domain-edit-')) {
+      // Update only the options and balance evidence. Never reset an in-progress
+      // amount, destination, invoice, or product wizard.
+      if (name === 'withdrawal') {
+        var balances = modal.querySelector('[data-withdrawal-balances]');
+        patchLiveChildren(balances, next.querySelector('[data-withdrawal-balances]'));
+        modal.querySelector('[type="submit"]').disabled = next.querySelector('[type="submit"]').disabled;
+      }
+      next.querySelectorAll('[data-withdrawal-wallet], [data-withdrawal-asset], select[name="domain_id"]').forEach(function (select) {
+        var field = modal.querySelector(select.hasAttribute('data-withdrawal-asset') ? '[data-withdrawal-asset]' : 'select[name="' + select.name + '"]');
+        var value = field.value;
+        field.disabled = select.disabled;
+        field.required = select.required;
+        field.name = select.name;
+        patchLiveChildren(field, select);
+        field.value = value;
+        if (field.selectedIndex < 0) field.selectedIndex = 0;
+        field.dispatchEvent(new Event('change'));
+      });
+      modal._serverHTML = html;
+      return;
+    }
+    if (modal && modal.dataset.open === 'true') return;
+    next._serverHTML = html;
+    if (modal) modal.replaceWith(next);
+    else current.querySelector('#domain-create').parentNode.appendChild(next);
+    newForms = true;
+  });
+  incoming.querySelectorAll('.merchant-section-actions [data-open-dashboard-modal]').forEach(function (button) {
+    var existing = current.querySelector('[data-open-dashboard-modal="' + button.dataset.openDashboardModal + '"]');
+    if (existing) existing.disabled = button.disabled;
+  });
+  if (newForms) {
+    initNotificationModeToggle();
+    initPaymentLinkTypeToggle();
+    initPaymentLinkWizard();
+    initAdminRichSelects();
+    initMerchantWithdrawalBalance();
+  }
+  attachPortalJWTInputs();
+}
+
+function refreshMerchantTablePanel(region, next) {
+  var table = region.querySelector('table[data-admin-table]');
+  var incoming = next.querySelector('table[data-admin-table]');
+  if (!table || !incoming) {
+    if (table) table.closest('.adm-wrap')._adminGridCleanup?.();
+    region.replaceChildren(...next.childNodes);
+    initAdminDataTables();
+  } else {
+    var count = region.querySelector('.admin-data-count');
+    var newCount = next.querySelector('.admin-data-count');
+    if (newCount.hasAttribute('data-total')) count.dataset.total = newCount.dataset.total;
+    else patchLiveChildren(count, newCount);
+    var badge = region.querySelector('.merchant-toolbar-badge');
+    if (badge) patchLiveChildren(badge, next.querySelector('.merchant-toolbar-badge'));
+    refreshMerchantGrid(table, incoming);
+    var pager = region.querySelector('.merchant-panel-pagination');
+    var nextPager = next.querySelector('.merchant-panel-pagination');
+    if (pager && nextPager) {
+      patchLiveChildren(pager, nextPager);
+    } else if (pager || nextPager) {
+      var wrap = table.closest('.adm-wrap');
+      if (pager) pager.remove();
+      if (nextPager) wrap.after(nextPager);
+      wrap.classList.remove('has-grid-pagination');
+    }
+    var grid = table.closest('.adm-wrap');
+    grid.removeAttribute('data-grid-pagination-ready');
+    enhanceAdminGridPagination(grid, table.id);
+  }
+  if (region.querySelector('[data-edit-product]')) initMerchantProductEditModal();
 }
 
 // Makes current's children match incoming's while keeping every node that did
@@ -301,6 +436,8 @@ function handleTestWebhookClick(event) {
 
 function initNotificationModeToggle() {
   document.querySelectorAll('[data-notification-mode]').forEach(function (select) {
+    if (select._notificationReady) return;
+    select._notificationReady = true;
     var form = select.closest('form') || document;
     var webhookPanel = form.querySelector('[data-notification-webhook]');
     var natsPanel = form.querySelector('[data-notification-nats]');
@@ -449,6 +586,8 @@ function handleGenerateSecretClick(event) {
 
 function initPaymentLinkTypeToggle() {
   document.querySelectorAll('[data-payment-link-type]').forEach(function (select) {
+    if (select._paymentReady) return;
+    select._paymentReady = true;
     var form = select.closest('form') || document;
     var fixedFields = Array.prototype.slice.call(form.querySelectorAll('[data-payment-fixed-fields]'));
     var requiredInputs = Array.prototype.slice.call(form.querySelectorAll('[data-required-when-fixed]'));
@@ -495,8 +634,8 @@ function initMerchantProductEditModal() {
   if (!form) return;
 
   document.querySelectorAll('[data-edit-product]').forEach(function (button) {
-    if (button.getAttribute('data-product-edit-ready') === 'true') return;
-    button.setAttribute('data-product-edit-ready', 'true');
+    if (button._productEditReady) return;
+    button._productEditReady = true;
     button.addEventListener('click', function () {
       var productID = compactText(button.getAttribute('data-edit-product') || '');
       if (!productID) return;
@@ -615,6 +754,7 @@ function initMerchantChainVisibility() {
         announce(chain + ' testnet politikası nedeniyle kilitli. Önce testnet filtresini kapatın.');
         return;
       }
+      form.setAttribute('data-settings-dirty', 'true');
       card.setAttribute('data-chain-explicit-hidden', toHidden ? 'true' : 'false');
       updateCard(card);
       serialize();
@@ -675,6 +815,7 @@ function initMerchantChainVisibility() {
     });
 
     testnetToggle.addEventListener('change', function () {
+      form.setAttribute('data-settings-dirty', 'true');
       cards().forEach(updateCard);
       serialize();
       announce(testnetToggle.checked ? 'Testnet politikası etkinleştirildi.' : 'Testnet politikası kapatıldı.');
@@ -1123,6 +1264,8 @@ function initPanelTree() {
 
 function initMerchantWithdrawalBalance() {
   document.querySelectorAll('[data-withdrawal-form]').forEach(function (form) {
+    if (form._withdrawalReady) return;
+    form._withdrawalReady = true;
     var walletSelect = form.querySelector('[data-withdrawal-wallet]');
     var assetSelect = form.querySelector('[data-withdrawal-asset]');
     var amountInput = form.querySelector('[data-withdrawal-amount]');
@@ -1132,19 +1275,6 @@ function initMerchantWithdrawalBalance() {
     var availableDisplay = form.querySelector('[data-withdrawal-available-display]');
     var maxButton = form.querySelector('[data-withdrawal-max]');
     if (!walletSelect || !assetSelect || !amountInput || !availableDisplay || !maxButton) return;
-
-    var balances = {};
-    Array.prototype.slice.call(form.querySelectorAll('[data-withdrawal-balance]')).forEach(function (node) {
-      var walletID = compactText(node.getAttribute('data-wallet-id') || '');
-      var assetKey = normalizeAssetKey(node.getAttribute('data-asset-key') || '');
-      if (!walletID || !assetKey) return;
-      balances[walletID + '::' + assetKey] = {
-        availableRaw: compactText(node.getAttribute('data-available-raw') || ''),
-        availableInput: compactText(node.getAttribute('data-available-input') || ''),
-        availableDisplay: compactText(node.getAttribute('data-available-display') || ''),
-        symbol: compactText(node.getAttribute('data-symbol') || ''),
-      };
-    });
 
     function selectedOption(select) {
       if (!select || select.selectedIndex < 0) return null;
@@ -1160,15 +1290,10 @@ function initMerchantWithdrawalBalance() {
       if (symbolInput) symbolInput.value = assetOption ? compactText(assetOption.getAttribute('data-symbol') || '') : '';
       if (tokenInput) tokenInput.value = assetOption ? compactText(assetOption.getAttribute('data-token-address') || '') : '';
 
-      var balance = walletID && assetKey ? balances[walletID + '::' + assetKey] : null;
-      if (!balance && assetOption && assetOption.value) {
-        balance = {
-          availableRaw: compactText(assetOption.getAttribute('data-available-raw') || ''),
-          availableInput: compactText(assetOption.getAttribute('data-available-input') || ''),
-          availableDisplay: compactText(assetOption.getAttribute('data-available-display') || ''),
-          symbol: compactText(assetOption.getAttribute('data-symbol') || ''),
-        };
-      }
+      var evidence = Array.from(form.querySelectorAll('[data-withdrawal-balance]')).find(function (node) {
+        return node.dataset.walletId === walletID && normalizeAssetKey(node.dataset.assetKey) === assetKey;
+      });
+      var balance = evidence && evidence.dataset;
       maxButton.disabled = true;
       maxButton.removeAttribute('data-max-amount');
       maxButton.removeAttribute('data-max-raw');
@@ -2140,7 +2265,7 @@ function initAdminDataTables() {
         return !row.hasAttribute('data-admin-table-empty') && !row.hasAttribute('data-admin-table-detail-for');
       });
     var emptyRow = tbody.querySelector('tr[data-admin-table-empty]');
-    var detailRows = {};
+    var detailRows;
     var searchInput = findAdminDataTableControl('data-admin-table-search', tableID);
     var countEl = findAdminDataTableControl('data-admin-table-count', tableID);
     var sortState = {
@@ -2155,16 +2280,24 @@ function initAdminDataTables() {
 
     table.setAttribute('data-admin-table-ready', 'true');
 
-    Array.prototype.slice.call(tbody.querySelectorAll('tr[data-admin-table-detail-for]')).forEach(function (row) {
-      var key = row.getAttribute('data-admin-table-detail-for') || '';
-      if (key) detailRows[key] = row;
-    });
+    function render() {
+      renderAdminDataTable(table, tbody, rows, detailRows, emptyRow, countEl, sortState, searchInput ? searchInput.value : '');
+    }
 
-    rows.forEach(function (row, index) {
-      row.setAttribute('data-admin-table-index', String(index));
-      row.setAttribute('data-admin-row-expanded', 'false');
-      row.setAttribute('data-admin-table-search-value', normalize((row.getAttribute('data-search') || '') + ' ' + row.textContent));
-    });
+    // The existing sort, search and detail handlers must all see the same rows.
+    table._setAdminGridRows = function (nextRows, details) {
+      rows = nextRows;
+      detailRows = Object.create(null);
+      details.forEach(function (row) {
+        detailRows[row.dataset.adminTableDetailFor] = row;
+      });
+      rows.forEach(function (row, index) {
+        row.dataset.adminTableIndex = String(index);
+        if (!row.dataset.adminRowExpanded) row.dataset.adminRowExpanded = 'false';
+        row.dataset.adminTableSearchValue = normalize((row.dataset.search || '') + ' ' + row.textContent);
+      });
+      render();
+    };
 
     Array.prototype.slice.call(table.tHead ? table.tHead.querySelectorAll('th') : []).forEach(function (th, index) {
       var button = th.querySelector('.admin-sort-button[data-admin-sort]');
@@ -2181,7 +2314,7 @@ function initAdminDataTables() {
           direction: nextDirection,
           type: button.getAttribute('data-admin-sort') || 'text',
         };
-        renderAdminDataTable(table, tbody, rows, detailRows, emptyRow, countEl, sortState, searchInput ? searchInput.value : '');
+        render();
       });
     });
 
@@ -2189,14 +2322,57 @@ function initAdminDataTables() {
       handleAdminDataTableToggle(event, detailRows);
     });
 
-    if (searchInput) {
-      searchInput.addEventListener('input', function () {
-        renderAdminDataTable(table, tbody, rows, detailRows, emptyRow, countEl, sortState, searchInput.value);
-      });
-    }
-
-    renderAdminDataTable(table, tbody, rows, detailRows, emptyRow, countEl, sortState, searchInput ? searchInput.value : '');
+    if (searchInput) searchInput.addEventListener('input', render);
+    table._setAdminGridRows(rows, tbody.querySelectorAll('tr[data-admin-table-detail-for]'));
   });
+}
+
+function refreshMerchantGrid(currentTable, incomingTable) {
+  var tbody = currentTable.tBodies[0];
+  var incoming = incomingTable.tBodies[0];
+  var wrap = currentTable.closest('.adm-wrap');
+  var left = wrap && wrap.scrollLeft;
+  var top = wrap && wrap.scrollTop;
+  var focus = currentTable.contains(document.activeElement) && document.activeElement;
+
+  function reconcile(attribute) {
+    var selector = 'tr[' + attribute + ']';
+    var existing = new Map();
+    tbody.querySelectorAll(selector).forEach(function (row) {
+      existing.set(row.getAttribute(attribute), row);
+    });
+    var updated = Array.from(incoming.querySelectorAll(selector), function (next) {
+      var key = next.getAttribute(attribute);
+      var row = existing.get(key);
+      if (!row) return next;
+      existing.delete(key);
+      if (next.hasAttribute('data-search')) row.dataset.search = next.dataset.search;
+      if (row.dataset.adminRowExpanded === 'true') {
+        var toggle = next.querySelector('[data-admin-table-toggle]');
+        if (toggle) {
+          toggle.setAttribute('aria-expanded', 'true');
+          toggle.dataset.expanded = 'true';
+        }
+      }
+      patchLiveChildren(row, next);
+      return row;
+    });
+    existing.forEach(function (row) { row.remove(); });
+    return updated;
+  }
+
+  currentTable.querySelectorAll('thead th.is-grid-numeric').forEach(function (th) {
+    markAdminGridColumnNumeric(incomingTable, th.cellIndex);
+  });
+  var rows = reconcile('data-admin-table-key');
+  var details = reconcile('data-admin-table-detail-for');
+  enhanceAdminGridRows(currentTable, rows, true);
+  currentTable._setAdminGridRows(rows, details);
+  if (focus && focus.isConnected && focus !== document.activeElement) focus.focus({ preventScroll: true });
+  if (wrap) {
+    wrap.scrollLeft = left;
+    wrap.scrollTop = top;
+  }
 }
 
 function renderAdminDataTable(table, tbody, rows, detailRows, emptyRow, countEl, sortState, query) {
@@ -2214,21 +2390,17 @@ function renderAdminDataTable(table, tbody, rows, detailRows, emptyRow, countEl,
     });
   }
 
+  var cursor = tbody.firstElementChild;
+  function place(row) {
+    if (row === cursor) cursor = cursor.nextElementSibling;
+    else tbody.insertBefore(row, cursor);
+  }
+
   sortedRows.forEach(function (row) {
-    if (emptyRow) {
-      tbody.insertBefore(row, emptyRow);
-    } else {
-      tbody.appendChild(row);
-    }
+    place(row);
     var key = row.getAttribute('data-admin-table-key') || '';
     var detailRow = key ? detailRows[key] : null;
-    if (detailRow) {
-      if (emptyRow) {
-        tbody.insertBefore(detailRow, emptyRow);
-      } else {
-        tbody.appendChild(detailRow);
-      }
-    }
+    if (detailRow) place(detailRow);
 
     var searchValue = row.getAttribute('data-admin-table-search-value') || '';
     var hidden = normalizedQuery !== '' && searchValue.indexOf(normalizedQuery) === -1;
@@ -2415,11 +2587,13 @@ function startAdminGridColumnResize(event, table, th) {
 }
 
 function enhanceAdminGridRows(table, rows, isInteractiveTable) {
+  var selected = rows.find(function (row) { return row.dataset.gridSelected === 'true'; }) || rows[0];
   rows.forEach(function (row, index) {
     row.classList.add('kewl-grid-row');
     row.setAttribute('data-grid-row-parity', index % 2 === 0 ? 'odd' : 'even');
     if (!isInteractiveTable) return;
-    row.setAttribute('tabindex', index === 0 ? '0' : '-1');
+    row.setAttribute('tabindex', row === selected ? '0' : '-1');
+    if (row.hasAttribute('data-admin-table-index')) return;
     row.addEventListener('click', function () {
       selectAdminGridRow(table, row);
     });

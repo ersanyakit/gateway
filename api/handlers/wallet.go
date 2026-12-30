@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"core/services/realtime"
 	services "core/services/system"
 	"core/types"
 
@@ -18,7 +19,7 @@ import (
 // @Failure 400 {object} types.ErrorResponse
 // @Failure 500 {object} types.ErrorResponse
 // @Router /merchant.wallet.create [post]
-func HandleWalletCreate(s *services.WalletService) fiber.Handler {
+func HandleWalletCreate(s *services.WalletService, hub *realtime.PaymentHub) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		var params types.WalletParams
 		if err := c.Bind().Body(&params); err != nil {
@@ -44,6 +45,7 @@ func HandleWalletCreate(s *services.WalletService) fiber.Handler {
 			})
 		}
 
+		hub.NotifyMerchant(wallet.MerchantID)
 		return c.Status(fiber.StatusCreated).JSON(wallet)
 	}
 }

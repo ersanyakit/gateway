@@ -1,4 +1,4 @@
-<section class="merchant-workbench grid gap-4">
+<section class="merchant-workbench grid gap-4" data-merchant-id="{{.MerchantID}}">
   <nav class="merchant-dashboard-tabs panel-tree" aria-label="Üye işyeri menüsü">
     {{template "dealer/partials/tree_header" .}}
     <div class="tree-body" id="panel-tree-links">
@@ -16,7 +16,7 @@
             <a class="dash-tab" href="{{.TransactionsURL}}"{{if eq .ActivePanel "transactions"}} aria-current="page"{{end}}>
             <span class="merchant-nav-label">İşlemler</span>
           </a>
-            <a class="dash-tab" href="{{.WithdrawalsURL}}"{{if eq .ActivePanel "withdrawals"}} aria-current="page"{{end}}>
+            <a class="dash-tab" data-merchant-live href="{{.WithdrawalsURL}}"{{if eq .ActivePanel "withdrawals"}} aria-current="page"{{end}}>
             <span class="merchant-nav-label">Çekimler</span>
             {{if gt .WithdrawalCount 0}}<span class="merchant-nav-badge" aria-label="{{.WithdrawalCount}} bekleyen çekim talebi">{{.WithdrawalCount}}</span>{{end}}
           </a>
@@ -213,7 +213,7 @@
       </div>
     </div>
     <div class="merchant-treasury-grid">
-      <section class="merchant-products-panel merchant-treasury-panel">
+      <section class="merchant-products-panel merchant-treasury-panel" data-merchant-live="grid">
         <div class="merchant-section-header">
           <div>
             <h2>Biriken varlıklar</h2>
@@ -290,16 +290,14 @@
                   </div>
                 </td>
               </tr>
-            {{else}}
-              <tr><td colspan="4" class="py-8 text-center text-sm text-muted">Ledger bakiyesi yok. Domain kurup test checkout veya static deposit oluşturduğunda ledger evidence burada görünür.</td></tr>
             {{end}}
-              <tr data-admin-table-empty hidden><td colspan="4" class="py-8 text-center text-sm text-muted">Sonuç bulunamadı.</td></tr>
+              <tr data-admin-table-empty hidden><td colspan="4" class="py-8 text-center text-sm text-muted">{{if .TreasuryGroups}}Sonuç bulunamadı.{{else}}Ledger bakiyesi yok. Domain kurup test checkout veya static deposit oluşturduğunda ledger evidence burada görünür.{{end}}</td></tr>
             </tbody>
           </table>
         </div>
       </section>
 
-      <section class="merchant-products-panel merchant-network-panel">
+      <section class="merchant-products-panel merchant-network-panel" data-merchant-live>
         <div class="merchant-section-header">
           <div>
             <h2>Ağ kasaları</h2>
@@ -344,6 +342,7 @@
         <button class="merchant-action-button is-primary" type="submit">Ara</button>
         {{if .WalletSearch}}<a class="merchant-row-button" href="/merchant/dashboard/users">Temizle</a>{{end}}
       </form>
+      <div data-merchant-live="grid">
       {{if .Wallets}}
       <div class="admin-data-toolbar merchant-wallet-toolbar">
         <span class="admin-data-count">{{.WalletPage.From}}–{{.WalletPage.To}} / {{.WalletPage.Total}} cüzdan</span>
@@ -434,6 +433,7 @@
         <span>Bir kullanıcıya adres tanımlandığında burada görünür.</span>
       </div>
       {{end}}
+      </div>
     </section>
   </section>
   {{end}}
@@ -491,7 +491,7 @@
       {{if eq .ActivityTab "audit"}}
       <div class="merchant-products-view" data-products-panel="audit">
         <div class="admin-data-toolbar merchant-activity-server-toolbar">
-          <span class="admin-data-count">{{.AuditPage.From}}–{{.AuditPage.To}} / {{.AuditPage.Total}} hareket</span>
+          <span class="admin-data-count" data-merchant-live>{{.AuditPage.From}}–{{.AuditPage.To}} / {{.AuditPage.Total}} hareket</span>
           <span class="merchant-activity-order-note">Yeni kayıtlar önce</span>
         </div>
         <div class="adm-wrap rounded-none border-0 merchant-activity-wrap">
@@ -505,7 +505,7 @@
                 <th>Tarih (UTC)</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody data-merchant-live>
               {{range .AuditLogs}}
               <tr class="{{if .IsFailed}}bg-red-50/40{{end}}">
                 <td>
@@ -544,8 +544,8 @@
           </table>
         </div>
         <div class="merchant-panel-pagination">
-          <span>{{.AuditPage.From}}–{{.AuditPage.To}} / {{.AuditPage.Total}} kayıt · sayfa {{.AuditPage.Page}}{{if gt .AuditPage.TotalPages 0}}/{{.AuditPage.TotalPages}}{{else}}/1{{end}}</span>
-          <div class="pg">
+          <span data-merchant-live>{{.AuditPage.From}}–{{.AuditPage.To}} / {{.AuditPage.Total}} kayıt · sayfa {{.AuditPage.Page}}{{if gt .AuditPage.TotalPages 0}}/{{.AuditPage.TotalPages}}{{else}}/1{{end}}</span>
+          <div class="pg" data-merchant-live>
             {{if .AuditPage.HasPrev}}<a href="{{.AuditPage.PrevURL}}">‹ Önceki</a>{{else}}<span class="pg-disabled">‹ Önceki</span>{{end}}
             {{if gt .AuditPage.TotalPages 1}}{{range .AuditPage.PageURLs}}{{if .Active}}<span class="pg-active">{{.Page}}</span>{{else}}<a href="{{.URL}}">{{.Page}}</a>{{end}}{{end}}{{else}}<span class="pg-active">1</span>{{end}}
             {{if .AuditPage.HasNext}}<a href="{{.AuditPage.NextURL}}">Sonraki ›</a>{{else}}<span class="pg-disabled">Sonraki ›</span>{{end}}
@@ -705,7 +705,7 @@
         <p>Cüzdanlarınıza gelen zincir işlemleri ve ödeme eşleşmeleri.</p>
       </div>
     </div>
-    <section class="merchant-products-panel">
+    <section class="merchant-products-panel" data-merchant-live="grid">
       {{if .Activities}}
         <div class="admin-data-toolbar merchant-transaction-toolbar">
           <input class="admin-data-search" type="search" placeholder="Bu sayfada hash, müşteri veya ağ ara" aria-label="Bu sayfadaki işlemlerde ara" autocomplete="off" spellcheck="false" data-admin-table-search="merchant-transactions-table">
@@ -726,7 +726,7 @@
             </thead>
             <tbody>
             {{range .Activities}}
-              <tr data-admin-table-row data-search="{{.Chain}} {{.Symbol}} {{.AmountDisplay}} {{.Hash}} {{.Type}} {{.Status}} {{.ProductID}} {{.UserID}} {{.WebhookStatus}}">
+              <tr data-admin-table-row data-admin-table-key="{{.ID}}" data-search="{{.Chain}} {{.Symbol}} {{.AmountDisplay}} {{.Hash}} {{.Type}} {{.Status}} {{.ProductID}} {{.UserID}} {{.WebhookStatus}}">
                 <td data-sort-value="{{.Chain}} {{.CreatedAt}}">
                   <span class="merchant-activity-cell">
                     <span class="merchant-transaction-chain-line">
@@ -809,18 +809,20 @@
     </div>
     <section class="merchant-products-panel" data-products-workspace>
 
+      <div data-merchant-live>
       {{if not .Domains}}
         <div class="mt-4 rounded-3xl border border-dashed border-line bg-wash px-5 py-6 text-center text-sm font-semibold text-muted">Link oluşturmak için önce domain eklemelisiniz.</div>
       {{end}}
+      </div>
 
       <div class="merchant-products-tabs" role="tablist" aria-label="Entegrasyon görünümleri">
-        <a class="merchant-products-tab" href="{{.DomainsPanelURL}}" role="tab" aria-selected="{{if eq .ProductsTab "domains"}}true{{else}}false{{end}}" data-products-tab="domains">Domainler <span>{{.DomainCount}}</span></a>
-        <a class="merchant-products-tab" href="{{.ProductsPanelURL}}" role="tab" aria-selected="{{if or (eq .ProductsTab "") (eq .ProductsTab "products")}}true{{else}}false{{end}}" data-products-tab="products">Ürünler <span>{{.ProductCount}}</span></a>
-        <a class="merchant-products-tab" href="{{.ProductsLinksURL}}" role="tab" aria-selected="{{if eq .ProductsTab "links"}}true{{else}}false{{end}}" data-products-tab="links">Linkler <span>{{.PaymentCount}}</span></a>
+        <a class="merchant-products-tab" href="{{.DomainsPanelURL}}" role="tab" aria-selected="{{if eq .ProductsTab "domains"}}true{{else}}false{{end}}" data-products-tab="domains">Domainler <span data-merchant-live>{{.DomainCount}}</span></a>
+        <a class="merchant-products-tab" href="{{.ProductsPanelURL}}" role="tab" aria-selected="{{if or (eq .ProductsTab "") (eq .ProductsTab "products")}}true{{else}}false{{end}}" data-products-tab="products">Ürünler <span data-merchant-live>{{.ProductCount}}</span></a>
+        <a class="merchant-products-tab" href="{{.ProductsLinksURL}}" role="tab" aria-selected="{{if eq .ProductsTab "links"}}true{{else}}false{{end}}" data-products-tab="links">Linkler <span data-merchant-live>{{.PaymentCount}}</span></a>
       </div>
 
       {{if or (eq .ProductsTab "") (eq .ProductsTab "products")}}
-      <div class="merchant-products-view" data-products-panel="products">
+      <div class="merchant-products-view" data-products-panel="products" data-merchant-live="grid">
         {{if .Products}}
           <div class="admin-data-toolbar merchant-products-data-toolbar">
             <input class="admin-data-search" type="search" placeholder="Ürün, domain veya tutar ara" aria-label="Payment links ara" autocomplete="off" spellcheck="false" data-admin-table-search="merchant-products-table">
@@ -902,7 +904,7 @@
       {{end}}
 
       {{if eq .ProductsTab "links"}}
-      <div class="merchant-products-view" data-products-panel="links">
+      <div class="merchant-products-view" data-products-panel="links" data-merchant-live="grid">
         {{if .Payments}}
           <div class="admin-data-toolbar merchant-products-data-toolbar">
             <input class="admin-data-search" type="search" placeholder="Sipariş, müşteri veya durum ara" aria-label="Checkout links ara" autocomplete="off" spellcheck="false" data-admin-table-search="merchant-links-table">
@@ -1240,13 +1242,14 @@
     </div>
     <section class="merchant-products-panel merchant-payouts">
 
+      <div data-merchant-live>
       {{if not .WithdrawalWallets}}
         <div class="merchant-panel-note">Kasanız henüz oluşmadı. Domain ekleyip bir kullanıcıya sabit adres tanımladığınızda otomatik açılır.</div>
       {{end}}
 
       {{if .WithdrawalAssets}}
       <div class="payout-balances">
-        <span>Çekilebilir</span>
+        <span>Toplam çekilebilir</span>
         <ul>
           {{range .WithdrawalAssets}}<li title="{{.Label}}"><strong>{{.AvailableDisplay}}</strong> <small>{{.ChainLabel}}</small></li>{{end}}
         </ul>
@@ -1259,6 +1262,8 @@
         {{end}}
       </nav>
 
+      </div>
+      <div data-merchant-live="grid">
       {{if .Withdrawals}}
         <div class="admin-data-toolbar">
           <input class="admin-data-search" type="search" placeholder="Bu sayfada talep, adres, tx veya not ara" aria-label="Bu sayfadaki çekimlerde ara" autocomplete="off" spellcheck="false" data-admin-table-search="merchant-withdrawals-table">
@@ -1339,6 +1344,7 @@
           <span>Oluşturulan talepler onay ve transfer durumuyla burada listelenir.</span>
         </div>
       {{end}}
+      </div>
     </section>
 
     <div class="merchant-modal" data-dashboard-modal="withdrawal" hidden>
@@ -1347,17 +1353,17 @@
         <div class="merchant-modal-head">
           <div>
             <h2 id="withdrawalModalTitle">Çekim talebi oluştur</h2>
-            <p>Kasanızdan dış adrese transfer. Yönetici onayından sonra işlenir.</p>
+            <p>Yalnızca seçtiğiniz kaynağın bakiyesi kullanılır. Transfer yönetici onayından sonra işlenir.</p>
           </div>
           <button class="merchant-modal-close" type="button" data-close-dashboard-modal aria-label="Kapat">×</button>
         </div>
         {{if .WithdrawalWallets}}
         <form class="merchant-modal-form" method="post" action="/merchant/withdrawals" data-withdrawal-form>
-          <label>Kasa
+          <label>Kasa ve bakiye kaynağı
             <select name="wallet_id" required data-withdrawal-wallet>
               <option value="">Seçin</option>
               {{range .WithdrawalWallets}}
-                <option value="{{.ID}}" data-primary="Reserve — {{.Domain}}" data-meta="{{.ShortID}}" data-detail-wallet="{{.ShortID}}" data-detail-domain="{{.Domain}}">Reserve — {{.Domain}}</option>
+                <option value="{{.ID}}" data-primary="{{.Label}}" data-meta="{{.ShortID}}" data-detail-wallet="{{.ShortID}}" data-detail-domain="{{.Domain}}" data-detail-domain-id="{{.DomainID}}">{{.Label}}</option>
               {{end}}
             </select>
           </label>
@@ -1371,14 +1377,10 @@
                   data-chain="{{.Chain}}"
                   data-symbol="{{.Symbol}}"
                   data-token-address="{{.Token}}"
-                  data-available-raw="{{.AvailableRaw}}"
-                  data-available-input="{{.AvailableInput}}"
-                  data-available-display="{{.AvailableDisplay}}"
-                  data-primary="{{.Symbol}} on {{.ChainLabel}}"
-                  data-meta="{{.AvailableDisplay}} kullanılabilir"
+                  data-primary="{{.Symbol}} · {{.ChainLabel}}"
                   data-chip="{{.DisplayToken}}"
-                  data-search="{{.Symbol}} {{.ChainLabel}} {{.Token}} {{.AvailableDisplay}}">
-                  {{.Label}}
+                  data-search="{{.Symbol}} {{.ChainLabel}} {{.Token}}">
+                  {{.Symbol}} · {{.ChainLabel}}
                 </option>
               {{end}}
             </select>
@@ -1395,7 +1397,7 @@
             <span>Kullanılabilir</span>
             <strong data-withdrawal-available-display>Reserve cüzdan ve asset seçin</strong>
           </div>
-          <div hidden>
+          <div hidden data-withdrawal-balances>
             {{range .WithdrawalWallets}}
               {{$walletID := .ID}}
               {{range .Balances}}
@@ -1444,7 +1446,7 @@
         <p>Panelde ve hazinede hangi ağların görüneceğini seçin.</p>
       </div>
     </div>
-    <section class="merchant-products-panel merchant-settings-panel">
+    <section class="merchant-products-panel merchant-settings-panel" data-merchant-live="settings">
       <form class="merchant-settings-form merchant-chain-visibility-form" method="post" action="/merchant/settings" data-chain-visibility-form>
         <div class="merchant-chain-policy-bar">
           <div>
@@ -1535,17 +1537,18 @@
     </div>
     <section id="domain-create" class="merchant-products-panel merchant-domains-panel">
       <div class="merchant-products-tabs merchant-domains-tabs" role="tablist" aria-label="Entegrasyon görünümleri">
-        <a class="merchant-products-tab" href="{{.DomainsPanelURL}}" role="tab" aria-selected="{{if eq .ProductsTab "domains"}}true{{else}}false{{end}}" data-products-tab="domains">Domainler <span>{{.DomainCount}}</span></a>
-        <a class="merchant-products-tab" href="{{.ProductsPanelURL}}" role="tab" aria-selected="{{if or (eq .ProductsTab "") (eq .ProductsTab "products")}}true{{else}}false{{end}}" data-products-tab="products">Ürünler <span>{{.ProductCount}}</span></a>
-        <a class="merchant-products-tab" href="{{.ProductsLinksURL}}" role="tab" aria-selected="{{if eq .ProductsTab "links"}}true{{else}}false{{end}}" data-products-tab="links">Linkler <span>{{.PaymentCount}}</span></a>
+        <a class="merchant-products-tab" href="{{.DomainsPanelURL}}" role="tab" aria-selected="{{if eq .ProductsTab "domains"}}true{{else}}false{{end}}" data-products-tab="domains">Domainler <span data-merchant-live>{{.DomainCount}}</span></a>
+        <a class="merchant-products-tab" href="{{.ProductsPanelURL}}" role="tab" aria-selected="{{if or (eq .ProductsTab "") (eq .ProductsTab "products")}}true{{else}}false{{end}}" data-products-tab="products">Ürünler <span data-merchant-live>{{.ProductCount}}</span></a>
+        <a class="merchant-products-tab" href="{{.ProductsLinksURL}}" role="tab" aria-selected="{{if eq .ProductsTab "links"}}true{{else}}false{{end}}" data-products-tab="links">Linkler <span data-merchant-live>{{.PaymentCount}}</span></a>
       </div>
+      <div data-merchant-live="domains">
       {{if .Domains}}
         <div class="merchant-table-shell merchant-domain-list">
           <div class="merchant-domain-summary merchant-domain-head" aria-hidden="true">
             <span>Domain</span><span>Bildirim kanalı</span><span>API durumu</span><span>İşlemler</span>
           </div>
           {{range .Domains}}
-            <article class="merchant-domain-card">
+            <article class="merchant-domain-card" data-domain-id="{{.ID}}">
               <div class="merchant-domain-summary">
                 <div class="merchant-product-main">
                   <div class="merchant-product-avatar merchant-domain-avatar" aria-hidden="true">
@@ -1656,6 +1659,7 @@
           <span>İlk domain için domain URL, webhook URL ve webhook secret gerekli. Domain oluşturulduğunda API key görünür; API secret raw değeri panelde saklanmaz.</span>
         </div>
       {{end}}
+      </div>
     </section>
 
     <div class="merchant-modal" data-dashboard-modal="domain-create" hidden>

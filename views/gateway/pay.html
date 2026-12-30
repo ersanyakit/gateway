@@ -216,10 +216,17 @@
       });
     }
 
+    var paymentFinished = false;
+    var statusVersion = 0;
+    var statusTimer;
+
     function handlePaymentPayload(data) {
-      if (!data) return false;
+      if (paymentFinished) return true;
+      if (!data || !data.status) return false;
       var isTerminal = data.terminal === true;
       var isPayable = data.payable === true;
+      paymentFinished = isTerminal || data.paid === true;
+      if (paymentFinished) window.clearTimeout(statusTimer);
       setPaymentAvailability(isPayable, isTerminal);
       if (data.paid) {
         setPaymentStatus(
@@ -228,7 +235,8 @@
           "{{if .IsEnglish}}Redirecting to the success page.{{else}}Ödeme sonucuna yönlendiriliyorsunuz.{{end}}",
           true
         );
-        window.location.href = data.success_path || "/checkout/{{.Session.SessionToken}}/return/success";
+        var successPath = data.success_path || "/checkout/{{.Session.SessionToken}}/return/success";
+        window.location.href = successPath + "{{if .IsEnglish}}?lang=en{{end}}";
         return true;
       }
       if (data.status === "confirming") {
@@ -280,6 +288,7 @@
           true
         );
         if (data.result_path) {
+          {{if .IsEnglish}}data.result_path += "?lang=en";{{end}}
           window.location.href = data.result_path;
         }
         return true;
@@ -288,32 +297,34 @@
     }
 
     (function connectPaymentSocket() {
-      if (!("WebSocket" in window)) return;
-      var closedByPage = false;
+      if (paymentFinished || !("WebSocket" in window)) return;
       var wsURL = (window.location.protocol === "https:" ? "wss://" : "ws://") + window.location.host + "/checkout/{{.Session.SessionToken}}/ws";
-      var socket = new WebSocket(wsURL);
-
-      socket.addEventListener("open", function () {
-        setPaymentStatus(
-          "detecting",
-          "{{if .IsEnglish}}Waiting for payment...{{else}}Ödeme bekleniyor...{{end}}",
-          "{{if .IsDonation}}{{if .IsEnglish}}Live connection is active. Send the amount you choose now.{{else}}Canlı bağlantı aktif. Seçtiğiniz tutarı şimdi gönderin.{{end}}{{else}}{{if .IsEnglish}}Live connection is active. Send the exact amount now.{{else}}Canlı bağlantı aktif. Tam tutarı şimdi gönder.{{end}}{{end}}",
-          false
-        );
-      });
+      var socket;
+      try {
+        socket = new WebSocket(wsURL);
+      } catch (error) {
+        window.setTimeout(connectPaymentSocket, 3000);
+        return;
+      }
 
       socket.addEventListener("message", function (event) {
         try {
           var data = JSON.parse(event.data);
+          // Discard polls started before this pushed state. Re-read once after
+          // subscribing to cover a payment committed during the handshake.
+          ++statusVersion;
           if (handlePaymentPayload(data)) {
-            closedByPage = true;
             socket.close();
+          } else if (data.event === "payment.connected") {
+            pollStatus();
+          } else {
+            scheduleStatusPoll();
           }
         } catch (e) {}
       });
 
       socket.addEventListener("close", function () {
-        if (closedByPage) return;
+        if (paymentFinished) return;
         setPaymentStatus(
           "offline",
           "{{if .IsEnglish}}Live connection reconnecting{{else}}Canlı bağlantı yeniden kuruluyor{{end}}",
@@ -324,16 +335,30 @@
       });
     })();
 
+    function scheduleStatusPoll() {
+      window.clearTimeout(statusTimer);
+      if (!paymentFinished) statusTimer = window.setTimeout(pollStatus, 5000);
+    }
+
     async function pollStatus() {
+      if (paymentFinished) return;
+      window.clearTimeout(statusTimer);
+      var version = ++statusVersion;
       try {
         var response = await fetch("/checkout/{{.Session.SessionToken}}/status.json", { cache: "no-store" });
         var data = await response.json();
-        if (handlePaymentPayload(data)) {
-          return;
-        }
+        if (version === statusVersion) handlePaymentPayload(data);
       } catch (e) {}
-      window.setTimeout(pollStatus, 5000);
+      if (version === statusVersion) scheduleStatusPoll();
     }
+
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) pollStatus();
+    });
+    window.addEventListener("online", pollStatus);
+    window.addEventListener("pageshow", function (event) {
+      if (event.persisted) pollStatus();
+    });
     pollStatus();
   </script>
 </body>

@@ -544,6 +544,10 @@ func TestRefundRepoFinalizationSetsTerminalTimestampAndIsIdempotent(t *testing.T
 		t.Fatalf("record refund broadcast: %v", err)
 	}
 
+	if err := repo.MarkSucceededWithLedger(ctx, refund.ID, "admin@example.com", "0xother", session, ledgerRepo); !errors.Is(err, ErrTxHashConflict) {
+		t.Fatalf("refund finalized with conflicting hash: %v", err)
+	}
+	requireLedgerCount(t, db, 0, clause.And(eq("refund_id", refund.ID), eq("entry_type", models.LedgerEntryTypeRefundDebit)))
 	if err := repo.MarkSucceededWithLedger(ctx, refund.ID, "admin@example.com", "0xrefund", session, ledgerRepo); err != nil {
 		t.Fatalf("mark refund succeeded: %v", err)
 	}
@@ -624,11 +628,20 @@ func TestRefundRepoRecordBroadcastRequiresTxHashAndStoresTimestamp(t *testing.T)
 	if err := repo.RecordBroadcast(ctx, refund.ID, "admin@example.com", "0xrefund"); err != nil {
 		t.Fatalf("record broadcast: %v", err)
 	}
+	if err := repo.RecordBroadcast(ctx, refund.ID, "retry", "0xrefund"); err != nil {
+		t.Fatalf("retry same refund broadcast: %v", err)
+	}
+	if err := repo.RecordBroadcast(ctx, refund.ID, "retry", "0xother"); !errors.Is(err, ErrTxHashConflict) {
+		t.Fatalf("conflicting refund broadcast: %v", err)
+	}
+	if err := repo.MarkSucceeded(ctx, refund.ID, "retry", "0xother"); !errors.Is(err, ErrTxHashConflict) {
+		t.Fatalf("conflicting refund finality: %v", err)
+	}
 	var after models.Refund
 	if err := db.WithContext(ctx).First(&after, eq("id", refund.ID)).Error; err != nil {
 		t.Fatal(err)
 	}
-	if after.TxHash != "0xrefund" || after.BroadcastedAt == nil {
+	if after.TxHash != "0xrefund" || after.BroadcastedAt == nil || after.ReviewedBy != "admin@example.com" {
 		t.Fatalf("broadcast metadata not persisted: tx=%q broadcasted_at=%v", after.TxHash, after.BroadcastedAt)
 	}
 	if after.Status != models.RefundStatusProcessing {

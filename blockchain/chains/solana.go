@@ -98,10 +98,16 @@ func (s *SolanaChain) Deposit(ctx context.Context, wallet blockchain.WalletDetai
 }
 
 func (s *SolanaChain) Withdraw(ctx context.Context, wallet blockchain.WalletDetails, amountRaw string, toAddress string) (*blockchain.TransactionResult, error) {
+	if !s.ValidateAddress(toAddress) {
+		return nil, errors.New("invalid solana recipient address")
+	}
 	return s.sendLamports(ctx, wallet, amountRaw, toAddress)
 }
 
 func (s *SolanaChain) WithdrawToken(ctx context.Context, wallet blockchain.WalletDetails, tokenAddr string, amountRaw string, toAddress string) (*blockchain.TransactionResult, error) {
+	if !s.ValidateAddress(toAddress) {
+		return nil, errors.New("invalid solana recipient address")
+	}
 	return s.sendSPL(ctx, wallet, tokenAddr, amountRaw, toAddress)
 }
 

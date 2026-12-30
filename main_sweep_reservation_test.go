@@ -187,7 +187,7 @@ func TestFinalizeProcessingTransfersRequiresFinalityEvidence(t *testing.T) {
 	}
 	body := extractMainSweepFunctionBody(t, string(sourceBytes), "finalizeProcessingTransfers")
 	for _, token := range []string{
-		"outboundTerminalTransaction(ctx, router.TransactionRepo",
+		"outboundTerminalTransaction(ctx, router.TxRescanService",
 		"continue",
 		"models.WithdrawalStatusFinalized",
 		"constants.WebhookEventPayoutFinalizedV1",
@@ -205,11 +205,15 @@ func TestFinalizeProcessingTransfersRequiresFinalityEvidence(t *testing.T) {
 			t.Fatalf("finalizeProcessingTransfers missing finality evidence token %q", token)
 		}
 	}
-	finalityIndex := strings.Index(body, "outboundTerminalTransaction(ctx, router.TransactionRepo")
+	finalityIndex := strings.Index(body, "outboundTerminalTransaction(ctx, router.TxRescanService")
+	refundFinalityIndex := strings.LastIndex(body, "outboundTerminalTransaction(ctx, router.TxRescanService")
 	withdrawalFinalizeIndex := strings.Index(body, "router.WithdrawalRepo.FinalizeProcessingWithLedger")
 	refundFinalizeIndex := strings.Index(body, "router.RefundRepo.MarkSucceededWithLedger")
 	if finalityIndex == -1 || withdrawalFinalizeIndex == -1 || refundFinalizeIndex == -1 {
 		t.Fatal("finalizer is missing finality checks or terminal update calls")
+	}
+	if refundFinalityIndex <= withdrawalFinalizeIndex || refundFinalityIndex > refundFinalizeIndex {
+		t.Fatal("refund finalization must independently verify the outbound transaction before ledger debit")
 	}
 	if finalityIndex > withdrawalFinalizeIndex {
 		t.Fatal("withdrawal finalization must be gated by finality evidence before ledger debit")

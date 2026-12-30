@@ -37,6 +37,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -453,6 +454,53 @@ func transactionConfirmations(blockNumber string, state *models.ChainState) uint
 
 var addrIndex *addressindex.AddressIndex
 
+// Wake the settlement worker after an owned fact is durable. The periodic
+// scan still recovers missed signals and work committed by other instances.
+var depositFactReady = make(chan struct{}, 1)
+
+func wakeDepositWorker() {
+	select {
+	case depositFactReady <- struct{}{}:
+	default:
+	}
+}
+
+// A confirmed deposit may be the only transfer to our addresses for many
+// blocks. Wake at the next relevant checkpoint without rescanning every block.
+type depositCheckpoints struct {
+	mu   sync.Mutex
+	next map[constants.ChainID]int64
+}
+
+var pendingDeposits depositCheckpoints
+
+func (d *depositCheckpoints) watch(next map[constants.ChainID]int64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.next = next
+}
+
+func (d *depositCheckpoints) reached(state *models.ChainState) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	height, ok := d.next[state.ChainID]
+	if !ok || max(state.LastProcessedBlock, state.LastConfirmedBlock) < height {
+		return false
+	}
+	delete(d.next, state.ChainID)
+	return true
+}
+
+func saveScannerCheckpoint(ctx context.Context, state *models.ChainState) error {
+	if err := coreApplication.CORE.Router.ChainStateRepo.Update(ctx, state); err != nil {
+		return err
+	}
+	if pendingDeposits.reached(state) {
+		wakeDepositWorker()
+	}
+	return nil
+}
+
 func handleChainIndexerEvent(ctx context.Context, event dispatcher.Event) error {
 	if event.Transaction == nil {
 		return nil
@@ -482,6 +530,9 @@ func handleChainIndexerEvent(ctx context.Context, event dispatcher.Event) error 
 		return nil
 	}
 	_, _, err = recordChainFactObservation(ctx, event.Type, *event.Transaction)
+	if err == nil {
+		wakeDepositWorker()
+	}
 	return err
 }
 
@@ -620,6 +671,12 @@ func chainFactObservationConfirmations(ctx context.Context, txParam types.Transa
 	return uint(confirmedHead - block + 1)
 }
 
+func notifyChangedMerchants(hub *realtime.PaymentHub, changed map[uuid.UUID]struct{}) {
+	for id := range changed {
+		hub.NotifyMerchant(id)
+	}
+}
+
 func finalizePendingTransactions(ctx context.Context, notifier *webhooksvc.Notifier) {
 	releaseLease, acquired := acquireWorkerLease(ctx, "worker:transaction_finality", "transaction_finality", transactionFinalityInterval())
 	if !acquired {
@@ -627,13 +684,15 @@ func finalizePendingTransactions(ctx context.Context, notifier *webhooksvc.Notif
 	}
 	defer releaseLease(nil)
 
-	rows, err := coreApplication.CORE.Router.TransactionRepo.ListPendingFinality(ctx, 500)
+	router := coreApplication.CORE.Router
+	rows, err := router.TransactionRepo.ListPendingFinality(ctx, 500)
 	if err != nil {
 		log.Println("Pending finality query error:", err)
 		return
 	}
+	changed := make(map[uuid.UUID]struct{})
 	for _, row := range rows {
-		state, err := coreApplication.CORE.Router.ChainStateRepo.Get(ctx, row.ChainID)
+		state, err := router.ChainStateRepo.Get(ctx, row.ChainID)
 		if err != nil {
 			log.Println("Finality chain state error:", err)
 			continue
@@ -644,19 +703,28 @@ func finalizePendingTransactions(ctx context.Context, notifier *webhooksvc.Notif
 		}
 		confirmations := transactionConfirmations(row.BlockNumber, state)
 		if confirmations < required {
-			if _, err := coreApplication.CORE.Router.TransactionRepo.MarkFinality(ctx, row.UniqueHash, confirmations, required, false); err != nil {
+			if updated, err := router.TransactionRepo.MarkFinality(ctx, row.UniqueHash, confirmations, required, false); err != nil {
 				log.Printf("Finality progress update hash=%s error=%v\n", row.UniqueHash, err)
+			} else if updated.MerchantID != nil && (updated.Confirmations != row.Confirmations || updated.ConfirmationsRequired != row.ConfirmationsRequired || updated.Status != row.Status) {
+				changed[*updated.MerchantID] = struct{}{}
 			}
 			continue
 		}
-		finalized, err := coreApplication.CORE.Router.TransactionRepo.MarkFinality(ctx, row.UniqueHash, confirmations, required, true)
+		finalized, err := router.TransactionRepo.MarkFinality(ctx, row.UniqueHash, confirmations, required, true)
 		if err != nil {
 			log.Println("Finality update error:", err)
 			continue
 		}
+		if finalized.Status != models.TransactionStatusConfirmed || finalized.FinalizedAt == nil || finalized.ReorgedAt != nil {
+			continue
+		}
 		handlePaymentDeposit(ctx, notifier, finalized)
 		enqueueSweepJob(ctx, finalized)
+		if finalized.MerchantID != nil {
+			changed[*finalized.MerchantID] = struct{}{}
+		}
 	}
+	notifyChangedMerchants(router.PaymentHub, changed)
 }
 
 func processDepositFacts(ctx context.Context) {
@@ -688,14 +756,18 @@ func processDepositFacts(ctx context.Context) {
 		LedgerRepo:          router.LedgerRepo,
 		SweepJobRepo:        router.SweepJobRepo,
 		MoneyEventInboxRepo: router.MoneyEventInboxRepo,
+		OnPaymentChanged:    publishPaymentUpdate,
 	}, chainConfirmationRequirement)
 	summary, err := service.ProcessBatch(ctx, 200)
+	// Each deposit commits separately. Earlier rows can succeed even when a
+	// later row fails and stops the batch.
+	notifyChangedMerchants(router.PaymentHub, summary.ChangedMerchants)
 	if err != nil {
 		log.Println("Deposit fact processing error:", err)
 		return
 	}
+	pendingDeposits.watch(summary.NextFinality)
 	if summary.FactsProcessed > 0 || summary.Finalized > 0 || summary.PaymentsSettled > 0 {
-		router.PaymentHub.NotifyMerchants()
 		log.Printf(
 			"Deposit facts processed=%d created=%d matched=%d unmatched=%d finalized=%d transactions=%d payments=%d\n",
 			summary.FactsProcessed,
@@ -719,6 +791,14 @@ func startDepositFactWorker(ctx context.Context) {
 			return
 		case <-ticker.C:
 			processDepositFacts(ctx)
+		case <-depositFactReady:
+			// Let the listener finish the block checkpoint and combine bursts.
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(100 * time.Millisecond):
+				processDepositFacts(ctx)
+			}
 		}
 	}
 }
@@ -812,6 +892,11 @@ func executeOutboundTransaction(ctx context.Context, outbound models.OutboundTra
 		err = joinLoggedPersistenceError(err, "mark outbound failed after wallet lookup", router.OutboundTransactionRepo.MarkFailed(ctx, outbound.ID, err, 30*time.Second))
 		return err
 	}
+	chainID, ok := outboundChainIDFromName(outbound.ChainName)
+	if !ok || chainID != outbound.ChainID || wallet.MerchantID != outbound.MerchantID {
+		err := errors.New("outbound chain or source wallet does not match the request")
+		return joinLoggedPersistenceError(err, "mark invalid outbound source", router.OutboundTransactionRepo.MarkNeedsOperatorAction(ctx, outbound.ID, "invalid_source", err.Error()))
+	}
 	sourceAddress := repositories.WalletAddressForChainID(*wallet, outbound.ChainID)
 	if strings.TrimSpace(sourceAddress) == "" {
 		err := fmt.Errorf("wallet %s has no address for chain %d", outbound.WalletID, outbound.ChainID)
@@ -898,14 +983,19 @@ func executeOutboundTransaction(ctx context.Context, outbound models.OutboundTra
 
 func markOutboundResourceFailedBeforeBroadcast(ctx context.Context, outbound models.OutboundTransaction, err error) error {
 	router := coreApplication.CORE.Router
+	var persistErr error
 	switch outbound.ResourceType {
 	case models.OutboundResourceWithdrawal:
-		return router.WithdrawalRepo.MarkFailed(ctx, outbound.ResourceID, outbound.ActorID, err.Error())
+		persistErr = router.WithdrawalRepo.MarkFailed(ctx, outbound.ResourceID, outbound.ActorID, err.Error())
 	case models.OutboundResourceRefund:
-		return router.RefundRepo.MarkFailed(ctx, outbound.ResourceID, outbound.ActorID, err.Error())
+		persistErr = router.RefundRepo.MarkFailed(ctx, outbound.ResourceID, outbound.ActorID, err.Error())
 	default:
 		return nil
 	}
+	if persistErr == nil {
+		router.PaymentHub.NotifyMerchant(outbound.MerchantID)
+	}
+	return persistErr
 }
 
 func recordOutboundBroadcast(ctx context.Context, outbound models.OutboundTransaction, txHash string) error {
@@ -927,7 +1017,10 @@ func recordOutboundBroadcast(ctx context.Context, outbound models.OutboundTransa
 		if refund, err := router.RefundRepo.Find(ctx, outbound.ResourceID); err == nil && refund != nil {
 			enqueueRefundLifecycleWebhook(ctx, *refund, constants.WebhookEventRefundBroadcastV1)
 		}
+	default:
+		return nil
 	}
+	router.PaymentHub.NotifyMerchant(outbound.MerchantID)
 	return nil
 }
 
@@ -949,8 +1042,15 @@ func executeAutoSweepDepositWithJob(ctx context.Context, txModel *models.Transac
 	if job == nil || job.ID == uuid.Nil || coreApplication.CORE.Router.LedgerRepo == nil {
 		return nil, repositories.ErrLedgerReservationRequired
 	}
-	if err := coreApplication.CORE.Router.LedgerRepo.CreateSweepHold(ctx, *job, *txModel); err != nil {
+	router := coreApplication.CORE.Router
+	// A retry may reuse a previous hold. The ledger still performs its own
+	// transactional checks, regardless of this notification-only lookup.
+	alreadyHeld := job.Attempts > 0 && router.LedgerRepo.RequireSweepHoldWithDB(ctx, router.LedgerRepo.DB(), job.ID) == nil
+	if err := router.LedgerRepo.CreateSweepHold(ctx, *job, *txModel); err != nil {
 		return nil, err
+	}
+	if !alreadyHeld {
+		router.PaymentHub.NotifyMerchant(job.MerchantID)
 	}
 
 	userWallet, err := coreApplication.CORE.Router.WalletRepo.FindByID(ctx, *txModel.WalletID)
@@ -1309,57 +1409,10 @@ func publishPaymentUpdate(session *models.PaymentSession) {
 		return
 	}
 	coreApplication.CORE.Router.PaymentHub.Broadcast(session.SessionToken, paymentRealtimeBroadcastEvent(session))
-	coreApplication.CORE.Router.PaymentHub.NotifyMerchant(session.MerchantID)
 }
 
 func paymentRealtimeBroadcastEvent(session *models.PaymentSession) realtime.PaymentEvent {
-	if session == nil {
-		return realtime.PaymentEvent{}
-	}
-	paid := session.Status == models.PaymentStatusPaid
-	status := session.Status
-	payable := false
-	terminal := false
-	switch session.Status {
-	case models.PaymentStatusPaid:
-		terminal = true
-	case models.PaymentStatusExpired,
-		models.PaymentStatusCanceled,
-		models.PaymentStatusFailed,
-		models.PaymentStatusUnderpaid,
-		models.PaymentStatusOverpaid:
-		terminal = true
-	case models.PaymentStatusPartialPaid:
-		if session.PaymentOutcome == models.PaymentOutcomePartialAggregating {
-			payable = true
-		} else {
-			terminal = true
-		}
-	case models.PaymentStatusAwaitingPayment:
-		payable = true
-		status = "active"
-		if ptrValue(session.TxHash) != "" || session.ConfirmedAt != nil {
-			status = "confirming"
-		}
-	case models.PaymentStatusPending:
-		status = "pending"
-	}
-	event := realtime.PaymentEvent{
-		Event:       "payment.updated",
-		Status:      status,
-		Paid:        paid,
-		Payable:     payable,
-		Terminal:    terminal,
-		PaymentID:   session.ID.String(),
-		TxHash:      ptrValue(session.TxHash),
-		SuccessPath: "/checkout/" + session.SessionToken + "/return/success",
-		CancelPath:  "/checkout/" + session.SessionToken + "/cancel",
-		UpdatedAt:   time.Now().UnixMilli(),
-	}
-	if terminal && !paid {
-		event.ResultPath = "/checkout/" + session.SessionToken + "/pay"
-	}
-	return event
+	return apiHandlers.CheckoutUpdate(session)
 }
 
 func retryPendingWebhooks(ctx context.Context, notifier *webhooksvc.Notifier) {
@@ -1398,9 +1451,10 @@ func retryPendingWebhooks(ctx context.Context, notifier *webhooksvc.Notifier) {
 	}
 
 	processor := webhooksvc.DeliveryProcessor{
-		DeliveryRepo: router.WebhookDeliveryRepo,
-		Notifier:     notifier,
-		DomainLookup: domainLookup,
+		DeliveryRepo:   router.WebhookDeliveryRepo,
+		Notifier:       notifier,
+		DomainLookup:   domainLookup,
+		NotifyMerchant: router.PaymentHub.NotifyMerchant,
 	}
 	if router.TransactionRepo != nil {
 		processor.TransactionLookup = router.TransactionRepo.FindByID
@@ -1684,11 +1738,12 @@ func startSessionExpiryWorker(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			n, err := coreApplication.CORE.Router.PaymentRepo.MarkExpiredSessions(ctx)
+			router := coreApplication.CORE.Router
+			n, changed, err := router.PaymentRepo.MarkExpiredSessionsWithMerchants(ctx)
 			if err != nil {
 				log.Println("Session expiry sweep error:", err)
 			} else if n > 0 {
-				coreApplication.CORE.Router.PaymentHub.NotifyMerchants()
+				notifyChangedMerchants(router.PaymentHub, changed)
 				log.Printf("Expired %d payment sessions\n", n)
 			}
 		}
@@ -1900,6 +1955,8 @@ func processSweepJobs(ctx context.Context) {
 			if err := router.LedgerRepo.PostSweepRelease(ctx, job, *txModel, txHash); err != nil {
 				log.Printf("Sweep job ledger release error job=%s tx=%s: %v\n", job.ID, job.TransactionUniqueHash, err)
 				openSweepLedgerReconciliation(ctx, job, txModel, "sweep_ledger_release_failed", err)
+			} else {
+				router.PaymentHub.NotifyMerchant(job.MerchantID)
 			}
 		}
 		job.Status = models.SweepJobStatusSucceeded
@@ -1983,9 +2040,13 @@ func releaseSweepHoldOnPreBroadcastDeadLetter(ctx context.Context, job models.Sw
 	if coreApplication.CORE == nil || coreApplication.CORE.Router == nil || coreApplication.CORE.Router.LedgerRepo == nil {
 		return
 	}
-	if releaseErr := coreApplication.CORE.Router.LedgerRepo.VoidSweepHold(ctx, job.ID); releaseErr != nil {
+	router := coreApplication.CORE.Router
+	held := router.LedgerRepo.RequireSweepHoldWithDB(ctx, router.LedgerRepo.DB(), job.ID) == nil
+	if releaseErr := router.LedgerRepo.VoidSweepHold(ctx, job.ID); releaseErr != nil {
 		log.Printf("Sweep job hold release error job=%s: %v\n", job.ID, releaseErr)
 		openSweepLedgerReconciliation(ctx, job, txModel, "sweep_hold_release_failed", releaseErr)
+	} else if held {
+		router.PaymentHub.NotifyMerchant(job.MerchantID)
 	}
 }
 
@@ -2213,13 +2274,18 @@ func finalizeProcessingTransfers(ctx context.Context) {
 	}
 	defer releaseLease(nil)
 
+	changed := make(map[uuid.UUID]struct{})
 	if router.WithdrawalRepo != nil {
 		withdrawals, err := router.WithdrawalRepo.ListProcessingWithTxHash(ctx, 100)
 		if err != nil {
 			log.Println("Processing withdrawal query error:", err)
 		} else {
 			for _, request := range withdrawals {
-				terminalTx, finalityErr := outboundTerminalTransaction(ctx, router.TransactionRepo, request.Chain, request.TxHash)
+				terminalTx, finalityErr := outboundTerminalTransaction(ctx, router.TxRescanService, models.OutboundTransaction{
+					MerchantID: request.MerchantID, WalletID: request.WalletID, ChainName: request.Chain,
+					TxHash: request.TxHash, ToAddress: request.ToAddress, AmountRaw: request.AmountRaw,
+					Symbol: request.Symbol, Token: request.Token,
+				})
 				if finalityErr != nil {
 					log.Printf("Processing withdrawal finality lookup error %s: %v\n", request.ID, finalityErr)
 					openOutboundLifecycleReconciliation(ctx, router.ReconciliationRepo, request.Chain, request.MerchantID, request.DomainID, "withdrawal", request.ID.String(), request.Status, "outbound_finality_lookup_failed", finalityErr, request.TxHash)
@@ -2240,6 +2306,7 @@ func finalizeProcessingTransfers(ctx context.Context) {
 							}
 						}
 						now := time.Now()
+						changed[request.MerchantID] = struct{}{}
 						request.Status = models.WithdrawalStatusFailed
 						request.FinalizedAt = &now
 						request.Error = errText
@@ -2259,6 +2326,7 @@ func finalizeProcessingTransfers(ctx context.Context) {
 						}
 					}
 					now := time.Now()
+					changed[request.MerchantID] = struct{}{}
 					request.Status = models.WithdrawalStatusFinalized
 					request.FinalizedAt = &now
 					request.Error = ""
@@ -2283,7 +2351,14 @@ func finalizeProcessingTransfers(ctx context.Context) {
 					continue
 				}
 				chainName := outboundRefundChainName(refund, *session)
-				terminalTx, finalityErr := outboundTerminalTransaction(ctx, router.TransactionRepo, chainName, refund.TxHash)
+				expected := models.OutboundTransaction{
+					MerchantID: refund.MerchantID, ChainName: chainName, TxHash: refund.TxHash,
+					ToAddress: refund.ToAddress, AmountRaw: refund.AmountRaw, Symbol: refund.Symbol, Token: refund.Token,
+				}
+				if refund.WalletID != nil {
+					expected.WalletID = *refund.WalletID
+				}
+				terminalTx, finalityErr := outboundTerminalTransaction(ctx, router.TxRescanService, expected)
 				if finalityErr != nil {
 					log.Printf("Processing refund finality lookup error %s: %v\n", refund.ID, finalityErr)
 					domainID := refund.DomainID
@@ -2307,6 +2382,7 @@ func finalizeProcessingTransfers(ctx context.Context) {
 							}
 						}
 						now := time.Now()
+						changed[refund.MerchantID] = struct{}{}
 						refund.Status = models.RefundStatusFailed
 						refund.FinalizedAt = &now
 						refund.Error = errText
@@ -2329,6 +2405,7 @@ func finalizeProcessingTransfers(ctx context.Context) {
 						}
 					}
 					now := time.Now()
+					changed[refund.MerchantID] = struct{}{}
 					refund.Status = models.RefundStatusSucceeded
 					refund.FinalizedAt = &now
 					refund.Error = ""
@@ -2340,24 +2417,30 @@ func finalizeProcessingTransfers(ctx context.Context) {
 			}
 		}
 	}
+	notifyChangedMerchants(router.PaymentHub, changed)
 }
 
-func outboundTerminalTransaction(ctx context.Context, repo *repositories.TransactionRepo, chainName string, txHash string) (*models.Transaction, error) {
-	if repo == nil || strings.TrimSpace(txHash) == "" {
-		return nil, nil
+// The inbound transaction index may omit external recipients or contain a
+// different transfer from the same transaction. Always verify the actual payout.
+func outboundTerminalTransaction(ctx context.Context, verifier *txrescan.Service, expected models.OutboundTransaction) (*models.Transaction, error) {
+	if verifier == nil || verifier.WalletRepo == nil {
+		return nil, errors.New("outbound verifier is unavailable")
 	}
-	chainID, ok := outboundChainIDFromName(chainName)
-	if !ok {
-		return nil, nil
+	chainID, ok := outboundChainIDFromName(expected.ChainName)
+	if !ok || expected.WalletID == uuid.Nil || expected.MerchantID == uuid.Nil || strings.TrimSpace(expected.TxHash) == "" {
+		return nil, errors.New("incomplete outbound finality request")
 	}
-	txModel, err := repo.FindTerminalByHash(ctx, chainID, txHash)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	wallet, err := verifier.WalletRepo.FindByID(ctx, expected.WalletID)
 	if err != nil {
 		return nil, err
 	}
-	return txModel, nil
+	if wallet.MerchantID != expected.MerchantID {
+		return nil, errors.New("outbound source belongs to a different merchant")
+	}
+	from := repositories.WalletAddressForChainID(*wallet, chainID)
+	return verifier.VerifyOutbound(ctx, chainID, expected.TxHash, from, expected.ToAddress, expected.AmountRaw, expected.Symbol, ptrValue(expected.Token))
 }
 
 func openOutboundLifecycleReconciliation(ctx context.Context, repo *repositories.ReconciliationRepo, chainName string, merchantID uuid.UUID, domainID *uuid.UUID, resourceType string, resourceID string, lifecycleStatus string, reason string, err error, txHash string) {
@@ -2510,6 +2593,7 @@ func startChainInfrastructure(ctx context.Context, bus *dispatcher.Dispatcher, v
 				continue
 			}
 
+			saveCheckpoint := func(s *models.ChainState) error { return saveScannerCheckpoint(ctx, s) }
 			var worker blockchain.Worker
 			switch chain.ChainID() {
 			case constants.Bitcoin:
@@ -2518,9 +2602,7 @@ func startChainInfrastructure(ctx context.Context, bus *dispatcher.Dispatcher, v
 					coreApplication.CORE.Router.AssetRegistry(),
 					state,
 					bus,
-					func(s *models.ChainState) error {
-						return coreApplication.CORE.Router.ChainStateRepo.Update(ctx, s)
-					},
+					saveCheckpoint,
 				)
 			case constants.Solana:
 				worker = solListener.NewRpcListener(
@@ -2528,9 +2610,7 @@ func startChainInfrastructure(ctx context.Context, bus *dispatcher.Dispatcher, v
 					coreApplication.CORE.Router.AssetRegistry(),
 					state,
 					bus,
-					func(s *models.ChainState) error {
-						return coreApplication.CORE.Router.ChainStateRepo.Update(ctx, s)
-					},
+					saveCheckpoint,
 				)
 			case constants.TRON, constants.TRONTestnet:
 				worker = tronListener.NewRpcListener(
@@ -2538,9 +2618,7 @@ func startChainInfrastructure(ctx context.Context, bus *dispatcher.Dispatcher, v
 					coreApplication.CORE.Router.AssetRegistry(),
 					state,
 					bus,
-					func(s *models.ChainState) error {
-						return coreApplication.CORE.Router.ChainStateRepo.Update(ctx, s)
-					},
+					saveCheckpoint,
 				)
 			default:
 				worker = evmListener.NewRpcListener(
@@ -2548,9 +2626,7 @@ func startChainInfrastructure(ctx context.Context, bus *dispatcher.Dispatcher, v
 					coreApplication.CORE.Router.AssetRegistry(),
 					state,
 					bus,
-					func(s *models.ChainState) error {
-						return coreApplication.CORE.Router.ChainStateRepo.Update(ctx, s)
-					},
+					saveCheckpoint,
 				)
 			}
 
@@ -2671,6 +2747,8 @@ func main() {
 	coreApplication.CORE.Router.TxRescanService.PaymentRepo = coreApplication.CORE.Router.PaymentRepo
 	coreApplication.CORE.Router.TxRescanService.LedgerRepo = coreApplication.CORE.Router.LedgerRepo
 	coreApplication.CORE.Router.TxRescanService.Confirmations = chainConfirmationRequirement
+	coreApplication.CORE.Router.TxRescanService.NotifyMerchant = coreApplication.CORE.Router.PaymentHub.NotifyMerchant
+	coreApplication.CORE.Router.TxRescanService.OnPaymentChanged = publishPaymentUpdate
 	webhookNotifier := webhooksvc.NewNotifier()
 	workerSupervisor, err := buildGatewayWorkerSupervisor(webhookNotifier)
 	if err != nil {

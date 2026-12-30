@@ -37,6 +37,7 @@ type Dependencies struct {
 	LedgerRepo          *repositories.LedgerRepo
 	SweepJobRepo        *repositories.SweepJobRepo
 	MoneyEventInboxRepo *repositories.MoneyEventInboxRepo
+	OnPaymentChanged    func(*models.PaymentSession)
 }
 
 type Service struct {
@@ -52,6 +53,9 @@ type ProcessSummary struct {
 	Finalized            int
 	TransactionsRecorded int
 	PaymentsSettled      int
+	ChangedMerchants     map[uuid.UUID]struct{}      `json:"-"`
+	NextFinality         map[constants.ChainID]int64 `json:"-"`
+	changedPayment       *models.PaymentSession
 }
 
 func New(deps Dependencies, confirmationRequirement ConfirmationRequirementFunc) *Service {
@@ -92,6 +96,19 @@ func (s *Service) ProcessBatch(ctx context.Context, limit int) (ProcessSummary, 
 			return summary, err
 		}
 		summary.add(row)
+		if row.TransactionsRecorded > 0 && row.Finalized == 0 && deposit.BlockNumber > 0 {
+			required := deposit.ConfirmationsRequired
+			if s.confirmationRequirement != nil {
+				required = s.confirmationRequirement(deposit.ChainID)
+			}
+			height := deposit.BlockNumber + int64(max(1, required)) - 1
+			if summary.NextFinality == nil {
+				summary.NextFinality = make(map[constants.ChainID]int64)
+			}
+			if next, ok := summary.NextFinality[deposit.ChainID]; !ok || height < next {
+				summary.NextFinality[deposit.ChainID] = height
+			}
+		}
 	}
 	return summary, nil
 }
@@ -102,8 +119,11 @@ func (s *Service) ProcessBatch(ctx context.Context, limit int) (ProcessSummary, 
 // same database transaction. Direct ProcessFact remains the transaction-bound
 // implementation used by the callback and by focused unit tests.
 func (s *Service) ProcessFactSafely(ctx context.Context, fact models.ChainFact) (ProcessSummary, error) {
-	if s == nil || s.deps.MoneyEventInboxRepo == nil || s.deps.ChainFactRepo == nil {
-		return s.processFactWithInbox(ctx, fact)
+	if s == nil {
+		return ProcessSummary{}, errors.New("deposit processor is not configured")
+	}
+	if s.deps.MoneyEventInboxRepo == nil || s.deps.ChainFactRepo == nil {
+		return s.afterCommit(s.processFactWithInbox(ctx, fact))
 	}
 	for attempt := 0; attempt < 3; attempt++ {
 		current, err := s.deps.ChainFactRepo.FindByEventID(ctx, fact.EventID)
@@ -114,9 +134,22 @@ func (s *Service) ProcessFactSafely(ctx context.Context, fact models.ChainFact) 
 		if errors.Is(err, errChainFactCanonicalIdentityChanged) {
 			continue
 		}
-		return summary, err
+		return s.afterCommit(summary, err)
 	}
 	return ProcessSummary{}, errChainFactCanonicalIdentityChanged
+}
+
+// Only publish a changed checkout once its enclosing transaction has committed.
+// Discard the session before aggregating the batch (one transaction per fact).
+func (s *Service) afterCommit(summary ProcessSummary, err error) (ProcessSummary, error) {
+	if err != nil {
+		return ProcessSummary{}, err
+	}
+	if summary.changedPayment != nil && s.deps.OnPaymentChanged != nil {
+		s.deps.OnPaymentChanged(summary.changedPayment)
+	}
+	summary.changedPayment = nil
+	return summary, nil
 }
 
 func (s *Service) processFactWithInbox(ctx context.Context, fact models.ChainFact) (ProcessSummary, error) {
@@ -290,6 +323,7 @@ func (s *Service) ProcessFact(ctx context.Context, fact models.ChainFact) (Proce
 		return summary, err
 	}
 	summary.add(settlement)
+	summary.markChanged(wallet.MerchantID)
 	return summary, nil
 }
 
@@ -340,7 +374,14 @@ func (s *Service) ProcessPendingDeposit(ctx context.Context, deposit models.Depo
 	if err != nil {
 		return summary, err
 	}
-	return s.ensureDepositTransaction(ctx, updatedFact, updatedDeposit, wallet)
+	summary, err = s.ensureDepositTransaction(ctx, updatedFact, updatedDeposit, wallet)
+	// Pending deposits are revisited every cycle, even without a new block.
+	if err == nil && (deposit.Status != updatedDeposit.Status ||
+		deposit.Confirmations != updatedDeposit.Confirmations ||
+		deposit.ConfirmationsRequired != updatedDeposit.ConfirmationsRequired) {
+		summary.markChanged(wallet.MerchantID)
+	}
+	return summary, err
 }
 
 // ProcessPendingDepositSafely serializes pending finality against canonical
@@ -383,7 +424,8 @@ func (s *Service) ProcessPendingDepositSafely(ctx context.Context, deposit model
 			if err != nil {
 				return err
 			}
-			if currentDeposit.ChainFactEventID != currentFact.EventID || currentDeposit.Status == models.DepositStatusReorged || currentDeposit.Status == models.DepositStatusSuperseded {
+			if currentDeposit.ChainFactEventID != currentFact.EventID ||
+				(currentDeposit.Status != models.DepositStatusPending && currentDeposit.Status != models.DepositStatusConfirming) {
 				return nil
 			}
 			summary, err = transactionalService.ProcessPendingDeposit(ctx, *currentDeposit)
@@ -392,7 +434,7 @@ func (s *Service) ProcessPendingDepositSafely(ctx context.Context, deposit model
 		if errors.Is(err, errChainFactCanonicalIdentityChanged) {
 			continue
 		}
-		return summary, err
+		return s.afterCommit(summary, err)
 	}
 	return ProcessSummary{}, errChainFactCanonicalIdentityChanged
 }
@@ -490,6 +532,11 @@ func (s *Service) ensureDepositTransaction(ctx context.Context, fact models.Chai
 	if err != nil {
 		return summary, err
 	}
+	// Create preserves a prior failure or a rejected reappearance. Never
+	// credit that transaction as an unmatched standalone deposit.
+	if txModel.Status == models.TransactionStatusFailed || txModel.Status == models.TransactionStatusReorged || txModel.ReorgedAt != nil {
+		return summary, fmt.Errorf("deposit conflicts with %s transaction %s", txModel.Status, uniqueHash)
+	}
 	summary.TransactionsRecorded = 1
 	if s.deps.LedgerRepo != nil {
 		if err := s.deps.LedgerRepo.CreateDepositPending(ctx, *txModel); err != nil {
@@ -507,6 +554,9 @@ func (s *Service) ensureDepositTransaction(ctx context.Context, fact models.Chai
 	finalizedTx, err := s.deps.TransactionRepo.MarkFinality(ctx, uniqueHash, fact.Confirmations, fact.ConfirmationsRequired, true)
 	if err != nil {
 		return summary, err
+	}
+	if finalizedTx.Status != models.TransactionStatusConfirmed || finalizedTx.FinalizedAt == nil || finalizedTx.ReorgedAt != nil {
+		return summary, fmt.Errorf("deposit transaction %s was not finalized", uniqueHash)
 	}
 	summary.Finalized = 1
 	if err := s.enqueueFinalizedSweepJob(ctx, finalizedTx, wallet); err != nil {
@@ -552,6 +602,9 @@ func (s *Service) settleFinalizedTransaction(ctx context.Context, txModel *model
 		return summary, err
 	}
 	if matchResult != nil && matchResult.Session != nil {
+		if matchResult.Changed {
+			summary.changedPayment = matchResult.Session
+		}
 		if matchResult.Changed && matchResult.Status == models.PaymentStatusPaid {
 			summary.PaymentsSettled = 1
 		}
@@ -748,6 +801,22 @@ func (s *ProcessSummary) add(other ProcessSummary) {
 	s.Finalized += other.Finalized
 	s.TransactionsRecorded += other.TransactionsRecorded
 	s.PaymentsSettled += other.PaymentsSettled
+	if other.changedPayment != nil {
+		s.changedPayment = other.changedPayment
+	}
+	for id := range other.ChangedMerchants {
+		s.markChanged(id)
+	}
+}
+
+func (s *ProcessSummary) markChanged(id uuid.UUID) {
+	if id == uuid.Nil {
+		return
+	}
+	if s.ChangedMerchants == nil {
+		s.ChangedMerchants = make(map[uuid.UUID]struct{})
+	}
+	s.ChangedMerchants[id] = struct{}{}
 }
 
 func firstNonEmpty(values ...string) string {

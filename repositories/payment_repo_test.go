@@ -141,6 +141,45 @@ func TestPaymentRepoMarkFailedForTestMarksAwaitingSession(t *testing.T) {
 	}
 }
 
+func TestExpiredSessionsReportOnlyCommittedMerchantChanges(t *testing.T) {
+	db := openRepositoryTestDB(t)
+	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.PaymentSession{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	repo := NewPaymentRepo(db)
+	merchant, domain, wallet := seedPaymentMatchScope(t, ctx, db, "expiry")
+	past := time.Now().Add(-time.Hour)
+	for _, kind := range []string{models.PaymentLinkTypeFixed, models.PaymentLinkTypeFixed, models.PaymentLinkTypeDonation} {
+		if err := repo.Create(ctx, &models.PaymentSession{
+			MerchantID: merchant, DomainID: domain, WalletID: wallet, OrderID: uuid.NewString(),
+			LinkType: kind, Amount: "1", Currency: "USD", ExpiresAt: &past,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rollback := true
+	if err := db.Callback().Update().After("gorm:update").Register("test:rollback_expiry", func(tx *gorm.DB) {
+		if rollback {
+			tx.AddError(gorm.ErrInvalidData)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n, changed, err := repo.MarkExpiredSessionsWithMerchants(ctx); err == nil || n != 0 || len(changed) != 0 {
+		t.Fatalf("rolled back expiry reported %d, %v, %v", n, changed, err)
+	}
+	rollback = false
+	n, changed, err := repo.MarkExpiredSessionsWithMerchants(ctx)
+	if _, ok := changed[merchant]; err != nil || n != 2 || len(changed) != 1 || !ok {
+		t.Fatalf("expected one merchant for two expirations, got %d, %v, %v", n, changed, err)
+	}
+	if n, changed, err := repo.MarkExpiredSessionsWithMerchants(ctx); err != nil || n != 0 || len(changed) != 0 {
+		t.Fatalf("repeated expiry reported %d, %v, %v", n, changed, err)
+	}
+}
+
 func TestMarkPaidByTransactionRequiresConfirmedFinalizedTransaction(t *testing.T) {
 	walletID := uuid.New()
 	finalizedAt := time.Now()

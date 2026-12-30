@@ -10,6 +10,7 @@ import (
 	"core/models"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 func TestOutboundTransactionRepoCreateAndClaimDueAreIdempotent(t *testing.T) {
@@ -237,6 +238,46 @@ func TestOutboundTransactionRepoResourceTerminalTransitions(t *testing.T) {
 	}
 	if failedRow.Status != models.OutboundStatusFailed || failedRow.FinalizedAt == nil || failedRow.ErrorCategory != "terminal_failed" || failedRow.NextRunAt != nil || failedRow.LockedUntil != nil {
 		t.Fatalf("failed row = %#v, want terminal failed without retry/lock", failedRow)
+	}
+	if err := repo.MarkBroadcastAttempted(ctx, failed.ID); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("stale worker reactivated terminal failure: %v", err)
+	}
+	retry := createOutboundTransactionForTest(t, repo, ctx, models.OutboundResourceRefund, constants.Ethereum)
+	if err := repo.MarkFailed(ctx, retry.ID, errors.New("temporarily unavailable"), time.Nanosecond); err != nil {
+		t.Fatal(err)
+	}
+	due, err := repo.ClaimDue(ctx, nil, 10, time.Minute)
+	if err != nil || len(due) != 1 || due[0].ID != retry.ID {
+		t.Fatalf("only the retryable failure should be claimed, got %+v, err %v", due, err)
+	}
+}
+
+func TestOutboundTransactionBroadcastHashIsImmutable(t *testing.T) {
+	db := openRepositoryTestDB(t)
+	if err := db.AutoMigrate(&models.OutboundTransaction{}); err != nil {
+		t.Fatal(err)
+	}
+	repo := NewOutboundTransactionRepo(db)
+	ctx := t.Context()
+	for _, chain := range []constants.ChainID{constants.Ethereum, constants.Solana} {
+		row := createOutboundTransactionForTest(t, repo, ctx, models.OutboundResourceWithdrawal, chain)
+		if err := repo.MarkBroadcasted(ctx, row.ID, "abc"); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.MarkBroadcasted(ctx, row.ID, "abc"); err != nil {
+			t.Fatalf("same hash on %s: %v", row.ChainName, err)
+		}
+		err := repo.MarkBroadcasted(ctx, row.ID, "ABC")
+		if (chain == constants.Solana && !errors.Is(err, ErrTxHashConflict)) || (chain == constants.Ethereum && err != nil) {
+			t.Fatalf("hash case handling on %s: %v", row.ChainName, err)
+		}
+		if err := repo.MarkBroadcasted(ctx, row.ID, "def"); !errors.Is(err, ErrTxHashConflict) {
+			t.Fatalf("different hash on %s: %v", row.ChainName, err)
+		}
+		child, created, err := repo.CreateReplacementIntent(ctx, row.ID, "operator review")
+		if err != nil || !created || child.ReplacesTxHash != "abc" || child.TxHash != "" || child.Status != models.OutboundStatusNeedsOperatorAction {
+			t.Fatalf("replacement on %s: %+v, err %v", row.ChainName, child, err)
+		}
 	}
 }
 

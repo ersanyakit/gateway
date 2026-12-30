@@ -142,13 +142,9 @@ func (r *WalletRepo) Create(params types.WalletParams) (wallet *models.Wallet, e
 		return nil, errors.New("invalid domain id")
 	}
 
-	domainParams := types.DomainParams{
-		Context:  params.Context,
-		DomainID: params.DomainId,
-	}
-
-	domain, err := r.domainRepo.FindByID(domainParams)
-	if err != nil {
+	// Reuse the transaction's connection, including on single-connection SQLite.
+	var domain models.Domain
+	if err := tx.First(&domain, eq("id", domainUUID)).Error; err != nil {
 		tx.Rollback()
 		log.Printf("wallet create domain lookup failed: %v\n", err)
 		return nil, err

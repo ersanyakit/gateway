@@ -18,7 +18,20 @@ import (
 var (
 	ErrOutboundTransactionInvalid      = errors.New("invalid outbound transaction")
 	ErrOutboundResourceAlreadyReserved = errors.New("outbound chain resource already reserved")
+	ErrTxHashConflict                  = errors.New("transaction hash differs from recorded broadcast")
 )
+
+// Replacements have their own outbound row. A retry of the original broadcast
+// must preserve its hash, timestamps and lifecycle event.
+func checkBroadcastHash(chain string, stored, proposed string) error {
+	if stored == "" || stored == proposed {
+		return nil
+	}
+	if id, ok := outboundRepoChainIDFromName(chain); ok && chainFactTransactionHashesEqual(id, stored, proposed) {
+		return nil
+	}
+	return ErrTxHashConflict
+}
 
 type OutboundTransactionRepo struct {
 	db *gorm.DB
@@ -199,6 +212,7 @@ func (r *OutboundTransactionRepo) ClaimDue(ctx context.Context, resourceTypes []
 			Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
 			Where(in("resource_type", resourceTypes)).
 			Where(in("status", []string{models.OutboundStatusPrepared, models.OutboundStatusSigned, models.OutboundStatusBroadcastAttempted, models.OutboundStatusFailed})).
+			Where(eq("finalized_at", nil)).
 			Where(clause.Or(eq("next_run_at", nil), lte("next_run_at", now))).
 			Where(clause.Or(eq("locked_until", nil), lt("locked_until", now))).
 			Order(asc("created_at")).
@@ -246,17 +260,35 @@ func (r *OutboundTransactionRepo) MarkBroadcasted(ctx context.Context, id uuid.U
 	if txHash == "" {
 		return ErrTxHashRequired
 	}
+	if r == nil || r.db == nil {
+		return gorm.ErrInvalidDB
+	}
 	now := time.Now()
-	return r.updateState(ctx, id, []string{models.OutboundStatusPrepared, models.OutboundStatusSigned, models.OutboundStatusBroadcastAttempted, models.OutboundStatusBroadcasted}, map[string]any{
-		"status":         models.OutboundStatusBroadcasted,
-		"tx_hash":        txHash,
-		"broadcasted_at": &now,
-		"locked_until":   nil,
-		"next_run_at":    nil,
-		"error_category": "",
-		"error_detail":   "",
-		"updated_at":     now,
-	})
+	// Only the first writer may set the hash. Resolve retries against the
+	// winning row without updating its original broadcast time.
+	result := r.db.WithContext(ctx).Model(&models.OutboundTransaction{}).
+		Where(eq("id", id)).
+		Where(in("status", []string{models.OutboundStatusPrepared, models.OutboundStatusSigned, models.OutboundStatusBroadcastAttempted, models.OutboundStatusBroadcasted})).
+		Where(eq("finalized_at", nil)).
+		Where(clause.Or(eq("tx_hash", nil), eq("tx_hash", ""))).
+		Updates(map[string]any{
+			"status":         models.OutboundStatusBroadcasted,
+			"tx_hash":        txHash,
+			"broadcasted_at": &now,
+			"locked_until":   nil,
+			"next_run_at":    nil,
+			"error_category": "",
+			"error_detail":   "",
+			"updated_at":     now,
+		})
+	if result.Error != nil || result.RowsAffected != 0 {
+		return result.Error
+	}
+	var current models.OutboundTransaction
+	if err := r.db.WithContext(ctx).First(&current, clause.And(eq("id", id), eq("status", models.OutboundStatusBroadcasted))).Error; err != nil {
+		return err
+	}
+	return checkBroadcastHash(constants.ChainName(current.ChainID), current.TxHash, txHash)
 }
 
 func (r *OutboundTransactionRepo) MarkNeedsOperatorAction(ctx context.Context, id uuid.UUID, category string, detail string) error {
@@ -412,7 +444,7 @@ func (r *OutboundTransactionRepo) updateState(ctx context.Context, id uuid.UUID,
 	if r == nil || r.db == nil {
 		return gorm.ErrInvalidDB
 	}
-	q := r.db.WithContext(ctx).Model(&models.OutboundTransaction{}).Where(eq("id", id))
+	q := r.db.WithContext(ctx).Model(&models.OutboundTransaction{}).Where(eq("id", id)).Where(eq("finalized_at", nil))
 	if len(allowed) > 0 {
 		q = q.Where(in("status", allowed))
 	}

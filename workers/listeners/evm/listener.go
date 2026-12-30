@@ -601,6 +601,7 @@ type EVMLog struct {
 	BlockNumber     string   `json:"blockNumber"`
 	BlockHash       string   `json:"blockHash"`
 	LogIndex        string   `json:"logIndex"`
+	Removed         bool     `json:"removed"`
 }
 
 func validateBlockResponse(requestedBlockNumber int64, block Block) error {
@@ -619,6 +620,11 @@ func validateBlockResponse(requestedBlockNumber int64, block Block) error {
 	}
 	if strings.EqualFold(block.Hash, block.ParentHash) {
 		return errors.New("block hash equals parent hash")
+	}
+	// An explicit [] is an empty block. A missing list is incomplete data,
+	// and advancing the checkpoint would skip every deposit in this block.
+	if block.Transactions == nil {
+		return errors.New("block transaction list is missing")
 	}
 	seenTransactions := make(map[string]struct{}, len(block.Transactions))
 	for index, tx := range block.Transactions {
@@ -715,7 +721,14 @@ func validateReceiptForTransaction(receipt Receipt, tx RawTx, block Block) error
 		return fmt.Errorf("receipt block hash mismatch: got %s want %s", receipt.BlockHash, block.Hash)
 	}
 
+	if receipt.Logs == nil {
+		return errors.New("receipt log list is missing")
+	}
+	seenLogs := make(map[int64]struct{}, len(receipt.Logs))
 	for index, entry := range receipt.Logs {
+		if entry.Removed {
+			return fmt.Errorf("receipt log %d was removed", index)
+		}
 		if !strings.EqualFold(entry.TransactionHash, tx.Hash) {
 			return fmt.Errorf("receipt log %d transaction hash mismatch: got %s want %s", index, entry.TransactionHash, tx.Hash)
 		}
@@ -732,9 +745,14 @@ func validateReceiptForTransaction(receipt Receipt, tx RawTx, block Block) error
 		if !strings.EqualFold(entry.BlockHash, block.Hash) {
 			return fmt.Errorf("receipt log %d block hash mismatch: got %s want %s", index, entry.BlockHash, block.Hash)
 		}
-		if _, err := parseEVMQuantity(entry.LogIndex); err != nil {
+		logIndex, err := parseEVMQuantity(entry.LogIndex)
+		if err != nil {
 			return fmt.Errorf("invalid receipt log %d index %q: %w", index, entry.LogIndex, err)
 		}
+		if _, exists := seenLogs[logIndex]; exists {
+			return fmt.Errorf("duplicate receipt log index %d", logIndex)
+		}
+		seenLogs[logIndex] = struct{}{}
 	}
 	return nil
 }

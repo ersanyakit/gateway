@@ -378,11 +378,8 @@ func tronGetTRC20Balance(ctx context.Context, rpcURL, contractAddr, ownerAddr st
 	}
 
 	hexStr := strings.TrimPrefix(strings.TrimSpace(res.Result), "0x")
-	if hexStr == "" || hexStr == "0" {
-		return big.NewInt(0), nil
-	}
 	v, ok := new(big.Int).SetString(hexStr, 16)
-	if !ok {
+	if !ok || v.Sign() < 0 || v.BitLen() > 256 {
 		return nil, fmt.Errorf("tron parse TRC20 balance hex: %s", res.Result)
 	}
 	return v, nil
@@ -658,7 +655,8 @@ func (s *TronChain) sendTRC20(ctx context.Context, wallet blockchain.WalletDetai
 	}
 	apiBase := tronAPIBase(rpcs)
 
-	balance, err := tronGetTRC20BalanceFromRPCs(ctx, rpcs, contractAddr, wallet.Address)
+	// balanceOf uses eth_call, which needs the JSON-RPC URL including its path.
+	balance, err := tronGetTRC20BalanceFromRPCs(ctx, s.RPCs(), contractAddr, wallet.Address)
 	if err != nil {
 		return nil, fmt.Errorf("tron TRC-20 balance: %w", err)
 	}
@@ -846,7 +844,7 @@ func (s *TronChain) SweepERC20To(ctx context.Context, wallet blockchain.WalletDe
 	}
 	apiBase := tronAPIBase(rpcs)
 
-	balance, err := tronGetTRC20BalanceFromRPCs(ctx, rpcs, contractAddr, wallet.Address)
+	balance, err := tronGetTRC20BalanceFromRPCs(ctx, s.RPCs(), contractAddr, wallet.Address)
 	if err != nil {
 		return nil, fmt.Errorf("tron TRC-20 balance: %w", err)
 	}

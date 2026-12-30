@@ -10,6 +10,8 @@ import (
 
 type ActivityLogRepo struct {
 	db *gorm.DB
+	// OnMerchantActivity runs after a merchant-scoped audit entry is stored.
+	OnMerchantActivity func(uuid.UUID)
 }
 
 func NewActivityLogRepo(db *gorm.DB) *ActivityLogRepo {
@@ -22,7 +24,13 @@ func (r *ActivityLogRepo) Create(ctx context.Context, log *models.ActivityLog) e
 	if log == nil {
 		return nil
 	}
-	return r.db.WithContext(ctx).Create(log).Error
+	if err := r.db.WithContext(ctx).Create(log).Error; err != nil {
+		return err
+	}
+	if log.MerchantID != nil && r.OnMerchantActivity != nil {
+		r.OnMerchantActivity(*log.MerchantID)
+	}
+	return nil
 }
 
 func (r *ActivityLogRepo) List(ctx context.Context, limit int) ([]models.ActivityLog, error) {

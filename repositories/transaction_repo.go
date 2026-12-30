@@ -1223,9 +1223,16 @@ func (r *TransactionRepo) ListPendingFinality(ctx context.Context, limit int) ([
 	if limit <= 0 || limit > 1000 {
 		limit = 500
 	}
+	// Deposit-backed transactions are finalized by ProcessPendingDepositSafely
+	// under the canonical block lock. The legacy worker has no deposit context
+	// and must never match these payments independently, even after a reorg.
+	db := r.DB().WithContext(ctx)
+	deposit := db.Model(&models.Deposit{}).Select("id").
+		Where(eq("transaction_unique_hash", column("transactions.unique_hash")))
 	var rows []models.Transaction
-	err := r.DB().WithContext(ctx).
+	err := db.
 		Where(ne("wallet_id", nil)).
+		Where(clause.Not(existsQuery(deposit))).
 		Where(clause.Or(
 			eq("status", models.TransactionStatusPendingConfirmation),
 			clause.And(eq("status", models.TransactionStatusConfirmed), eq("finalized_at", nil)),

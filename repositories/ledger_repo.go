@@ -2544,6 +2544,52 @@ func (r *LedgerRepo) DomainBalances(ctx context.Context, merchantID, domainID uu
 	return r.scopeBalances(ctx, models.LedgerBalanceProjectionScopeDomain, merchantID, &domainID, nil)
 }
 
+// MerchantDomainBalances keeps each ledger domain separate while refreshing
+// the entire withdrawal form. Only missing or outdated projections need the journal.
+func (r *LedgerRepo) MerchantDomainBalances(ctx context.Context, merchantID uuid.UUID, domainIDs []uuid.UUID) (map[uuid.UUID][]LedgerBalanceRow, error) {
+	if r == nil || r.db == nil {
+		return nil, gorm.ErrInvalidDB
+	}
+	result := make(map[uuid.UUID][]LedgerBalanceRow)
+	if len(domainIDs) == 0 {
+		return result, nil
+	}
+	var projections []models.LedgerBalanceProjection
+	err := r.db.WithContext(ctx).
+		Where(eq("scope_type", models.LedgerBalanceProjectionScopeDomain)).
+		Where(eq("merchant_id", merchantID)).Where(in("domain_id", domainIDs)).
+		Order(asc("chain_id")).Order(asc("symbol")).Order(asc("account")).
+		Find(&projections).Error
+	if err != nil && !isMissingLedgerBalanceProjectionTableError(err) {
+		return nil, err
+	}
+	group := func(rows []LedgerBalanceRow) {
+		for _, row := range rows {
+			if row.DomainID != nil {
+				result[*row.DomainID] = append(result[*row.DomainID], row)
+			}
+		}
+	}
+	if rows, valid := ledgerProjectionRows(projections); valid {
+		group(rows)
+	}
+	var missing []uuid.UUID
+	for _, id := range domainIDs {
+		if len(result[id]) == 0 {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) > 0 {
+		query := activeLedgerEntries(r.db.WithContext(ctx)).Where(eq("merchant_id", merchantID)).Where(in("domain_id", missing))
+		rows, err := ledgerBalances(query, "merchant_id", "domain_id")
+		if err != nil {
+			return nil, err
+		}
+		group(rows)
+	}
+	return result, nil
+}
+
 func (r *LedgerRepo) WalletBalances(ctx context.Context, merchantID, domainID, walletID uuid.UUID) ([]LedgerBalanceRow, error) {
 	return r.scopeBalances(ctx, models.LedgerBalanceProjectionScopeWallet, merchantID, &domainID, &walletID)
 }

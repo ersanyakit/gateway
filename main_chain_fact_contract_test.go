@@ -6,6 +6,8 @@ import (
 	"core/constants"
 	"core/models"
 	"core/repositories"
+	"core/services/dbmigrations/testdb"
+	"core/services/txrescan"
 	"core/types"
 	"errors"
 	"os"
@@ -501,4 +503,45 @@ func extractMainFunctionBody(t *testing.T, source, functionName string) string {
 	}
 	t.Fatalf("function %s has no closing brace", functionName)
 	return ""
+}
+
+func TestDepositCheckpointWakesOnlyWhenRequiredHeightIsReached(t *testing.T) {
+	var watch depositCheckpoints
+	watch.watch(map[constants.ChainID]int64{constants.Ethereum: 112, constants.Bitcoin: 200})
+	if watch.reached(&models.ChainState{ChainID: constants.Ethereum, LastProcessedBlock: 111}) ||
+		watch.reached(&models.ChainState{ChainID: constants.Avalanche, LastProcessedBlock: 200}) {
+		t.Fatal("unrelated checkpoint woke the worker")
+	}
+	state := &models.ChainState{ChainID: constants.Ethereum, LastProcessedBlock: 112}
+	if !watch.reached(state) || watch.reached(state) {
+		t.Fatal("expected a single wake on the final checkpoint")
+	}
+	if !watch.reached(&models.ChainState{ChainID: constants.Bitcoin, LastProcessedBlock: 201}) {
+		t.Fatal("other network's wake was lost")
+	}
+}
+
+func TestOutboundFinalityRequiresMerchantOwnedSource(t *testing.T) {
+	db := testdb.Open(t)
+	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}); err != nil {
+		t.Fatal(err)
+	}
+	merchant := models.Merchant{ID: uuid.New(), Name: "Shop", Email: "shop@example.test"}
+	domain := models.Domain{ID: uuid.New(), MerchantID: merchant.ID, DomainURL: "shop.example.test"}
+	wallet := models.Wallet{ID: uuid.New(), MerchantID: merchant.ID, DomainID: domain.ID, EthereumAddress: "0x1234567890123456789012345678901234567890"}
+	for _, row := range []any{&merchant, &domain, &wallet} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	verifier := &txrescan.Service{WalletRepo: repositories.NewWalletRepo(repositories.NewDomainRepo(repositories.NewMerchantRepo(db, nil)))}
+	expected := models.OutboundTransaction{MerchantID: uuid.New(), WalletID: wallet.ID, ChainName: "ethereum", TxHash: "0x123"}
+	if tx, err := outboundTerminalTransaction(t.Context(), verifier, expected); tx != nil || err == nil || !strings.Contains(err.Error(), "different merchant") {
+		t.Fatalf("foreign wallet was not rejected before RPC: %v, %v", tx, err)
+	}
+	expected.MerchantID = merchant.ID
+	expected.WalletID = uuid.Nil
+	if tx, err := outboundTerminalTransaction(t.Context(), verifier, expected); tx != nil || err == nil {
+		t.Fatal("missing wallet must never settle")
+	}
 }

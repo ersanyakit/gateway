@@ -3,6 +3,7 @@ package handlers
 import (
 	"core/helpers"
 	"core/models"
+	"core/services/realtime"
 	services "core/services/system"
 	"core/types"
 
@@ -20,7 +21,7 @@ import (
 // @Failure 400 {object} types.ErrorResponse
 // @Failure 500 {object} types.ErrorResponse
 // @Router /merchant.domain.create [post]
-func HandleDomainCreate(s *services.DomainService) fiber.Handler {
+func HandleDomainCreate(s *services.DomainService, hub *realtime.PaymentHub) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		var params types.DomainParams
 		if err := c.Bind().Body(&params); err != nil {
@@ -61,6 +62,7 @@ func HandleDomainCreate(s *services.DomainService) fiber.Handler {
 			})
 		}
 
+		hub.NotifyMerchant(domain.MerchantID)
 		return c.Status(fiber.StatusCreated).JSON(domain)
 	}
 }

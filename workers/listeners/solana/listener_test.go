@@ -411,6 +411,26 @@ func TestProcessSlotReturnsErrorOnNullBlock(t *testing.T) {
 	}
 }
 
+func TestProcessSlotRejectsMissingTransactionListBeforeObservation(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		request := readTestJSONRPCRequest(t, r)
+		writeTestJSONRPCResponse(t, w, request.ID, json.RawMessage(`{"blockhash":"slot-hash","previousBlockhash":"parent-hash"}`), nil)
+	}))
+	defer server.Close()
+
+	chain := chainpkg.NewSolanaChain()
+	chain.RPCHttp = []string{server.URL}
+	listener := NewRpcListener(chain, asset.NewRegistry(), nil, nil, nil)
+	listener.client = server.Client()
+	listener.SetCanonicalBlockObserver(func(context.Context, constants.ChainID, int64, string, string) error {
+		t.Fatal("incomplete block must not be recorded")
+		return nil
+	})
+	if err := listener.processSlot(t.Context(), 100); err == nil || !strings.Contains(err.Error(), "transaction list") {
+		t.Fatalf("processSlot err = %v, want missing transaction list error", err)
+	}
+}
+
 func TestProcessSlotObservesCanonicalSlotBeforeDispatch(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		request := readTestJSONRPCRequest(t, r)

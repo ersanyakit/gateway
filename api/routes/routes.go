@@ -200,6 +200,9 @@ func NewRouter(db *gorm.DB) *Router {
 	r.WalletAddressLookupRepo = repositories.NewWalletAddressLookupRepo(r.db)
 	r.AdminRepo = repositories.NewAdminRepo(r.db)
 	r.PaymentHub = realtime.NewPaymentHub()
+	// Merchant and admin actions record their audit entry after the operation.
+	// Invalidate both the activity feed and the affected panel in other tabs.
+	r.ActivityLogRepo.OnMerchantActivity = r.PaymentHub.NotifyMerchant
 	r.MerchantRepo = repositories.NewMerchantRepo(r.db, r.blockchains)
 	r.MerchantService = services.NewMerchantService(r.MerchantRepo)
 
@@ -230,7 +233,7 @@ func NewRouter(db *gorm.DB) *Router {
 	r.fiber.Post(constants.CMD_MERCHANT_CREATE.String(), legacyCommandAccess, handlers.HandleMerchantCreate(r.MerchantService))
 	r.fiber.Post(constants.CMD_MERCHANT_FETCH.String(), legacyCommandAccess, handlers.HandleMerchantFetch(r.MerchantService))
 
-	r.fiber.Post(constants.CMD_MERCHANT_DOMAIN_CREATE.String(), legacyCommandAccess, handlers.HandleDomainCreate(r.DomainService))
+	r.fiber.Post(constants.CMD_MERCHANT_DOMAIN_CREATE.String(), legacyCommandAccess, handlers.HandleDomainCreate(r.DomainService, r.PaymentHub))
 	r.fiber.Post(constants.CMD_DOMAIN_DEPOSIT_SUMMARY.String(), legacyCommandAccess, handlers.HandleDomainDepositSummary(r.TransactionRepo))
 
 	r.fiber.Post(constants.CMD_MERCHANT_FETCH_BY_ID.String(), legacyCommandAccess, handlers.HandleMerchantFindById(r.MerchantService))
@@ -239,7 +242,7 @@ func NewRouter(db *gorm.DB) *Router {
 	r.fiber.Post(constants.CMD_MERCHANT_DELETE_BY_ID.String(), legacyCommandAccess, handlers.HandleMerchantDeleteById(r.MerchantService))
 	r.fiber.Post(constants.CMD_MERCHANT_DELETE_BY_EMAIL.String(), legacyCommandAccess, handlers.HandleMerchantDeleteByEmail(r.MerchantService))
 
-	r.fiber.Post(constants.CMD_MERCHANT_WALLET_CREATE.String(), legacyCommandAccess, handlers.HandleWalletCreate(r.WalletService))
+	r.fiber.Post(constants.CMD_MERCHANT_WALLET_CREATE.String(), legacyCommandAccess, handlers.HandleWalletCreate(r.WalletService, r.PaymentHub))
 	r.fiber.Post(constants.CMD_WITHDRAW.String(), legacyCommandAccess, handlers.HandleWithdraw(r.WalletRepo, r.blockchains))
 	r.fiber.Post(constants.CMD_SWEEP.String(), legacyCommandAccess, handlers.HandleSweep(r.WalletRepo, r.blockchains))
 

@@ -2137,12 +2137,19 @@ func (r *PaymentRepo) ListPendingWebhooks(ctx context.Context, limit int) ([]mod
 }
 
 func (r *PaymentRepo) MarkExpiredSessions(ctx context.Context) (int64, error) {
+	count, _, err := r.MarkExpiredSessionsWithMerchants(ctx)
+	return count, err
+}
+
+// MarkExpiredSessionsWithMerchants reports each affected merchant once, only
+// after the session updates and address releases commit together.
+func (r *PaymentRepo) MarkExpiredSessionsWithMerchants(ctx context.Context) (int64, map[uuid.UUID]struct{}, error) {
 	now := time.Now()
 	var expired []models.PaymentSession
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		query := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
 			Model(&models.PaymentSession{}).
-			Select("id", "selected_chain_id", "deposit_address", "webhook_event").
+			Select("id", "merchant_id", "selected_chain_id", "deposit_address", "webhook_event").
 			Where(expirablePayment()).
 			Where(ne("link_type", models.PaymentLinkTypeDonation)).
 			Where(ne("expires_at", nil)).
@@ -2190,7 +2197,14 @@ func (r *PaymentRepo) MarkExpiredSessions(ctx context.Context) (int64, error) {
 		}
 		return nil
 	})
-	return int64(len(expired)), err
+	if err != nil || len(expired) == 0 {
+		return 0, nil, err
+	}
+	merchants := make(map[uuid.UUID]struct{})
+	for _, session := range expired {
+		merchants[session.MerchantID] = struct{}{}
+	}
+	return int64(len(expired)), merchants, nil
 }
 
 func newPaymentSessionToken() (string, error) {

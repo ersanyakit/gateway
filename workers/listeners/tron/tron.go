@@ -152,6 +152,9 @@ func (t tronHTTPTransactionInfo) toProto() (*pb.TransactionInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decode tron transaction info id: %w", err)
 	}
+	if len(id) != sha256.Size {
+		return nil, fmt.Errorf("invalid tron transaction info id length %d", len(id))
+	}
 	info := &pb.TransactionInfo{
 		Id:                   id,
 		BlockNumber:          t.BlockNumber,
@@ -911,7 +914,7 @@ func (r *RpcListener) processBlock(ctx context.Context, blockNumber int64) error
 		if statusErr != nil {
 			return fmt.Errorf("transaction %s execution result is incomplete; checkpoint held: %w", txID, statusErr)
 		}
-		if info := infoByTxID[txID]; info != nil && info.GetResult() == pb.TransactionInfo_FAILED {
+		if tronReceiptFailed(infoByTxID[txID]) {
 			// Receipt information may downgrade an apparently successful outer
 			// transaction, but an omitted/default receipt must never upgrade an
 			// explicit outer failure.
@@ -968,14 +971,7 @@ func (r *RpcListener) httpTransactionInfoByID(ctx context.Context, txID string) 
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(raw.ID) == "" {
-		raw.ID = txID
-	}
-	info, err := raw.toProto()
-	if err != nil {
-		return nil, err
-	}
-	return info, nil
+	return raw.toProto()
 }
 
 func (r *RpcListener) tronHTTPPost(ctx context.Context, path string, payload any) ([]byte, error) {
@@ -1042,13 +1038,18 @@ func (r *RpcListener) handleNativeTransfers(ctx context.Context, tx *pb.Transact
 		return nil
 	}
 	for contractIndex, contract := range tx.GetRawData().GetContract() {
-		if contract.GetType() != pb.Transaction_Contract_TransferContract || contract.GetParameter() == nil {
+		if contract.GetType() != pb.Transaction_Contract_TransferContract {
 			continue
 		}
 
 		var transfer pb.TransferContract
 		if err := goproto.Unmarshal(contract.GetParameter().GetValue(), &transfer); err != nil {
 			return fmt.Errorf("decode tron transfer contract %s: %w", txID, err)
+		}
+		from, fromErr := addrutil.TronAddressFromHash(transfer.GetOwnerAddress())
+		to, toErr := addrutil.TronAddressFromHash(transfer.GetToAddress())
+		if fromErr != nil || toErr != nil {
+			return fmt.Errorf("tron transfer contract %s/%d has invalid address data", txID, contractIndex)
 		}
 		if transfer.GetAmount() <= 0 {
 			continue
@@ -1064,8 +1065,8 @@ func (r *RpcListener) handleNativeTransfers(ctx context.Context, tx *pb.Transact
 			BlockHash:  helpers.StrPtr(blockHash),
 			ParentHash: helpers.StrPtr(parentHash),
 			Token:      nil,
-			From:       helpers.StrPtr(tronAddress(transfer.GetOwnerAddress())),
-			To:         helpers.StrPtr(tronAddress(transfer.GetToAddress())),
+			From:       helpers.StrPtr(from),
+			To:         helpers.StrPtr(to),
 			Amount:     helpers.StrPtr(fmt.Sprintf("%d", transfer.GetAmount())),
 			LogIndex:   helpers.StrPtr(fmt.Sprintf("tx:%d", contractIndex)),
 			Status:     helpers.StrPtr(status),
@@ -1081,7 +1082,7 @@ func (r *RpcListener) handleNativeTransfers(ctx context.Context, tx *pb.Transact
 func (r *RpcListener) handleTRC20Logs(ctx context.Context, info *pb.TransactionInfo, txID, blockHash, parentHash, blockNumber, status, memo string) error {
 	for idx, entry := range info.GetLog() {
 		topics := entry.GetTopics()
-		if len(topics) < 3 || !equalBytes(topics[0], transferEventHash) {
+		if len(topics) == 0 || !equalBytes(topics[0], transferEventHash) {
 			continue
 		}
 
@@ -1089,6 +1090,9 @@ func (r *RpcListener) handleTRC20Logs(ctx context.Context, info *pb.TransactionI
 		assetInfo, isRegistered := r.registry.Get(r.chain.ChainID(), tokenID)
 		if !isRegistered {
 			continue
+		}
+		if len(topics) != 3 || len(topics[1]) != 32 || len(topics[2]) != 32 || len(entry.GetData()) != 32 {
+			return fmt.Errorf("malformed registered TRC20 transfer log %s/%d", txID, idx)
 		}
 
 		amount := new(big.Int).SetBytes(entry.GetData())
@@ -1282,6 +1286,14 @@ func tronBlockID(block *pb.Block) string {
 	id := sum
 	binary.BigEndian.PutUint64(id[:8], uint64(rawData.GetNumber()))
 	return hex.EncodeToString(id[:])
+}
+
+func tronReceiptFailed(info *pb.TransactionInfo) bool {
+	// Native transfers can omit the TVM result. An explicit TVM failure
+	// takes precedence over the default success code on TransactionInfo.
+	result := info.GetReceipt().GetResult()
+	return info.GetResult() != pb.TransactionInfo_SUCESS ||
+		(result != pb.Transaction_Result_DEFAULT && result != pb.Transaction_Result_SUCCESS)
 }
 
 func tronTxStatus(tx *pb.Transaction) (string, error) {

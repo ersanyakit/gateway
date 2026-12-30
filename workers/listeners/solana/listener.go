@@ -633,6 +633,9 @@ func (r *RpcListener) processSlot(ctx context.Context, slot int64) error {
 	if slot > 0 && strings.TrimSpace(block.PreviousBlockhash) == "" {
 		return fmt.Errorf("solana slot %d returned an empty previous block hash", slot)
 	}
+	if block.Transactions == nil {
+		return fmt.Errorf("solana slot %d returned no transaction list", slot)
+	}
 	if r.chainState != nil {
 		continuityState := *r.chainState
 		if continuityErr := validateSolanaParentContinuity(&continuityState, slot, block.PreviousBlockhash); continuityErr != nil {

@@ -8,8 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"core/blockchain"
 	"core/constants"
 	"core/models"
+	"core/types"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -447,4 +449,25 @@ func seedWalletAddressPoolScope(t *testing.T, db *gorm.DB) (uuid.UUID, uuid.UUID
 		t.Fatalf("seed domain: %v", err)
 	}
 	return merchantID, domainID, hdAccountID
+}
+
+func TestWalletCreateChecksDomainUsingSameConnection(t *testing.T) {
+	db := openRepositoryTestDB(t)
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.SetMaxOpenConns(1)
+	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}); err != nil {
+		t.Fatal(err)
+	}
+	_, domainID, _ := seedWalletAddressPoolScope(t, db)
+	repo := NewWalletRepo(NewDomainRepo(NewMerchantRepo(db, blockchain.NewChainFactory())))
+	merchant, domain, product, user := uuid.NewString(), domainID.String(), "checkout:order", "customer"
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	_, err = repo.Create(types.WalletParams{Context: ctx, MerchantId: &merchant, DomainId: &domain, ProductId: &product, UserId: &user})
+	if err == nil || err.Error() != "domain does not belong to merchant" {
+		t.Fatalf("expected immediate ownership rejection with one database connection, got %v", err)
+	}
 }

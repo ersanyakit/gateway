@@ -33,6 +33,7 @@ type DeliveryProcessor struct {
 
 	MarkTransactionAttempt func(context.Context, string, bool, error) error
 	MarkPaymentAttempt     func(context.Context, uuid.UUID, bool, error) error
+	NotifyMerchant         func(uuid.UUID)
 
 	DeliveryTimeout time.Duration
 }
@@ -47,6 +48,7 @@ func (p DeliveryProcessor) ProcessDue(ctx context.Context, limit int) (DeliveryP
 		Transactions:    transactionStoreFuncs{find: p.TransactionLookup, mark: p.MarkTransactionAttempt},
 		Payments:        paymentStoreFuncs{find: p.PaymentLookup, mark: p.MarkPaymentAttempt},
 		Notifier:        p.Notifier,
+		NotifyMerchant:  p.NotifyMerchant,
 		DeliveryTimeout: p.DeliveryTimeout,
 	}.DeliverDue(ctx, limit)
 	return DeliveryProcessorStats(summary), err

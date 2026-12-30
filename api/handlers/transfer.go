@@ -8,6 +8,7 @@ import (
 
 	"core/asset"
 	"core/blockchain"
+	"core/blockchain/walletcore"
 	"core/constants"
 	"core/models"
 	"core/repositories"
@@ -62,7 +63,7 @@ func resolveWithdrawalAsset(registry *asset.Registry, chainName string, symbol s
 	}
 	chain = constants.ChainName(chainID)
 	if registry == nil {
-		return chain, nil, strings.ToUpper(chain), 0, nil
+		return "", nil, "", 0, errors.New("withdrawal asset registry unavailable")
 	}
 
 	symbol = strings.ToUpper(strings.TrimSpace(symbol))
@@ -74,6 +75,9 @@ func resolveWithdrawalAsset(registry *asset.Registry, chainName string, symbol s
 		assetInfo, ok = registry.Get(chainID, tokenAddress)
 		if !ok {
 			return "", nil, "", 0, fmt.Errorf("unsupported token for %s: %s", chain, tokenAddress)
+		}
+		if symbol != "" && !strings.EqualFold(symbol, assetInfo.GetSymbol()) {
+			return "", nil, "", 0, errors.New("symbol does not match the selected token")
 		}
 	} else if symbol != "" {
 		assetInfo, ok = registry.GetBySymbol(chainID, symbol)
@@ -200,37 +204,36 @@ func verifyDerivedWalletAddress(wallet models.Wallet, chainID constants.ChainID,
 }
 
 func walletAddressForChain(wallet models.Wallet, chainID constants.ChainID) string {
-	switch chainID {
-	case constants.Bitcoin:
-		return wallet.BitcoinAddress
-	case constants.Ethereum:
-		return wallet.EthereumAddress
-	case constants.Avalanche:
-		return wallet.AvalancheAddress
-	case constants.Binance:
-		return wallet.BinanceAddress
-	case constants.Base:
-		return wallet.BaseAddress
-	case constants.Arbitrum:
-		return wallet.ArbitrumAddress
-	case constants.Unichain:
-		return wallet.UnichainAddress
-	case constants.TRON, constants.TRONTestnet:
-		return wallet.TronAddress
-	case constants.Solana:
-		return wallet.SolanaAddress
-	case constants.Chiliz:
-		return wallet.ChilizAddress
-	case constants.ChilizSpicy:
-		return wallet.ChilizSpicyAddress
-	default:
-		return ""
+	return repositories.WalletAddressForChainID(wallet, chainID)
+}
+
+// Check the destination before creating a hold or requesting approval.
+func validWithdrawalDestination(chainName, address string) bool {
+	chainID := chainSlugToID(chainName)
+	address = strings.TrimSpace(address)
+	if !constants.IsSupportedChainID(chainID) || address == "" {
+		return false
 	}
+	switch {
+	case isEVMChain(chainID):
+		if strings.Trim(strings.TrimPrefix(strings.ToLower(address), "0x"), "0") == "" {
+			return false
+		}
+	case chainID == constants.Solana:
+		if address == "11111111111111111111111111111111" {
+			return false
+		}
+	case constants.IsTRONChain(chainID):
+		if address == "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb" {
+			return false
+		}
+	}
+	return walletcore.ValidateAddress(address, chainID)
 }
 
 func isEVMChain(chainID constants.ChainID) bool {
 	switch chainID {
-	case constants.Ethereum, constants.Avalanche, constants.Binance, constants.Base, constants.Arbitrum, constants.Unichain, constants.Chiliz:
+	case constants.Ethereum, constants.Avalanche, constants.Binance, constants.Base, constants.Arbitrum, constants.Unichain, constants.Chiliz, constants.ChilizSpicy:
 		return true
 	default:
 		return false

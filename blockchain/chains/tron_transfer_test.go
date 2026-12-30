@@ -3,12 +3,15 @@ package chains
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"core/blockchain"
 )
 
 const (
@@ -225,12 +228,54 @@ func TestTronGetTRC20BalanceFromRPCsFallsBack(t *testing.T) {
 	}))
 	defer good.Close()
 
-	got, err := tronGetTRC20BalanceFromRPCs(context.Background(), []string{bad.URL, good.URL}, tronTestUSDTContract, tronTestAddress)
+	empty := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"result":"0x"}`))
+	}))
+	defer empty.Close()
+
+	got, err := tronGetTRC20BalanceFromRPCs(context.Background(), []string{bad.URL, empty.URL, good.URL}, tronTestUSDTContract, tronTestAddress)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Cmp(big.NewInt(42)) != 0 {
 		t.Fatalf("balance = %s, want 42", got)
+	}
+}
+
+func TestTronTokenTransfersKeepJSONRPCPath(t *testing.T) {
+	silenceSignerAudit(t)
+	t.Setenv("APP_ENV", "test")
+	t.Setenv("SIGNER_MODE", "software")
+	for _, chain := range []*TronChain{NewTronChain(), NewTronTestnetChain()} {
+		t.Run(chain.Name(), func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req struct{ Method string }
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Method != "eth_call" || r.URL.Path != "/jsonrpc" {
+					t.Errorf("unexpected request %s %s (%v)", r.URL.Path, req.Method, err)
+				}
+				calls.Add(1)
+				_, _ = w.Write([]byte(`{"result":"0x0"}`))
+			}))
+			defer server.Close()
+			prefix := strings.ToUpper(strings.ReplaceAll(chain.Name(), "-", "_"))
+			t.Setenv(prefix+"_HTTP_ENDPOINTS", server.URL)
+			t.Setenv(prefix+"_RPC_URLS", "")
+			t.Setenv(prefix+"_JSONRPC_URLS", server.URL+"/jsonrpc")
+			t.Setenv(fmt.Sprintf("CHAIN_%d_RPC_URLS", chain.ChainID()), "")
+			chain.RPCHttp = nil
+			ctx := context.Background()
+			wallet := blockchain.WalletDetails{Address: tronTestAddress}
+			if _, err := chain.WithdrawToken(ctx, wallet, tronTestUSDTContract, "42", tronTestAddress); err == nil || !strings.Contains(err.Error(), "balance is not enough") {
+				t.Fatalf("withdraw error = %v", err)
+			}
+			if _, err := chain.SweepERC20To(ctx, wallet, tronTestUSDTContract, tronTestAddress); err == nil || !strings.Contains(err.Error(), "balance is zero") {
+				t.Fatalf("sweep error = %v", err)
+			}
+			if calls.Load() != 2 {
+				t.Fatalf("eth_call count = %d, want 2", calls.Load())
+			}
+		})
 	}
 }
 

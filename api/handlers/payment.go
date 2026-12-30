@@ -839,6 +839,8 @@ func copyPaymentOutcomeFields(dst fiber.Map, session models.PaymentSession) {
 func checkoutRealtimeEvent(session models.PaymentSession, now time.Time) realtime.PaymentEvent {
 	state := checkoutPayerState(session, now)
 	event := realtime.PaymentEvent{
+		Event:       "payment.updated",
+		UpdatedAt:   now.UnixMilli(),
 		Status:      state.Status,
 		Paid:        state.Paid,
 		PaymentID:   state.PaymentID,
@@ -852,6 +854,15 @@ func checkoutRealtimeEvent(session models.PaymentSession, now time.Time) realtim
 		event.ResultPath = state.ResultPath
 	}
 	return event
+}
+
+// CheckoutUpdate uses the same payer state for an asynchronous settlement as
+// the initial socket snapshot and the status endpoint.
+func CheckoutUpdate(session *models.PaymentSession) realtime.PaymentEvent {
+	if session == nil {
+		return realtime.PaymentEvent{}
+	}
+	return checkoutRealtimeEvent(*session, time.Now())
 }
 
 // HandleCheckout renders the asset selection page for a checkout session.
@@ -2102,6 +2113,7 @@ func markPaymentCanceledOrExpired(ctx context.Context, deps PaymentHandlerDeps, 
 			*session = *updatedSession
 		}
 		if changed {
+			deps.PaymentHub.Broadcast(session.SessionToken, CheckoutUpdate(session))
 			deps.PaymentHub.NotifyMerchant(session.MerchantID)
 			deliverPaymentWebhook(ctx, deps, session)
 		}

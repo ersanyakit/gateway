@@ -94,6 +94,43 @@ func TestTransactionRepoBindWalletRejectsNilWallet(t *testing.T) {
 	}
 }
 
+func TestTransactionRepoLegacyFinalitySkipsDepositOwnedRows(t *testing.T) {
+	db := openRepositoryTestDB(t)
+	if err := db.AutoMigrate(&models.Transaction{}, &models.Deposit{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, walletID := t.Context(), uuid.New()
+	for i, status := range []string{models.DepositStatusConfirming, models.DepositStatusReorged, ""} {
+		hash, index := fmt.Sprintf("0xabc%d", i), "log:10"
+		row := models.Transaction{
+			ID: uuid.New(), WalletID: &walletID, ChainID: constants.Ethereum, Hash: hash, LogIndex: &index,
+			UniqueHash: "1-" + hash + "-log:10", Status: models.TransactionStatusPendingConfirmation,
+			BlockNumber: "100", BlockHash: "0xblock", Symbol: "USDC", FromAddress: "from", ToAddress: "to", Amount: "10",
+		}
+		if err := db.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		if status == "" {
+			continue
+		}
+		fact := models.ChainFact{ChainID: row.ChainID, TxHash: hash, LogIndex: "LOG:0x0a"}
+		deposit := models.Deposit{
+			ID: uuid.New(), WalletID: &walletID, ChainFactEventID: hash, ChainID: row.ChainID, Status: status,
+			TransactionUniqueHash: depositTransactionUniqueHash(fact),
+		}
+		if err := db.Create(&deposit).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := NewTransactionRepo(db).ListPendingFinality(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Hash != "0xabc2" {
+		t.Fatalf("expected only the legacy transaction, got %+v", rows)
+	}
+}
+
 func TestTransactionRepoFindFinalizedByHashRequiresFinality(t *testing.T) {
 	db := openRepositoryTestDB(t)
 	if err := db.AutoMigrate(&models.Transaction{}); err != nil {

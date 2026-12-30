@@ -372,6 +372,9 @@ func (r *WithdrawalRequestRepo) RecordBroadcast(ctx context.Context, id uuid.UUI
 			First(&request, clause.And(eq("id", id), eq("status", models.WithdrawalStatusProcessing))).Error; err != nil {
 			return err
 		}
+		if request.TxHash != "" {
+			return checkBroadcastHash(request.Chain, request.TxHash, txHash)
+		}
 		result := tx.Model(&models.WithdrawalRequest{}).
 			Where(clause.And(eq("id", id), eq("status", models.WithdrawalStatusProcessing))).
 			Updates(map[string]any{
@@ -446,6 +449,9 @@ func (r *WithdrawalRequestRepo) MarkApproved(ctx context.Context, id uuid.UUID, 
 		var request models.WithdrawalRequest
 		statuses := []string{models.WithdrawalStatusPending, models.WithdrawalStatusProcessing}
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&request, clause.And(eq("id", id), in("status", statuses))).Error; err != nil {
+			return err
+		}
+		if err := checkBroadcastHash(request.Chain, request.TxHash, txHash); err != nil {
 			return err
 		}
 		result := tx.Model(&models.WithdrawalRequest{}).

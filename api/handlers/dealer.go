@@ -1216,7 +1216,7 @@ func HandleDealerRegisterSubmit(deps DealerDeps) fiber.Handler {
 	}
 }
 
-// HandleDealerLive keeps the merchant panel informed about payment changes.
+// HandleDealerLive keeps the authenticated merchant panel informed about changes.
 func HandleDealerLive(deps DealerDeps) fiber.Handler {
 	upgrader := websocket.FastHTTPUpgrader{ReadBufferSize: 1024, WriteBufferSize: 1024}
 	return func(c fiber.Ctx) error {
@@ -1255,7 +1255,7 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 		productsTab := integrationsDashboardTab(c)
 		activityTab := activityDashboardTab(c)
 		isOverview := activePanel == "" || activePanel == "overview"
-		needsDomains := isOverview || activePanel == "domains" || activePanel == "products"
+		needsDomains := isOverview || activePanel == "domains" || activePanel == "products" || activePanel == "withdrawals"
 		needsProducts := isOverview || activePanel == "domains" || activePanel == "products"
 		needsPayments := isOverview || activePanel == "domains" || activePanel == "products" || activePanel == "activity"
 		needsLedger := activePanel == "treasury" || activePanel == "withdrawals"
@@ -1275,8 +1275,12 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 		var withdrawalCounts map[string]int64
 		var withdrawalPagination DealerPaginationView
 		withdrawalFilter := merchantWithdrawalFilterFor(c.Query("status"))
-		if activePanel == "withdrawals" {
+		if !isOverview && deps.WithdrawalRepo != nil {
+			// The navigation badge is visible on every panel. The overview
+			// already fetches this count as part of its summary.
 			withdrawalCounts, err = deps.WithdrawalRepo.CountByMerchantStatus(c.Context(), merchant.ID)
+		}
+		if activePanel == "withdrawals" {
 			if err == nil {
 				limit := merchantDashboardPageLimit(c)
 				total := withdrawalFilter.count(withdrawalCounts)
@@ -1446,11 +1450,6 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 				return c.Status(fiber.StatusInternalServerError).Render("dealer/dashboard", data, "dealer/layout")
 			}
 		}
-		var withdrawalBalanceMap map[uuid.UUID][]DealerWalletBalanceRow
-		if activePanel == "withdrawals" {
-			withdrawalBalanceMap = buildWithdrawalWalletBalanceMap(c.Context(), deps.LedgerRepo, reserveWallets, deps.AssetRegistry, merchant.HideTestnets, merchant.HiddenChains)
-		}
-
 		data := dealerPageData("Üye işyeri paneli", "dashboard")
 		fillDealerMerchant(&data, merchant)
 		data.ActivePanel = activePanel
@@ -1471,7 +1470,11 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 			data.Withdrawals = merchantWithdrawalViews(withdrawals, deps.Blockchains)
 			data.WithdrawalFilters = merchantWithdrawalFilterViews(withdrawalCounts, withdrawalFilter.key)
 			data.WithdrawalPage = withdrawalPagination
-			data.WithdrawalWallets = dealerWalletViewsWithBalances(reserveWallets, withdrawalBalanceMap)
+			data.WithdrawalWallets, err = dealerWithdrawalWalletViews(c.Context(), deps, merchant, reserveWallets, domains)
+			if err != nil {
+				data.Error = "Çekim bakiyeleri yüklenemedi."
+				return c.Status(fiber.StatusInternalServerError).Render("dealer/dashboard", data, "dealer/layout")
+			}
 		}
 		if isOverview || (activePanel == "activity" && activityTab == "payments") || (activePanel == "products" && productsTab == "links") {
 			data.Payments = dealerPaymentViews(c, payments)
@@ -1544,6 +1547,7 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 			} else {
 				overview.setBalances(dealerTreasuryBalanceGroups(data.Balances, deps.AssetRegistry))
 				overview.Networks, _ = dealerSettingsNetworkViews(true, merchant.HiddenChains)
+				data.WithdrawalCount = int(overview.PendingPayouts)
 				data.Overview = overview
 			}
 		}
@@ -2121,6 +2125,25 @@ func HandleDealerFillWalletAddress(deps DealerDeps) fiber.Handler {
 	}
 }
 
+// Only the merchant's system reserve can send funds on behalf of a different
+// ledger domain. Other HD-0 wallets retain their own domain as before.
+func dealerWithdrawalDomain(ctx context.Context, deps DealerDeps, wallet *models.Wallet, raw string) (uuid.UUID, error) {
+	id, err := uuid.Parse(raw)
+	if err != nil || id == uuid.Nil || wallet.Domain.DomainURL != "_reserve_" || deps.DomainService == nil {
+		return uuid.Nil, gorm.ErrInvalidData
+	}
+	reserve, err := deps.WalletRepo.FindReserveWallet(ctx, wallet.MerchantID)
+	if err != nil || reserve.ID != wallet.ID {
+		return uuid.Nil, gorm.ErrInvalidData
+	}
+	raw = id.String()
+	domain, err := deps.DomainService.FindByID(types.DomainParams{Context: ctx, DomainID: &raw})
+	if err != nil || domain.MerchantID != wallet.MerchantID || domain.DomainURL == "_reserve_" {
+		return uuid.Nil, gorm.ErrInvalidData
+	}
+	return domain.ID, nil
+}
+
 func HandleDealerWithdrawalCreate(deps DealerDeps) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		merchant, ok := requireDealerMerchant(c, deps.MerchantService)
@@ -2128,20 +2151,28 @@ func HandleDealerWithdrawalCreate(deps DealerDeps) fiber.Handler {
 			return redirectDealerLogin(c)
 		}
 
-		walletIDRaw := strings.TrimSpace(c.FormValue("wallet_id"))
+		walletIDRaw, domainIDRaw, scoped := strings.Cut(strings.TrimSpace(c.FormValue("wallet_id")), "|")
 		walletID, err := uuid.Parse(walletIDRaw)
 		if err != nil {
 			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "withdrawal.create", "failed", "withdrawal", "", "Geçersiz wallet ile çekim talebi denendi.")
 			return redirectWithError(c, "/merchant/dashboard/withdrawals", "Geçerli wallet seçmelisin.")
 		}
 		wallet, err := deps.WalletRepo.FindByID(c.Context(), walletID)
-		if err != nil || wallet.MerchantID != merchant.ID {
+		if err != nil || wallet.MerchantID != merchant.ID || wallet.Domain.MerchantID != merchant.ID {
 			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "withdrawal.create", "failed", "withdrawal", walletIDRaw, "Wallet bulunamadı veya merchant ile eşleşmedi.")
 			return redirectWithError(c, "/merchant/dashboard/withdrawals", "Wallet bulunamadı.")
 		}
 		if wallet.HDAddressId != 0 {
 			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "withdrawal.create", "failed", "withdrawal", walletIDRaw, "Sadece reserve (HD index 0) cüzdandan çekim yapılabilir.")
 			return redirectWithError(c, "/merchant/dashboard/withdrawals", "Çekim sadece üye işyeri reserve cüzdanından yapılabilir.")
+		}
+		domainID := wallet.DomainID
+		if scoped {
+			domainID, err = dealerWithdrawalDomain(c.Context(), deps, wallet, domainIDRaw)
+			if err != nil {
+				logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "withdrawal.create", "failed", "withdrawal", walletIDRaw, "Çekim için geçersiz alan adı seçildi.")
+				return redirectWithError(c, "/merchant/dashboard/withdrawals", "Geçerli bir bakiye kaynağı seçin.")
+			}
 		}
 
 		chain := strings.ToLower(strings.TrimSpace(c.FormValue("chain")))
@@ -2171,6 +2202,9 @@ func HandleDealerWithdrawalCreate(deps DealerDeps) fiber.Handler {
 			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "withdrawal.create", "failed", "withdrawal", walletIDRaw, err.Error())
 			return redirectWithError(c, "/merchant/dashboard/withdrawals", err.Error())
 		}
+		if !validWithdrawalDestination(chain, toAddress) {
+			return redirectWithError(c, "/merchant/dashboard/withdrawals", "Alıcı adresi seçilen ağ için geçersiz.")
+		}
 		if err := types.ValidatePositiveDecimal(amount); err != nil {
 			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "withdrawal.create", "failed", "withdrawal", walletIDRaw, err.Error())
 			return redirectWithError(c, "/merchant/dashboard/withdrawals", "Tutar pozitif decimal olmalı.")
@@ -2194,7 +2228,6 @@ func HandleDealerWithdrawalCreate(deps DealerDeps) fiber.Handler {
 		}
 
 		requestID := uuid.New()
-		domainID := wallet.DomainID
 		idempotencyKey := strings.TrimSpace(c.Get("Idempotency-Key"))
 		correlationID := dealerSignerCorrelationID(c, "withdrawal:"+requestID.String())
 		if err := validateV1CreateMetadata(idempotencyKey, correlationID); err != nil {
@@ -4537,6 +4570,7 @@ func HandleAdminTestDeposit(deps DealerDeps) fiber.Handler {
 			logDealerActivity(c, deps.ActivityLogRepo, nil, "admin", adminEmail, "test_deposit.bind", "failed", "transaction", hash, err.Error())
 			return redirectWithError(c, "/admin/test-deposit", "Wallet bind başarısız.")
 		}
+		defer deps.PaymentHub.NotifyMerchant(wallet.MerchantID)
 		txModel, err := deps.TransactionRepo.MarkFinality(c.Context(), uniqueHash, 1, 1, true)
 		if err != nil {
 			logDealerActivity(c, deps.ActivityLogRepo, nil, "admin", adminEmail, "test_deposit.finality", "failed", "transaction", hash, err.Error())
@@ -4598,6 +4632,7 @@ func handleAdminTestPaymentFailure(c fiber.Ctx, deps DealerDeps, adminEmail stri
 	if session == nil || session.ID == uuid.Nil || session.Status != models.PaymentStatusFailed {
 		return redirectWithError(c, "/admin/test-deposit", "Bu checkout fail testi için uygun değil.")
 	}
+	deps.PaymentHub.Broadcast(session.SessionToken, CheckoutUpdate(session))
 	deps.PaymentHub.NotifyMerchant(session.MerchantID)
 
 	var enqueueErrors []string
@@ -7492,7 +7527,7 @@ func deliverAdminTransactionWebhook(ctx context.Context, deps DealerDeps, domain
 }
 
 func deliverAdminPaymentWebhookIfMatched(ctx context.Context, deps DealerDeps, txModel models.Transaction) (bool, error) {
-	if deps.PaymentRepo == nil || deps.WebhookDeliveryRepo == nil {
+	if deps.PaymentRepo == nil {
 		return false, nil
 	}
 	matchResult, err := deps.PaymentRepo.MatchFinalizedTransaction(ctx, txModel)
@@ -7500,7 +7535,12 @@ func deliverAdminPaymentWebhookIfMatched(ctx context.Context, deps DealerDeps, t
 		return false, err
 	}
 	session := matchResult.Session
-	deps.PaymentHub.NotifyMerchant(session.MerchantID)
+	if matchResult.Changed {
+		deps.PaymentHub.Broadcast(session.SessionToken, CheckoutUpdate(session))
+	}
+	if deps.WebhookDeliveryRepo == nil {
+		return false, nil
+	}
 	if deps.MoneyEventOutboxRepo != nil {
 		ownedByOutbox, err := deps.MoneyEventOutboxRepo.HasAggregateEvent(ctx, "payment", session.ID.String(), session.WebhookEvent)
 		if err != nil {
@@ -8584,23 +8624,68 @@ func recoverWalletHasRecoverableAssetBalance(ctx context.Context, ledgerRepo *re
 	return false, nil
 }
 
-func buildWithdrawalWalletBalanceMap(ctx context.Context, ledgerRepo *repositories.LedgerRepo, wallets []models.Wallet, registry *asset.Registry, hideTestnets bool, hiddenChains string) map[uuid.UUID][]DealerWalletBalanceRow {
-	result := make(map[uuid.UUID][]DealerWalletBalanceRow)
-	if ledgerRepo == nil || len(wallets) == 0 {
-		return result
+func dealerWithdrawalWalletViews(ctx context.Context, deps DealerDeps, merchant *models.Merchant, wallets []models.Wallet, domains []models.Domain) ([]DealerWalletView, error) {
+	if deps.LedgerRepo == nil || len(wallets) == 0 {
+		return nil, nil
 	}
+	domainIDs := make([]uuid.UUID, 0, len(domains))
+	nameCount := make(map[string]int, len(domains))
+	for _, domain := range domains {
+		if domain.MerchantID == merchant.ID {
+			domainIDs = append(domainIDs, domain.ID)
+			nameCount[domain.DomainURL]++
+		}
+	}
+	raw, err := deps.LedgerRepo.MerchantDomainBalances(ctx, merchant.ID, domainIDs)
+	if err != nil {
+		return nil, err
+	}
+	byDomain := make(map[uuid.UUID][]DealerWalletBalanceRow, len(domains))
+	for id, rows := range raw {
+		balances := dealerLedgerBalanceViews(rows, deps.AssetRegistry)
+		if merchant.HideTestnets || merchant.HiddenChains != "" {
+			balances = filterBalancesBySettings(balances, merchant.HideTestnets, merchant.HiddenChains)
+		}
+		byDomain[id] = dealerWithdrawalBalanceRows(balances, deps.AssetRegistry)
+	}
+
+	var views []DealerWalletView
 	for _, wallet := range wallets {
-		rows, err := ledgerRepo.DomainBalances(ctx, wallet.MerchantID, wallet.DomainID)
-		if err != nil {
+		if wallet.MerchantID != merchant.ID || wallet.HDAddressId != 0 || wallet.Domain.MerchantID != merchant.ID {
 			continue
 		}
-		balances := dealerLedgerBalanceViews(rows, registry)
-		if hideTestnets || strings.TrimSpace(hiddenChains) != "" {
-			balances = filterBalancesBySettings(balances, hideTestnets, hiddenChains)
+		// The option and its balance rows share one key. Keep the original
+		// wallet ID when the sending wallet owns the selected balance.
+		view := DealerWalletView{
+			ID:       wallet.ID.String(),
+			ShortID:  shortText(wallet.ID.String(), 8, 6),
+			DomainID: wallet.DomainID.String(),
+			Domain:   wallet.Domain.DomainURL,
+			Label:    "Alan adı kasası · " + wallet.Domain.DomainURL,
+			Balances: byDomain[wallet.DomainID],
 		}
-		result[wallet.ID] = dealerWithdrawalBalanceRows(balances, registry)
+		if wallet.Domain.DomainURL != "_reserve_" {
+			views = append(views, view)
+			continue
+		}
+		view.Domain, view.Label = "Ana kasa", "Ana kasa"
+		views = append(views, view)
+		for _, domain := range domains {
+			if domain.MerchantID != merchant.ID || domain.DomainURL == "_reserve_" {
+				continue
+			}
+			scoped := view
+			scoped.ID += "|" + domain.ID.String()
+			scoped.DomainID, scoped.Domain = domain.ID.String(), domain.DomainURL
+			scoped.Label = "Ana kasa · " + domain.DomainURL
+			if nameCount[domain.DomainURL] > 1 {
+				scoped.Label += " · " + shortText(scoped.DomainID, 8, 6)
+			}
+			scoped.Balances = byDomain[domain.ID]
+			views = append(views, scoped)
+		}
 	}
-	return result
+	return views, nil
 }
 
 func dealerWithdrawalBalanceRows(balances []DealerBalanceView, registry *asset.Registry) []DealerWalletBalanceRow {
