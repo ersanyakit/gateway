@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,6 +35,7 @@ import (
 
 type PaymentHandlerDeps struct {
 	WatchCheckout               func(models.PaymentSession, bool) func()
+	CancelCheckoutWatch         func(models.PaymentSession)
 	DomainRepo                  paymentDomainLookup
 	WalletRepo                  paymentWalletRepository
 	PaymentRepo                 paymentSessionRepository
@@ -116,8 +118,9 @@ type paymentCreateAssetSelection struct {
 }
 
 type checkoutResultBrand struct {
-	Name    string
-	LogoURL string
+	Name        string
+	Description string
+	LogoURL     string
 }
 
 func lookupCheckoutProduct(ctx context.Context, deps PaymentHandlerDeps, productID string) (name, description, logoURL string) {
@@ -781,6 +784,30 @@ func checkoutPayerState(session models.PaymentSession, now time.Time) checkoutPa
 	return state
 }
 
+// A pay tab may outlive the instructions it displays. Bind each lookup to
+// those instructions without taking a wallet address from the browser.
+// Confirmation progress and partial payments leave the selection unchanged.
+func checkoutSelection(session models.PaymentSession) string {
+	if session.SelectedChainID == nil || session.SelectedSymbol == "" || session.DepositAddress == "" {
+		return ""
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00%d\x00%s\x00%s\x00%s\x00%s", session.ID, *session.SelectedChainID,
+		valueOrDefault(session.SelectedToken, ""), session.SelectedSymbol, session.DepositAddress, session.ExpectedAmountRaw)
+	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
+func notifyCheckoutSelection(deps PaymentHandlerDeps, previous models.PaymentSession, current *models.PaymentSession) {
+	selection := checkoutSelection(previous)
+	if selection != "" && selection != checkoutSelection(*current) {
+		if deps.CancelCheckoutWatch != nil {
+			deps.CancelCheckoutWatch(previous)
+		}
+		deps.PaymentHub.Broadcast(current.SessionToken, CheckoutUpdate(current))
+	}
+	deps.PaymentHub.NotifyMerchant(current.MerchantID)
+}
+
 func checkoutStatusPayload(session models.PaymentSession, now time.Time) fiber.Map {
 	state := checkoutPayerState(session, now)
 	payload := fiber.Map{
@@ -829,6 +856,7 @@ func checkoutRealtimeEvent(session models.PaymentSession, now time.Time) realtim
 	state := checkoutPayerState(session, now)
 	event := realtime.PaymentEvent{
 		Event:       "payment.updated",
+		Selection:   checkoutSelection(session),
 		UpdatedAt:   now.UnixMilli(),
 		Status:      state.Status,
 		Paid:        state.Paid,
@@ -1039,6 +1067,7 @@ func HandleCheckoutSelectAsset(deps PaymentHandlerDeps) fiber.Handler {
 				quote.FiatCurrency = "USD"
 			}
 		}
+		previous := *session
 		updatedSession, err := deps.PaymentRepo.SelectAsset(
 			c.Context(),
 			session.SessionToken,
@@ -1057,7 +1086,7 @@ func HandleCheckoutSelectAsset(deps PaymentHandlerDeps) fiber.Handler {
 		if err != nil {
 			return renderCheckoutWithError(c, deps, session, checkoutText(lang, "badAsset"))
 		}
-		deps.PaymentHub.NotifyMerchant(updatedSession.MerchantID)
+		notifyCheckoutSelection(deps, previous, updatedSession)
 
 		return c.Redirect().To(checkoutLocalizedURL(updatedSession.SessionToken, "/pay", lang, ""))
 	}
@@ -1084,6 +1113,9 @@ func HandleCheckoutChangeAsset(deps PaymentHandlerDeps) fiber.Handler {
 		}
 		recordCheckoutOrigin(c, deps, session)
 		lang := checkoutLanguage(c)
+		if selection := c.FormValue("selection"); selection != "" && selection != checkoutSelection(*session) {
+			return c.Redirect().To(checkoutLocalizedURL(session.SessionToken, "/pay", lang, ""))
+		}
 		if session.AwaitingCheckoutConfirmations(time.Now()) {
 			return c.Redirect().To(checkoutLocalizedURL(session.SessionToken, "/pay", lang, ""))
 		}
@@ -1099,6 +1131,7 @@ func HandleCheckoutChangeAsset(deps PaymentHandlerDeps) fiber.Handler {
 		if isSessionExpired(session) {
 			return expireAndRenderCheckout(c, deps, session, lang)
 		}
+		previous := *session
 		updatedSession, err := deps.PaymentRepo.ResetSelection(c.Context(), session.SessionToken)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return c.Redirect().To(checkoutLocalizedURL(session.SessionToken, "/pay", lang, ""))
@@ -1106,7 +1139,7 @@ func HandleCheckoutChangeAsset(deps PaymentHandlerDeps) fiber.Handler {
 		if err != nil {
 			return renderPaymentError(c, fiber.StatusInternalServerError, checkoutText(lang, "badAsset"))
 		}
-		deps.PaymentHub.NotifyMerchant(updatedSession.MerchantID)
+		notifyCheckoutSelection(deps, previous, updatedSession)
 		return c.Redirect().To(checkoutLocalizedURL(updatedSession.SessionToken, "", lang, ""))
 	}
 }
@@ -1162,7 +1195,8 @@ func HandleCheckoutPay(deps PaymentHandlerDeps) fiber.Handler {
 				amountDisplay = formatPaymentAmount(session.MatchedAmountRaw, session.SelectedDecimals, session.SelectedSymbol)
 			}
 		}
-		qrURL := "/checkout/" + session.SessionToken + "/qr.svg"
+		selection := checkoutSelection(*session)
+		qrURL := "/checkout/" + session.SessionToken + "/qr.svg?selection=" + selection
 		productName, productDesc, productLogo := lookupCheckoutProduct(c.Context(), deps, session.ProductID)
 		selectedLogoURL := ""
 		if deps.AssetRegistry != nil {
@@ -1171,6 +1205,7 @@ func HandleCheckoutPay(deps PaymentHandlerDeps) fiber.Handler {
 		c.Set(fiber.HeaderCacheControl, "private, no-store")
 		return c.Render("gateway/pay", fiber.Map{
 			"Session":              session,
+			"CheckoutSelection":    selection,
 			"Locale":               CheckoutMenu(lang, "/checkout/"+session.SessionToken+"/pay", ""),
 			"QRCodeURL":            qrURL,
 			"PaymentURI":           paymentURI(*session),
@@ -1222,12 +1257,19 @@ func HandleCheckoutSocket(deps PaymentHandlerDeps) fiber.Handler {
 				return c.SendStatus(fiber.StatusGone)
 			}
 		}
+		initial := checkoutRealtimeEvent(*session, time.Now())
+		selection := c.Query("selection")
+		if selection != "" && selection != initial.Selection {
+			return c.SendStatus(fiber.StatusConflict)
+		}
+		// An unbound status subscriber does not own an address watch.
+		watch := selection != "" && !initial.Terminal && deps.WatchCheckout != nil
 		return upgrader.Upgrade(c.RequestCtx(), func(conn *websocket.Conn) {
-			if deps.WatchCheckout != nil && !paymentSessionTerminal(*session) && session.SelectedChainID != nil {
+			if watch {
 				release := deps.WatchCheckout(*session, false)
 				defer release()
 			}
-			deps.PaymentHub.Subscribe(session.SessionToken, conn, checkoutRealtimeEvent(*session, time.Now()))
+			deps.PaymentHub.Subscribe(session.SessionToken, conn, initial)
 		})
 	}
 }
@@ -1281,6 +1323,9 @@ func handleCheckoutQRCode(deps PaymentHandlerDeps, send func(fiber.Ctx, string) 
 			return c.SendStatus(fiber.StatusNotFound)
 		}
 		c.Set(fiber.HeaderCacheControl, "private, no-store")
+		if selection := c.Query("selection"); selection != "" && (selection != checkoutSelection(*session) || paymentSessionTerminal(*session) || isSessionExpired(session)) {
+			return c.SendStatus(fiber.StatusConflict)
+		}
 		if session.AwaitingCheckoutConfirmations(time.Now()) {
 			return c.SendStatus(fiber.StatusConflict)
 		}
@@ -1324,14 +1369,37 @@ func HandleCheckoutStatus(deps PaymentHandlerDeps) fiber.Handler {
 				})
 			}
 		}
-		// Only the pay page requests an address check during a disconnected
-		// WebSocket. Plain API status reads must never start a watcher.
-		if c.Get("X-Checkout-Watch") == "1" && deps.WatchCheckout != nil && session.SelectedChainID != nil && !paymentSessionTerminal(*session) {
-			deps.WatchCheckout(*session, true)
-		}
 		c.Set(fiber.HeaderCacheControl, "private, no-store")
+		if selection := c.Query("selection"); selection != "" && !paymentSessionTerminal(*session) {
+			if selection != checkoutSelection(*session) {
+				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"success": false, "selection_changed": true})
+			}
+			// A disconnected pay page requests one check. Unbound API reads
+			// (even with a watch header) cannot start a watcher.
+			if c.Get("X-Checkout-Watch") == "1" && deps.WatchCheckout != nil {
+				deps.WatchCheckout(*session, true)
+			}
+		}
 		return c.JSON(checkoutStatusPayload(*session, time.Now()))
 	}
+}
+
+// HandleCheckoutCancelResult lets the payer revisit an existing cancellation.
+// This read path never calls Cancel, sends a webhook or follows a merchant URL.
+func HandleCheckoutCancelResult(deps PaymentHandlerDeps) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		c.Set(fiber.HeaderCacheControl, "private, no-store")
+		session, err := deps.PaymentRepo.FindByToken(c.Context(), c.Params("token"))
+		if err != nil || session == nil || session.Status != models.PaymentStatusCanceled {
+			return checkoutMutationPostRequired(c)
+		}
+		return renderCanceledCheckout(c, deps, session, checkoutLanguage(c))
+	}
+}
+
+func renderCanceledCheckout(c fiber.Ctx, deps PaymentHandlerDeps, session *models.PaymentSession, lang string) error {
+	title, message := checkoutText(lang, "cancelTitle"), checkoutText(lang, "cancelBody")
+	return c.Render("gateway/payment_result", checkoutPaymentResultViewData(c, lang, deps.AssetRegistry, checkoutResultBrandForSession(c.Context(), deps, session), session, title, message, session.Status, "canceled"))
 }
 
 // HandleCheckoutCancel cancels a checkout session.
@@ -1355,6 +1423,9 @@ func HandleCheckoutCancel(deps PaymentHandlerDeps) fiber.Handler {
 		}
 		recordCheckoutOrigin(c, deps, session)
 		lang := checkoutLanguage(c)
+		if selection := c.FormValue("selection"); selection != "" && selection != checkoutSelection(*session) {
+			return c.Redirect().To(checkoutLocalizedURL(session.SessionToken, "/pay", lang, ""))
+		}
 		if session.AwaitingCheckoutConfirmations(time.Now()) {
 			return c.Redirect().To(checkoutLocalizedURL(session.SessionToken, "/pay", lang, ""))
 		}
@@ -1384,8 +1455,7 @@ func HandleCheckoutCancel(deps PaymentHandlerDeps) fiber.Handler {
 		if session.CancelURL != "" && types.ValidCheckoutReturnURL(session.CancelURL) {
 			return c.Redirect().To(session.CancelURL)
 		}
-		title, message := checkoutText(lang, "cancelTitle"), checkoutText(lang, "cancelBody")
-		return c.Render("gateway/payment_result", checkoutPaymentResultViewData(c, lang, deps.AssetRegistry, checkoutResultBrandForSession(c.Context(), deps, session), session, title, message, session.Status, "canceled"))
+		return renderCanceledCheckout(c, deps, session, lang)
 	}
 }
 
@@ -1885,6 +1955,7 @@ func checkoutPaymentResultViewData(c fiber.Ctx, lang string, registry *asset.Reg
 	if brand.Name != "" {
 		data["ProductName"] = brand.Name
 	}
+	data["ProductDescription"] = brand.Description
 	if brand.LogoURL != "" {
 		data["ProductLogoURL"] = brand.LogoURL
 	}
@@ -1932,10 +2003,11 @@ func checkoutResultBrandForSession(ctx context.Context, deps PaymentHandlerDeps,
 	if session == nil {
 		return checkoutResultBrand{}
 	}
-	name, _, logoURL := lookupCheckoutProduct(ctx, deps, session.ProductID)
+	name, description, logoURL := lookupCheckoutProduct(ctx, deps, session.ProductID)
 	return checkoutResultBrand{
-		Name:    strings.TrimSpace(name),
-		LogoURL: strings.TrimSpace(logoURL),
+		Name:        strings.TrimSpace(name),
+		Description: strings.TrimSpace(description),
+		LogoURL:     strings.TrimSpace(logoURL),
 	}
 }
 
@@ -2043,6 +2115,9 @@ func markPaymentCanceledOrExpired(ctx context.Context, deps PaymentHandlerDeps, 
 			*session = *updatedSession
 		}
 		if changed {
+			if deps.CancelCheckoutWatch != nil {
+				deps.CancelCheckoutWatch(*session)
+			}
 			deps.PaymentHub.Broadcast(session.SessionToken, CheckoutUpdate(session))
 			deps.PaymentHub.NotifyMerchant(session.MerchantID)
 			deliverPaymentWebhook(ctx, deps, session)
@@ -2213,6 +2288,8 @@ type InvoicePageData struct {
 	Amount               string
 	Currency             string
 	AmountDisplay        string
+	ReceivedDisplay      string
+	CanPay               bool
 	Status               string
 	StatusLabel          string
 	StatusClass          string
@@ -2229,6 +2306,7 @@ type InvoicePageData struct {
 // HandlePaymentInvoice renders a print-friendly invoice/receipt for a payment session.
 func HandlePaymentInvoice(deps PaymentHandlerDeps) fiber.Handler {
 	return func(c fiber.Ctx) error {
+		c.Set(fiber.HeaderCacheControl, "private, no-store")
 		token := c.Params("token")
 		session, err := deps.PaymentRepo.FindByToken(c.Context(), token)
 		if err != nil {
@@ -2244,12 +2322,11 @@ func HandlePaymentInvoice(deps PaymentHandlerDeps) fiber.Handler {
 			}
 		}
 
-		isPaid := session.Status == models.PaymentStatusPaid
+		state := checkoutPayerState(*session, time.Now())
 		productName, productDescription, productLogoURL := lookupCheckoutProduct(c.Context(), deps, session.ProductID)
 		if productName == "" {
 			productName = "Gateway Pay"
 		}
-		statusClass := invoiceStatusClass(session.Status)
 		data := InvoicePageData{
 			Title:              "Fatura #" + session.OrderID,
 			OrderID:            session.OrderID,
@@ -2260,16 +2337,22 @@ func HandlePaymentInvoice(deps PaymentHandlerDeps) fiber.Handler {
 			Amount:             session.Amount,
 			Currency:           strings.ToUpper(strings.TrimSpace(session.Currency)),
 			AmountDisplay:      invoiceAmountDisplay(session),
-			Status:             session.Status,
-			StatusLabel:        invoiceStatusLabel(session.Status),
-			StatusClass:        statusClass,
-			IsPaid:             isPaid,
+			ReceivedDisplay:    checkoutResultAmountDisplay(session),
+			Status:             state.Status,
+			StatusLabel:        invoiceStatusLabel(state.Status),
+			StatusClass:        invoiceStatusClass(state.Status),
+			IsPaid:             state.Paid,
+			CanPay:             !state.Terminal && state.Status != checkoutStateConfirming,
 			Symbol:             strings.ToUpper(strings.TrimSpace(session.SelectedSymbol)),
 			CreatedAt:          session.CreatedAt.Format("02.01.2006 15:04"),
 			CheckoutURL:        "/checkout/" + session.SessionToken,
 		}
-		if data.AmountDisplay == " " {
-			data.AmountDisplay = ""
+		if models.IsDonationLinkType(session.LinkType) {
+			// A variable-amount link has no agreed invoice total.
+			data.AmountDisplay = data.ReceivedDisplay
+		}
+		if data.ReceivedDisplay == data.AmountDisplay {
+			data.ReceivedDisplay = ""
 		}
 		if data.Symbol != "" {
 			data.SelectedAssetLogoURL = checkoutResultAssetLogoURL(deps.AssetRegistry, data.Symbol)
@@ -2290,6 +2373,8 @@ func HandlePaymentInvoice(deps PaymentHandlerDeps) fiber.Handler {
 
 func invoiceStatusLabel(status string) string {
 	switch strings.TrimSpace(status) {
+	case checkoutStateConfirming:
+		return "Ödeme onaylanıyor"
 	case models.PaymentStatusPaid:
 		return "Tamamlandı"
 	case models.PaymentStatusCanceled:

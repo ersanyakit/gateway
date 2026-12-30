@@ -132,6 +132,19 @@ func TestCheckoutWatchSettlesVerifiedDepositExactlyOnce(t *testing.T) {
 	check(s.checkCheckout(ctx, chain, mismatch))
 	assertNoCredit()
 
+	// A refreshed quote can reuse the address and the asset. An in-flight
+	// lookup for the previous quote must neither reserve nor settle a receipt.
+	staleQuote := p
+	staleQuote.ExpectedAmountRaw = "12000"
+	rpc["/blocks/tip/height"] = "101"
+	check(s.checkCheckout(ctx, chain, staleQuote))
+	assertNoCredit()
+	rpc["/blocks/tip/height"] = "102"
+	if err := s.checkCheckout(ctx, chain, staleQuote); !errors.Is(err, repositories.ErrChainFactInvalid) {
+		t.Fatalf("expected stale quote rejection, got %v", err)
+	}
+	assertNoCredit()
+
 	// A poll can still hold a pre-cancellation snapshot after the DB commit.
 	canceled, changed, err := s.PaymentRepo.Cancel(ctx, p.SessionToken)
 	check(err)
@@ -413,6 +426,41 @@ func TestCheckoutWatchSettlesVerifiedDepositExactlyOnce(t *testing.T) {
 	assertCount(&models.Block{}, 1) // only the legacy fixture
 	assertCount(&models.ChainState{}, 0)
 	assertAvailable("100000")
+
+	// Legacy donation links remain payable even when an old expiry worker
+	// marked them expired. Only a verified payment may change that status.
+	p = create()
+	deadline = time.Now().Add(-30 * time.Second)
+	p.Status, p.ExpiresAt = models.PaymentStatusExpired, &deadline
+	if checkoutOpen(p, id) {
+		t.Fatal("expired fixed checkout is still open")
+	}
+	p.LinkType, p.ExpectedAmountRaw = models.PaymentLinkTypeDonation, ""
+	check(db.Model(&p).Select("link_type", "status", "expires_at", "expected_amount_raw").Updates(&p).Error)
+	hash, observedAt = strings.Repeat("6", 64), time.Now().Unix()
+	rpc["/address/"+receiver+"/txs"] = "[" + transaction(receiver) + "]"
+	rpc["/tx/"+hash] = transaction(receiver)
+	rpc["/blocks/tip/height"] = "101"
+	check(s.checkCheckout(ctx, chain, p))
+	held, err = s.PaymentRepo.FindByID(ctx, p.ID)
+	check(err)
+	if held.Status != models.PaymentStatusExpired || !held.AwaitingCheckoutConfirmations(time.Now()) {
+		t.Fatal("legacy donation did not retain the transfer for confirmation")
+	}
+	assertAvailable("100000")
+	delete(rpc, "/address/"+receiver+"/txs")
+	rpc["/blocks/tip/height"] = "102"
+	check(s.checkCheckout(ctx, chain, *held))
+	check(s.checkCheckout(ctx, chain, *held))
+	got, err = s.PaymentRepo.FindByID(ctx, p.ID)
+	check(err)
+	if got.Status != models.PaymentStatusPaid || got.PaymentOutcome != models.PaymentOutcomeDonation ||
+		got.CheckoutPendingUntil != nil || txRescanPtrString(got.TxHash) != hash || checkoutOpen(*got, id) {
+		t.Fatal("confirmed legacy donation did not complete checkout")
+	}
+	assertCount(&models.Deposit{}, 9)
+	assertCount(&models.Block{}, 1)
+	assertAvailable("112500")
 }
 
 func TestCheckoutOpenConfirmedContribution(t *testing.T) {

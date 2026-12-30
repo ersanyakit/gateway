@@ -1,18 +1,13 @@
     <header class="crypto-header">
-      <a class="crypto-header-left" href="{{.CheckoutURL}}">
-        <span class="crypto-header-icon">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
-        </span>
-        <span>
-          <span class="crypto-header-title">Gateway Pay</span>
-          <span class="crypto-header-sub">{{.Locale.Text.secure}}</span>
-        </span>
+      <a class="crypto-header-left" href="{{.CheckoutURL}}"{{if .ResultKind}} title="{{.Locale.Text.back}}"{{end}}>
+        {{template "gateway/identity"}}
+        {{if and .ResultKind (not .Session)}}{{template "gateway/secure" .}}{{end}}
       </a>
       {{if .Locale.Options}}
       <div class="crypto-header-tools">
         <div class="crypto-lang-switch">
           <button class="crypto-lang-trigger" type="button" data-language-open aria-label="{{.Locale.Text.changeLanguage}}" aria-haspopup="dialog" aria-expanded="false" aria-controls="checkoutLanguageDialog">
-            <img class="crypto-lang-flag" src="/static/icons/flags/{{.Locale.Flag}}.svg" width="18" height="18" alt="" decoding="async" aria-hidden="true">
+            <img class="crypto-lang-flag" src="/static/icons/flags/{{.Locale.Flag}}.svg" width="22" height="22" alt="" decoding="async">
             <span class="crypto-lang-current">{{.Locale.Name}}</span>
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"></path></svg>
           </button>
@@ -25,6 +20,9 @@
     <dialog class="crypto-lang-dialog" id="checkoutLanguageDialog" data-language-dialog aria-modal="true" aria-labelledby="checkoutLanguageTitle">
       <div class="crypto-lang-dialog-surface">
         <div class="crypto-lang-dialog-header">
+            <span class="crypto-lang-globe" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"></circle><ellipse cx="12" cy="12" rx="4.4" ry="9.5"></ellipse><path d="M2.5 12h19M4.5 6.5a17 17 0 0 0 15 0M4.5 17.5a17 17 0 0 1 15 0"></path></svg>
+            </span>
           <div>
             <p>{{.Locale.Text.language}}</p>
             <h2 id="checkoutLanguageTitle">{{.Locale.Text.chooseLanguage}}</h2>
@@ -37,15 +35,102 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M16.5 16.5 21 21"></path></svg>
           <input type="search" data-language-search aria-label="{{.Locale.Text.searchLanguage}}" placeholder="{{.Locale.Text.searchLanguage}}" autocomplete="off">
         </label>
-        <nav class="crypto-lang-options" aria-label="{{.Locale.Text.availableLanguages}}">
+          <div class="crypto-lang-results" role="status">
+            <span>{{.Locale.Text.availableLanguages}}</span>
+            <bdi data-language-count>{{len .Locale.Options}}</bdi>
+          </div>
+          <nav class="crypto-lang-options" aria-label="{{.Locale.Text.availableLanguages}}">
           {{range .Locale.Options}}
           <a class="crypto-lang-option{{if eq .Code $.Locale.Code}} active{{end}}" href="{{.URL}}" lang="{{.Code}}" hreflang="{{.Code}}" aria-label="{{.Name}}" {{if eq .Code $.Locale.Code}}aria-current="page"{{end}}>
-            <img class="crypto-lang-flag" src="/static/icons/flags/{{.Flag}}.svg" width="22" height="22" alt="" loading="lazy" decoding="async" aria-hidden="true">
+              <img class="crypto-lang-flag" src="/static/icons/flags/{{.Flag}}.svg" width="30" height="30" alt="" loading="lazy" decoding="async">
             <span class="crypto-lang-name" dir="auto">{{.Name}}</span>
+              {{if eq .Code $.Locale.Code}}<svg class="crypto-lang-check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"></path></svg>{{end}}
           </a>
           {{end}}
         </nav>
-        <p class="crypto-lang-empty" role="status" hidden data-language-empty>0 / {{len .Locale.Options}}</p>
+          <p class="crypto-lang-empty" hidden data-language-empty>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"></circle><path d="m15 15 6 6M7.5 10h5"></path></svg>
+            <bdi>0 / {{len .Locale.Options}}</bdi>
+          </p>
       </div>
     </dialog>
     {{end}}
+
+{{define "gateway/secure"}}
+<span class="crypto-header-sub">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><path d="m8.5 12 2.4 2.4 4.8-5"></path></svg>
+  {{.Locale.Text.secure}}
+</span>
+{{end}}
+
+{{define "gateway/product"}}
+  {{if .ProductLogoURL}}
+  <img class="crypto-product-logo" src="{{.ProductLogoURL}}" alt="">
+  {{else}}
+  <span class="crypto-product-avatar" aria-hidden="true">
+    <svg viewBox="0 0 24 24"><path d="M5.8 7h12.4a1.5 1.5 0 0 1 1.5 1.4l1.1 11a1.5 1.5 0 0 1-1.5 1.6H4.7a1.5 1.5 0 0 1-1.5-1.6l1.1-11A1.5 1.5 0 0 1 5.8 7ZM9 9V5a3 3 0 0 1 6 0v4"></path></svg>
+  </span>
+  {{end}}
+  <div class="crypto-product-copy">
+    <strong class="crypto-product-title" dir="auto">{{if .ProductName}}{{.ProductName}}{{else}}{{.Locale.Text.order}}{{end}}</strong>
+    {{if .ProductDescription}}<p class="crypto-product-description" dir="auto">{{.ProductDescription}}</p>{{end}}
+    {{if .CheckoutState}}
+    <div class="crypto-product-meta">
+      {{template "gateway/reference" .}}
+      {{if not .IsDonation}}<strong dir="ltr">{{.Session.Amount}} {{.Session.Currency}}</strong>{{end}}
+    </div>
+    {{end}}
+  </div>
+{{end}}
+
+{{define "gateway/reference"}}
+  {{if .Session.OrderID}}
+  <button type="button" class="crypto-order-id" title="{{.Locale.Text.copy}} · {{.Session.OrderID}}" aria-label="{{.Locale.Text.copy}} · {{.Locale.Text.orderID}} {{.Session.OrderID}}" data-copy-value="{{.Session.OrderID}}">
+    {{if or .ProductName (not .CheckoutState)}}<span>{{.Locale.Text.order}}</span>{{end}}
+    <bdi>{{.Session.OrderID}}</bdi>
+    {{template "gateway/copyIcon"}}
+  </button>
+  {{end}}
+{{end}}
+
+{{define "gateway/timer"}}
+  {{if not .CheckoutState.Terminal}}
+  <div class="crypto-timer"{{if not .IsDonation}} data-countdown-unix="{{.ExpiresAtUnix}}"{{end}}{{if .CheckoutState}} data-payable-action{{if not .CheckoutState.Payable}} hidden{{end}}{{end}}>
+    {{if .IsDonation}}
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12C9 8 7.8 7 5.8 7a5 5 0 0 0 0 10c4.4 0 8-10 12.4-10a5 5 0 0 1 0 10c-2 0-3.2-1-6.2-5Z"></path></svg>
+    <span>{{.Locale.Text.noExpiry}}</span>
+    {{else}}
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 6v6l4 2"></path></svg>
+    <span>--:--</span>
+    {{end}}
+  </div>
+  {{end}}
+{{end}}
+
+{{define "gateway/copyIcon"}}<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2.5"></rect><path d="M5.5 15A2.5 2.5 0 0 1 3 12.5v-7A2.5 2.5 0 0 1 5.5 3h7A2.5 2.5 0 0 1 15 5.5"></path></svg>{{end}}
+
+
+{{define "gateway/identity"}}
+        <span class="crypto-header-icon" aria-hidden="true">G</span>
+        <span class="crypto-header-title">Gateway Pay</span>
+{{end}}
+
+{{define "gateway/documentProduct"}}
+  <div class="crypto-product-strip compact crypto-result-product-strip invoice-product-strip">
+    {{if .ProductLogoURL}}
+    <img class="crypto-product-logo compact invoice-product-logo" src="{{.ProductLogoURL}}" alt="">
+    {{else}}
+    <span class="crypto-product-avatar invoice-product-avatar" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><path d="m8.5 12 2.4 2.4 4.8-5"></path></svg>
+    </span>
+    {{end}}
+    <div class="crypto-product-copy">
+      <strong class="crypto-product-title" dir="auto">{{if .ProductName}}{{.ProductName}}{{else}}Gateway Pay{{end}}</strong>
+      {{if .ProductDescription}}<p class="crypto-product-description" dir="auto">{{.ProductDescription}}</p>{{end}}
+    </div>
+  </div>
+{{end}}
+
+{{define "gateway/printIcon"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8V3h12v5M6 17H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6zM17 11h1"></path></svg>{{end}}
+
+{{define "gateway/documentIcon"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h8l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2ZM13 2v6h6M8 12h7m-7 4h5"></path></svg>{{end}}

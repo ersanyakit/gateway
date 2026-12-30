@@ -963,6 +963,25 @@ func TestFilterOwnedInboundEventsDropsOtherMerchantEventsInMixedTransaction(t *t
 	}
 }
 
+func TestMerchantCannotClaimTreasuryTopUp(t *testing.T) {
+	db, a, _ := rescanWallets(t)
+	if err := db.Model(&a).Update("hd_address_id", 0).Error; err != nil {
+		t.Fatal(err)
+	}
+	from, amount, confirmed := "0x9999999999999999999999999999999999999999", "100", models.TransactionStatusConfirmed
+	s := &Service{
+		Registry:   configurations.NewAssetRegistry(),
+		WalletRepo: repositories.NewWalletRepo(repositories.NewDomainRepo(repositories.NewMerchantRepo(db, nil))),
+	}
+	topUp := []eventCandidate{{Type: "deposit", Tx: &types.TransactionParam{ChainID: constants.Ethereum, Hash: stringPtr("0xtopup"), From: &from, To: &a.EthereumAddress, Amount: &amount, Status: &confirmed}}}
+	if events, err := s.filterOwnedInboundEvents(t.Context(), constants.Ethereum, topUp, &a.MerchantID); !errors.Is(err, ErrUnauthorizedTx) {
+		t.Fatalf("merchant claimed a treasury top-up: %+v, %v", events, err)
+	}
+	if events, err := s.filterOwnedInboundEvents(t.Context(), constants.Ethereum, topUp, nil); err != nil || len(events) != 1 {
+		t.Fatalf("operator rescan = %+v, %v", events, err)
+	}
+}
+
 func TestRescanSingleHashScopesDepositsAndSettlesOnce(t *testing.T) {
 	db, a, b := rescanWallets(t)
 	ctx := t.Context()
@@ -1716,7 +1735,7 @@ func observeCorrectionWait(t *testing.T, db *gorm.DB) func() {
 }
 
 // Public EVM nodes rarely offer trace_transaction. A plain transfer to a
-// merchant wallet must still be recorded, by hand and in the background.
+// merchant wallet must still be verifiable by manual rescan and by checkout.
 func TestDirectEVMTransferNeedsNoTraces(t *testing.T) {
 	ctx := t.Context()
 	db := testdb.Open(t)
@@ -1771,6 +1790,6 @@ func TestDirectEVMTransferNeedsNoTraces(t *testing.T) {
 	id := chain.ChainID()
 	service.checkout = &models.PaymentSession{SelectedChainID: &id, SelectedSymbol: "CHZ", SelectedDecimals: 18, DepositAddress: receiver, CreatedAt: time.Now().Add(-time.Hour)}
 	if events, err = service.scanEVM(ctx, chain, hash); err != nil || len(events) != 1 || traced != 0 {
-		t.Fatalf("background check: events=%d traced=%d err=%v", len(events), traced, err)
+		t.Fatalf("checkout check: events=%d traced=%d err=%v", len(events), traced, err)
 	}
 }

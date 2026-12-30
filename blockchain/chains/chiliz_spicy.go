@@ -119,7 +119,7 @@ func (s *ChilizSpicyChain) SweepERC20To(ctx context.Context, wallet blockchain.W
 	return evmSweepERC20To(ctx, s.Name(), s.ChainID(), s.RPCs(), wallet, contractAddr, toAddress)
 }
 
-func (s *ChilizSpicyChain) PrefundGas(ctx context.Context, reserveWallet blockchain.WalletDetails, userAddress string) (bool, error) {
+func (s *ChilizSpicyChain) PrefundGas(ctx context.Context, reserveWallet blockchain.WalletDetails, userAddress string) (*blockchain.TransactionResult, error) {
 	return evmPrefundGas(ctx, s.Name(), s.ChainID(), s.RPCs(), reserveWallet, userAddress, evmGasThreshold(), evmGasPrefundAmount())
 }
 

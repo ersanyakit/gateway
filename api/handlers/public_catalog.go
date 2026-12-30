@@ -93,6 +93,10 @@ func CatalogHandlers(registry *asset.Registry) map[string]fiber.Handler {
 			for _, step := range page.Steps {
 				data.Steps = append(data.Steps, step.text(lang))
 			}
+			if page.Path == "/pricing" {
+				fees := currentPlatformFees()
+				data.Summary = strings.NewReplacer("{payment}", fees.Payment(lang), "{withdrawal}", fees.Withdrawal(lang), "{refund}", fees.Refund(lang)).Replace(data.Summary)
+			}
 			switch page.Path {
 			case "/products/payment-button", "/products/widget", "/products/donations", "/products/pos", "/products/subscriptions", "/pricing", "/help/status":
 				data.Tool = "interactive"

@@ -53,7 +53,6 @@ func TestGatewayPrometheusAlertRulesAreValidAndCoverMoneyPath(t *testing.T) {
 			}
 			seenAlerts[rule.Alert] = true
 			for _, metric := range []string{
-				"gateway_deposit_watch_age_seconds",
 				"gateway_provider_lag_blocks",
 				"gateway_webhook_delivery_backlog",
 				"gateway_production_signer_ready",
@@ -69,7 +68,6 @@ func TestGatewayPrometheusAlertRulesAreValidAndCoverMoneyPath(t *testing.T) {
 	}
 	for _, alert := range []string{
 		"GatewayDown",
-		"GatewayDepositWatchStale",
 		"GatewayProviderLag",
 		"GatewayWebhookBacklog",
 		"GatewayWebhookDeadLetters",
@@ -82,7 +80,6 @@ func TestGatewayPrometheusAlertRulesAreValidAndCoverMoneyPath(t *testing.T) {
 		}
 	}
 	for _, metric := range []string{
-		"gateway_deposit_watch_age_seconds",
 		"gateway_provider_lag_blocks",
 		"gateway_webhook_delivery_backlog",
 		"gateway_production_signer_ready",
@@ -94,9 +91,9 @@ func TestGatewayPrometheusAlertRulesAreValidAndCoverMoneyPath(t *testing.T) {
 			t.Fatalf("metric %s is not covered by alert expressions", metric)
 		}
 	}
-	for _, forbidden := range []string{"api_secret", "webhook_secret", "private_key", "mnemonic", "raw_signature"} {
+	for _, forbidden := range []string{"GatewayDepositWatchStale", "gateway_deposit_watch_age_seconds", "api_secret", "webhook_secret", "private_key", "mnemonic", "raw_signature"} {
 		if strings.Contains(string(raw), forbidden) {
-			t.Fatalf("alert rules leaked forbidden token %q", forbidden)
+			t.Fatalf("alert rules contain forbidden token %q", forbidden)
 		}
 	}
 }

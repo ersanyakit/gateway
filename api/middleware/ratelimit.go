@@ -78,6 +78,7 @@ var (
 	checkoutLimiter      = newRateLimiter(60, time.Minute)
 	apiKeyLimiter        = newRateLimiter(envInt("API_KEY_RATE_LIMIT_PER_MINUTE", 120), time.Minute)
 	adminAuthLimiter     = newRateLimiter(envInt("ADMIN_AUTH_RATE_LIMIT_PER_MINUTE", 8), time.Minute)
+	merchantLoginLimiter = newRateLimiter(10, time.Minute)
 )
 
 func envInt(key string, fallback int) int {
@@ -159,6 +160,16 @@ func RateLimitCheckout() fiber.Handler {
 		key := helpers.ClientIPString(c)
 		if !checkoutLimiter.allow(key) {
 			return c.Status(fiber.StatusTooManyRequests).SendString("Too many requests")
+		}
+		return c.Next()
+	}
+}
+
+func RateLimitMerchantLogin() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		email := strings.ToLower(strings.TrimSpace(c.FormValue("email")))
+		if !merchantLoginLimiter.allow(helpers.ClientIPString(c) + ":" + hashRateLimitSecret(email)) {
+			return c.Status(fiber.StatusTooManyRequests).SendString("Çok fazla giriş denemesi yaptınız. Bir dakika sonra tekrar deneyin.")
 		}
 		return c.Next()
 	}

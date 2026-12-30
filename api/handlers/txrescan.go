@@ -21,7 +21,7 @@ func HandleDealerTxRescan(deps DealerDeps) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		merchant, ok := requireDealerMerchant(c, deps.MerchantService)
 		if !ok {
-			return redirectWithError(c, "/merchant/login", "Devam etmek için giriş yapmalısın.")
+			return redirectWithError(c, "/merchant/login", "Devam etmek için giriş yapın.")
 		}
 		chainID, txHash, err := parseTxRescanInput(c)
 		if err != nil {
@@ -29,7 +29,7 @@ func HandleDealerTxRescan(deps DealerDeps) fiber.Handler {
 		}
 		service := txRescanServiceFromDealerDeps(deps)
 		if service == nil {
-			return redirectWithError(c, "/merchant/dashboard/rescan", "Tx rescan servisi hazır değil.")
+			return redirectWithError(c, "/merchant/dashboard/rescan", "Şu anda işlem kontrolü yapılamıyor. Lütfen daha sonra tekrar deneyin.")
 		}
 		ctx, cancel := requestTimeout(c, txRescanRequestTimeout)
 		defer cancel()
@@ -46,7 +46,7 @@ func HandleAdminTxRescan(deps DealerDeps) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		adminEmail, ok := requireAdmin(c)
 		if !ok {
-			return redirectWithError(c, "/admin/login", "Admin girişi gerekli.")
+			return redirectWithError(c, "/admin/login", "Devam etmek için yönetici hesabınızla giriş yapın.")
 		}
 		chainID, txHash, err := parseTxRescanInput(c)
 		if err != nil {
@@ -54,7 +54,7 @@ func HandleAdminTxRescan(deps DealerDeps) fiber.Handler {
 		}
 		service := txRescanServiceFromDealerDeps(deps)
 		if service == nil {
-			return redirectWithError(c, "/admin/rescan", "Tx rescan servisi hazır değil.")
+			return redirectWithError(c, "/admin/rescan", "Şu anda işlem kontrolü yapılamıyor. Lütfen daha sonra tekrar deneyin.")
 		}
 		ctx, cancel := requestTimeout(c, txRescanRequestTimeout)
 		defer cancel()
@@ -170,7 +170,7 @@ func parseTxRescanInput(c fiber.Ctx) (constants.ChainID, string, error) {
 	}
 	txHash := strings.TrimSpace(firstNonEmpty(c.FormValue("tx_hash"), c.FormValue("hash")))
 	if txHash == "" {
-		return 0, "", errors.New("Tx hash zorunlu.")
+		return 0, "", errors.New("İşlem kimliğini girin.")
 	}
 	return chainID, txHash, nil
 }
@@ -178,7 +178,7 @@ func parseTxRescanInput(c fiber.Ctx) (constants.ChainID, string, error) {
 func parseTxRescanChain(value string) (constants.ChainID, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
-		return 0, errors.New("Blockchain seçmelisin.")
+		return 0, errors.New("İşlemin yapıldığı ağı seçin.")
 	}
 	if parsed, err := strconv.ParseInt(value, 10, 64); err == nil {
 		chainID := constants.ChainID(parsed)
@@ -189,46 +189,46 @@ func parseTxRescanChain(value string) (constants.ChainID, error) {
 	if chainID := chainSlugToID(value); constants.IsSupportedChainID(chainID) {
 		return chainID, nil
 	}
-	return 0, fmt.Errorf("Desteklenmeyen blockchain: %s", value)
+	return 0, errors.New("Seçilen ağ desteklenmiyor.")
 }
 
 func txRescanSuccessMessage(result *txrescan.Result) string {
 	if result == nil {
-		return "Tx yeniden tarandı."
+		return "İşlem yeniden kontrol edildi."
 	}
-	parts := []string{fmt.Sprintf("%s tx yeniden tarandı: %d event işlendi", result.Chain, result.Events)}
+	parts := []string{fmt.Sprintf("%s ağında %d transfer kontrol edildi", chainLabel(result.ChainID), result.Events)}
 	if result.DepositsMatched > 0 {
-		parts = append(parts, fmt.Sprintf("%d deposit eşleşti", result.DepositsMatched))
+		parts = append(parts, fmt.Sprintf("%d transfer kayıtlı bir cüzdanla eşleşti", result.DepositsMatched))
 	}
 	if result.DepositsUnmatched > 0 {
-		parts = append(parts, fmt.Sprintf("%d tx wallet eşleşmedi; deposit yazılmadı", result.DepositsUnmatched))
+		parts = append(parts, fmt.Sprintf("%d transfer kayıtlı bir cüzdanla eşleşmediği için bakiyeye eklenmedi", result.DepositsUnmatched))
 	}
 	if result.TransactionsRecorded > 0 {
-		parts = append(parts, fmt.Sprintf("%d transaction kaydedildi", result.TransactionsRecorded))
+		parts = append(parts, fmt.Sprintf("%d işlem kaydedildi", result.TransactionsRecorded))
 	}
 	if result.DepositsFinalized > 0 {
-		parts = append(parts, fmt.Sprintf("%d deposit finalize oldu", result.DepositsFinalized))
+		parts = append(parts, fmt.Sprintf("%d transfer kesinleşti", result.DepositsFinalized))
 	}
 	if result.PaymentsSettled > 0 {
-		parts = append(parts, fmt.Sprintf("%d ödeme kapandı", result.PaymentsSettled))
+		parts = append(parts, fmt.Sprintf("%d ödeme tamamlandı", result.PaymentsSettled))
 	}
-	return strings.Join(parts, ", ") + "."
+	return strings.Join(parts, ". ") + "."
 }
 
 func txRescanErrorMessage(err error) string {
 	switch {
 	case errors.Is(err, txrescan.ErrTransactionNotFound):
-		return "Tx blockchain üzerinde bulunamadı."
+		return "İşlem seçilen ağda bulunamadı. Ağı ve işlem kimliğini kontrol edin."
 	case errors.Is(err, txrescan.ErrUnauthorizedTx):
-		return "Bu tx üye işyeri wallet adresleriyle eşleşmiyor."
+		return "Bu işlemde hesaba eklenebilecek bir transfer bulunamadı. Alıcı adresini ve varlığı kontrol edin."
 	case errors.Is(err, txrescan.ErrUnsupportedChain):
-		return "Bu blockchain için rescan desteklenmiyor."
+		return "Bu ağda işlem kontrolü desteklenmiyor."
 	case txRescanTimedOut(err):
-		return "Rescan zaman aşımına uğradı. İstek gönderildi ancak blockchain RPC yanıtı süresi doldu; tamamlandığı doğrulanamadı. Biraz sonra tekrar dene."
+		return "Süre dolduğu için işlem sonucu doğrulanamadı. Biraz sonra tekrar deneyin."
 	case errors.Is(err, context.Canceled):
-		return "Rescan tamamlanmadan iptal edildi. İşlemin tamamlandığı doğrulanamadı."
+		return "Kontrol iptal edildi. İşlem sonucu doğrulanamadı."
 	default:
-		return "İşlem yeniden taranamadı. Lütfen daha sonra tekrar deneyin."
+		return "İşlem kontrol edilemedi. Lütfen daha sonra tekrar deneyin."
 	}
 }
 

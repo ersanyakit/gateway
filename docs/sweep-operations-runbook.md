@@ -37,7 +37,7 @@ Broadcast-uncertain jobs must not retry blindly. They move to dead-letter with `
 
 Run:
 
-- `go test -p=1 -count=1 ./services/sweeps ./repositories`
+- `go test -p=1 -count=1 ./repositories`
 - `go test -p=1 -count=1 ./services/database ./services/dbmigrations`
 
 Production readiness still requires `GATEWAY_DB_MIGRATION_VERSION` to match `dbmigrations.LatestID()` and `services/database.VerifySchema` to pass.

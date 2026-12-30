@@ -889,12 +889,13 @@ func executeAutoSweepDepositWithJob(ctx context.Context, txModel *models.Transac
 
 	if reserveDetails != nil {
 		if shouldAttemptSweepPrefund(job) && reserveSweepPrefundAttempt(ctx, job) {
-			prefunded, err := chain.PrefundGas(ctx, *reserveDetails, userDetails.Address)
+			prefund, err := chain.PrefundGas(ctx, *reserveDetails, userDetails.Address)
 			if err != nil {
 				markSweepPrefundFailed(ctx, job, err)
 				log.Printf("auto-sweep: gas prefund [chain=%d addr=%s]: %v", txModel.ChainID, userDetails.Address, err)
-			} else if prefunded {
+			} else if prefund != nil {
 				markSweepPrefunded(ctx, job)
+				recordSweepPrefund(ctx, *job, *reserveWallet, userDetails.Address, prefund)
 				log.Printf("auto-sweep: gas prefunded to %s on chain %d", userDetails.Address, txModel.ChainID)
 				time.Sleep(5 * time.Second)
 			}
@@ -1042,6 +1043,23 @@ func markSweepPrefunded(ctx context.Context, job *models.SweepJob) {
 	}
 	if err := coreApplication.CORE.Router.SweepJobRepo.MarkPrefunded(ctx, job.ID); err != nil {
 		log.Printf("auto-sweep: mark prefunded job=%s: %v", job.ID, err)
+	}
+}
+
+// A lost record only understates platform costs, so it never blocks the sweep.
+func recordSweepPrefund(ctx context.Context, job models.SweepJob, reserve models.Wallet, toAddress string, prefund *blockchain.TransactionResult) {
+	router := coreApplication.CORE.Router
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	err := errors.New("native asset is not registered")
+	if native, ok := router.AssetRegistry().GetNative(job.ChainID); ok {
+		err = router.OutboundTransactionRepo.RecordGasPrefund(saveCtx, job, reserve, models.NetworkFee{
+			AmountRaw: prefund.AmountRaw, Symbol: native.GetSymbol(), Decimals: native.GetDecimals(),
+		}, toAddress, prefund.TxHash)
+	}
+	if err != nil {
+		log.Printf("auto-sweep: record gas prefund job=%s hash=%s: %v", job.ID, prefund.TxHash, err)
+		openOutboundLifecycleReconciliation(saveCtx, router.ReconciliationRepo, constants.ChainName(job.ChainID), job.MerchantID, nil, models.OutboundResourceGasPrefund, job.ID.String(), models.OutboundStatusBroadcasted, "gas_prefund_not_recorded", err, prefund.TxHash)
 	}
 }
 
@@ -1221,7 +1239,12 @@ func publishPaymentUpdate(session *models.PaymentSession) {
 	if session == nil || coreApplication.CORE == nil || coreApplication.CORE.Router == nil || coreApplication.CORE.Router.PaymentHub == nil {
 		return
 	}
-	coreApplication.CORE.Router.PaymentHub.Broadcast(session.SessionToken, paymentRealtimeBroadcastEvent(session))
+	router := coreApplication.CORE.Router
+	event := paymentRealtimeBroadcastEvent(session)
+	if event.Terminal {
+		router.CancelCheckoutWatch(*session)
+	}
+	router.PaymentHub.Broadcast(session.SessionToken, event)
 }
 
 func paymentRealtimeBroadcastEvent(session *models.PaymentSession) realtime.PaymentEvent {
@@ -2055,17 +2078,24 @@ func finalizeProcessingTransfers(ctx context.Context) {
 			log.Println("Processing withdrawal query error:", err)
 		} else {
 			for _, request := range withdrawals {
-				terminalTx, finalityErr := outboundTerminalTransaction(ctx, router.TxRescanService, models.OutboundTransaction{
-					MerchantID: request.MerchantID, WalletID: request.WalletID, ChainName: request.Chain,
+				expected := models.OutboundTransaction{
+					ResourceType: models.OutboundResourceWithdrawal, ResourceID: request.ID,
+					MerchantID: request.MerchantID, DomainID: request.DomainID, WalletID: request.WalletID, ChainName: request.Chain,
 					TxHash: request.TxHash, ToAddress: request.ToAddress, AmountRaw: request.AmountRaw,
 					Symbol: request.Symbol, Token: request.Token,
-				})
+				}
+				terminalTx, finalityErr := outboundTerminalTransaction(ctx, router.TxRescanService, expected)
 				if finalityErr != nil {
 					log.Printf("Processing withdrawal finality lookup error %s: %v\n", request.ID, finalityErr)
 					openOutboundLifecycleReconciliation(ctx, router.ReconciliationRepo, request.Chain, request.MerchantID, request.DomainID, "withdrawal", request.ID.String(), request.Status, "outbound_finality_lookup_failed", finalityErr, request.TxHash)
 					continue
 				}
 				if terminalTx == nil {
+					continue
+				}
+				if err := postOutboundNetworkFee(ctx, router, expected, *terminalTx); err != nil {
+					log.Printf("Outbound network fee error %s/%s: %v\n", expected.ResourceType, expected.ResourceID, err)
+					openOutboundLifecycleReconciliation(ctx, router.ReconciliationRepo, expected.ChainName, expected.MerchantID, expected.DomainID, expected.ResourceType, expected.ResourceID.String(), models.OutboundStatusConfirming, "outbound_network_fee_failed", err, expected.TxHash)
 					continue
 				}
 				if terminalTx.Status == models.TransactionStatusFailed {
@@ -2125,7 +2155,9 @@ func finalizeProcessingTransfers(ctx context.Context) {
 					continue
 				}
 				chainName := outboundRefundChainName(refund, *session)
+				refundDomainID := refund.DomainID
 				expected := models.OutboundTransaction{
+					ResourceType: models.OutboundResourceRefund, ResourceID: refund.ID, DomainID: &refundDomainID,
 					MerchantID: refund.MerchantID, ChainName: chainName, TxHash: refund.TxHash,
 					ToAddress: refund.ToAddress, AmountRaw: refund.AmountRaw, Symbol: refund.Symbol, Token: refund.Token,
 				}
@@ -2140,6 +2172,11 @@ func finalizeProcessingTransfers(ctx context.Context) {
 					continue
 				}
 				if terminalTx == nil {
+					continue
+				}
+				if err := postOutboundNetworkFee(ctx, router, expected, *terminalTx); err != nil {
+					log.Printf("Outbound network fee error %s/%s: %v\n", expected.ResourceType, expected.ResourceID, err)
+					openOutboundLifecycleReconciliation(ctx, router.ReconciliationRepo, expected.ChainName, expected.MerchantID, expected.DomainID, expected.ResourceType, expected.ResourceID.String(), models.OutboundStatusConfirming, "outbound_network_fee_failed", err, expected.TxHash)
 					continue
 				}
 				if terminalTx.Status == models.TransactionStatusFailed {
@@ -2192,6 +2229,7 @@ func finalizeProcessingTransfers(ctx context.Context) {
 		}
 	}
 	finalizeSweepTransfers(ctx, router, changed)
+	finalizeGasPrefunds(ctx, router)
 	notifyChangedMerchants(router.PaymentHub, changed)
 }
 
@@ -2232,6 +2270,52 @@ func finalizeSweepTransfers(ctx context.Context, router *routes.Router, changed 
 		changed[job.MerchantID] = struct{}{}
 		if proof.Status == models.TransactionStatusFailed {
 			openSweepLedgerReconciliation(ctx, job, nil, "sweep_execution_failed", errors.New("sweep failed on chain"))
+		}
+	}
+}
+
+// The platform pays network fees. Book the verified cost before the transfer
+// reaches its final state: the entry is keyed by transaction hash, so a retry
+// after a crash cannot charge it twice.
+func postOutboundNetworkFee(ctx context.Context, router *routes.Router, outbound models.OutboundTransaction, proof models.Transaction) error {
+	if router.LedgerRepo == nil {
+		return repositories.ErrLedgerReservationRequired
+	}
+	outbound.ChainID = proof.ChainID
+	if proof.NetworkFee == nil {
+		// Some nodes omit the fee. Never hold up a finished payout for it.
+		openOutboundLifecycleReconciliation(ctx, router.ReconciliationRepo, outbound.ChainName, outbound.MerchantID, outbound.DomainID, outbound.ResourceType, outbound.ResourceID.String(), models.OutboundStatusConfirming, "outbound_network_fee_unknown", errors.New("provider did not report the network fee"), outbound.TxHash)
+		return nil
+	}
+	return router.LedgerRepo.PostNetworkFee(ctx, outbound, *proof.NetworkFee)
+}
+
+func finalizeGasPrefunds(ctx context.Context, router *routes.Router) {
+	if router.OutboundTransactionRepo == nil || router.TxRescanService == nil {
+		return
+	}
+	rows, err := router.OutboundTransactionRepo.PendingGasPrefunds(ctx, 25)
+	if err != nil {
+		log.Printf("Gas prefund query failed: %v", err)
+		return
+	}
+	for _, row := range rows {
+		if ctx.Err() != nil {
+			return
+		}
+		proof, err := outboundTerminalTransaction(ctx, router.TxRescanService, row)
+		if err == nil && proof != nil {
+			err = router.OutboundTransactionRepo.FinalizeGasPrefund(ctx, row.ID, *proof)
+			if err == nil {
+				continue
+			}
+		}
+		if err != nil {
+			log.Printf("Gas prefund finality failed id=%s: %v", row.ID, err)
+			openOutboundLifecycleReconciliation(ctx, router.ReconciliationRepo, row.ChainName, row.MerchantID, row.DomainID, row.ResourceType, row.ID.String(), row.Status, "gas_prefund_finality_failed", err, row.TxHash)
+		}
+		if err := router.OutboundTransactionRepo.DeferGasPrefund(ctx, row); err != nil {
+			log.Printf("Gas prefund deferral failed id=%s: %v", row.ID, err)
 		}
 	}
 }
@@ -2343,9 +2427,7 @@ func startChainInfrastructure(ctx context.Context) error {
 				continue
 			}
 
-			// Open checkouts are followed closely. The same watcher checks
-			// closed pages and static addresses in the background. There is
-			// no global block or slot subscription.
+			// The worker stays idle until a checkout subscribes to a selected address.
 			worker := txrescan.NewCheckoutWatcher(ctx, chain, router.TxRescanService)
 			router.CheckoutWatchers[chain.ChainID()] = worker
 			if err := chain.AddWorker(worker); err != nil {

@@ -1,0 +1,21 @@
+<section class="merchant-auth merchant-login" aria-labelledby="verify-title">
+  <div class="auth-heading">
+    <img class="auth-art" src="/assets/illustrations/merchant-login.avif" width="512" height="512" alt="" draggable="false">
+    <h1 id="verify-title">İki adımlı doğrulama</h1>
+    <p>Doğrulama uygulamanızdaki 6 haneli kodu girin.</p>
+  </div>
+  <div class="auth-card">
+    {{if .Error}}<div role="alert" class="auth-notice">{{.Error}}</div>{{end}}
+    <form method="post" action="/merchant/2fa/verify">
+      <div class="auth-field">
+        <label for="verify-code">Doğrulama kodu</label>
+        <input id="verify-code" name="code" type="text" autocomplete="one-time-code" placeholder="000000" minlength="6" maxlength="48" spellcheck="false" autocapitalize="off" aria-describedby="verify-help" required autofocus>
+      </div>
+      <div class="auth-actions">
+        <a href="{{.LogoutURL}}">Vazgeç</a>
+        <button type="submit">Girişi tamamla {{template "panel-icon" "next"}}</button>
+      </div>
+    </form>
+    <p id="verify-help" class="auth-return">Uygulamaya erişemiyorsanız tek kullanımlık kurtarma kodlarından birini girin.</p>
+  </div>
+</section>

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"core/models"
 	"core/services/realtime"
 
+	"github.com/fasthttp/websocket"
 	"github.com/gofiber/fiber/v3"
 	fiberhtml "github.com/gofiber/template/html/v3"
 	"github.com/google/uuid"
@@ -139,6 +141,7 @@ func TestHandleCheckoutStatusWatchFallback(t *testing.T) {
 		wantCalls                     int
 	}{
 		{"plain API read", "", models.PaymentStatusAwaitingPayment, "", nil, 0},
+		{"unbound watch header", "1", models.PaymentStatusAwaitingPayment, "", nil, 0},
 		{"invalid flag", "true", models.PaymentStatusAwaitingPayment, "", nil, 0},
 		{"fallback poll", "1", models.PaymentStatusAwaitingPayment, "", nil, 1},
 		{"no asset selected", "1", models.PaymentStatusPending, "", nil, 0},
@@ -159,11 +162,17 @@ func TestHandleCheckoutStatusWatchFallback(t *testing.T) {
 				session.SelectedSymbol = "ETH"
 				session.DepositAddress = "0x1111111111111111111111111111111111111111"
 			}
-			calls := 0
+			calls, canceled := 0, 0
 			app := fiber.New()
 			app.Get("/checkout/:token/status.json", HandleCheckoutStatus(PaymentHandlerDeps{
 				PaymentRepo: &fakePaymentSessionRepo{sessions: []*models.PaymentSession{session}},
 				PaymentHub:  realtime.NewPaymentHub(),
+				CancelCheckoutWatch: func(got models.PaymentSession) {
+					if got.ID != session.ID {
+						t.Error("unexpected cancellation")
+					}
+					canceled++
+				},
 				WatchCheckout: func(got models.PaymentSession, once bool) func() {
 					calls++
 					if !once || got.ID != session.ID || got.SelectedChainID == nil ||
@@ -173,7 +182,11 @@ func TestHandleCheckoutStatusWatchFallback(t *testing.T) {
 					return func() {}
 				},
 			}))
-			req := httptest.NewRequest(http.MethodGet, "/checkout/watch-test/status.json?address=other", nil)
+			path := "/checkout/watch-test/status.json?address=other"
+			if tc.header != "" && tc.name != "unbound watch header" {
+				path += "&selection=" + checkoutSelection(*session)
+			}
+			req := httptest.NewRequest(http.MethodGet, path, nil)
 			if tc.header != "" {
 				req.Header.Set("X-Checkout-Watch", tc.header)
 			}
@@ -185,7 +198,152 @@ func TestHandleCheckoutStatusWatchFallback(t *testing.T) {
 			if resp.StatusCode != http.StatusOK || calls != tc.wantCalls {
 				t.Fatalf("status=%d watch calls=%d, want 200 and %d calls", resp.StatusCode, calls, tc.wantCalls)
 			}
+			if (canceled == 1) != (tc.expires != nil) {
+				t.Fatalf("unexpected expiry cancellations: %d", canceled)
+			}
 		})
+	}
+}
+
+func TestCheckoutSelectionBindsPayPageToItsInstructions(t *testing.T) {
+	chain := constants.Ethereum
+	session := &models.PaymentSession{
+		ID: uuid.New(), SessionToken: "tab", Status: models.PaymentStatusAwaitingPayment,
+		SelectedChainID: &chain, SelectedSymbol: "ETH", DepositAddress: "receiver",
+		SelectedDecimals: 18, ExpectedAmountRaw: "1000000000000000000",
+	}
+	repo := &fakeCheckoutMutationRepo{fakePaymentSessionRepo: &fakePaymentSessionRepo{sessions: []*models.PaymentSession{session}}}
+	var canceled []string
+	deps := PaymentHandlerDeps{
+		PaymentRepo: repo, PaymentHub: realtime.NewPaymentHub(),
+		WatchCheckout: func(models.PaymentSession, bool) func() {
+			t.Error("stale page started a watch")
+			return func() {}
+		},
+		CancelCheckoutWatch: func(p models.PaymentSession) { canceled = append(canceled, checkoutSelection(p)) },
+	}
+	app := fiber.New(fiber.Config{Views: fiberhtml.New("../../views", ".html")})
+	app.Get("/checkout/:token/pay", HandleCheckoutPay(deps))
+	app.Get("/checkout/:token/status.json", HandleCheckoutStatus(deps))
+	app.Get("/checkout/:token/qr.svg", HandleCheckoutQRCodeSVG(deps))
+	app.Post("/checkout/:token/change", HandleCheckoutChangeAsset(deps))
+	app.Post("/checkout/:token/cancel", HandleCheckoutCancel(deps))
+	visit := func(path, key string, want int) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/checkout/tab/"+path+"?selection="+key, nil)
+		if path == "change" || path == "cancel" {
+			req = httptest.NewRequest(http.MethodPost, "/checkout/tab/"+path, strings.NewReader("selection="+key))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		req.Header.Set("X-Checkout-Watch", "1")
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != want {
+			t.Fatalf("%s status=%d, want %d, err=%v", path, resp.StatusCode, want, err)
+		}
+		return string(data)
+	}
+	old := checkoutSelection(*session)
+	page := visit("pay", "", http.StatusOK)
+	if old == "" || !strings.Contains(page, "/checkout/tab/qr.svg?selection="+old) || !strings.Contains(page, `name="selection" value="`+old+`"`) {
+		t.Fatal("payment instructions must bind the QR code and forms to the rendered selection")
+	}
+	// Changing only the network can leave the exact same symbol and address.
+	other := constants.Base
+	session.SelectedChainID = &other
+	if !strings.Contains(visit("status.json", old, http.StatusConflict), `"selection_changed":true`) {
+		t.Fatal("stale pay tab was not instructed to refresh")
+	}
+	visit("qr.svg", old, http.StatusConflict)
+	visit("change", old, http.StatusSeeOther)
+	visit("cancel", old, http.StatusSeeOther)
+	if repo.resetCalls != 0 || repo.cancelCalls != 0 || len(canceled) != 0 {
+		t.Fatal("stale tab changed the newer selection")
+	}
+	current := checkoutSelection(*session)
+	visit("change", current, http.StatusSeeOther)
+	if repo.resetCalls != 1 || len(canceled) != 1 || canceled[0] != current {
+		t.Fatal("reset must cancel exactly the old address watch")
+	}
+}
+
+func TestCheckoutSocketWatchesOnlyBoundSelectionAndReleases(t *testing.T) {
+	chain := constants.Ethereum
+	session := models.PaymentSession{
+		ID: uuid.New(), SessionToken: "tab", Status: models.PaymentStatusAwaitingPayment,
+		SelectedChainID: &chain, SelectedSymbol: "ETH", DepositAddress: "receiver",
+	}
+	hub := realtime.NewPaymentHub()
+	activity := make(chan string, 8)
+	app := fiber.New()
+	app.Get("/checkout/:token/ws", HandleCheckoutSocket(PaymentHandlerDeps{
+		PaymentRepo: &fakePaymentSessionRepo{sessions: []*models.PaymentSession{&session}},
+		PaymentHub:  hub,
+		WatchCheckout: func(p models.PaymentSession, once bool) func() {
+			activity <- checkoutSelection(p)
+			return func() { activity <- "released" }
+		},
+	}))
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Shutdown() })
+	go app.Listener(listener, fiber.ListenConfig{DisableStartupMessage: true})
+	endpoint := "ws://" + listener.Addr().String() + "/checkout/tab/ws"
+	key := checkoutSelection(session)
+	if conn, resp, err := websocket.DefaultDialer.Dial(endpoint+"?selection=old", nil); err == nil || resp == nil || resp.StatusCode != http.StatusConflict {
+		if conn != nil {
+			_ = conn.Close()
+		}
+		t.Fatalf("stale socket handshake should fail, err=%v", err)
+	}
+	open := func(query string) *websocket.Conn {
+		t.Helper()
+		conn, _, err := websocket.DefaultDialer.Dial(endpoint+query, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		var snapshot realtime.PaymentEvent
+		if err := conn.ReadJSON(&snapshot); err != nil || snapshot.Selection != key {
+			t.Fatalf("initial selection = %q, err=%v", snapshot.Selection, err)
+		}
+		return conn
+	}
+	expect := func(want string) {
+		t.Helper()
+		select {
+		case got := <-activity:
+			if got != want {
+				t.Fatalf("subscription = %q, want %q", got, want)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("missing subscription action %q", want)
+		}
+	}
+	_ = open("").Close()
+	if len(activity) != 0 {
+		t.Fatal("unbound subscriber started a watch")
+	}
+	_ = open("?selection=" + key).Close()
+	expect(key)
+	expect("released")
+	for _, update := range []realtime.PaymentEvent{{Selection: "another", Status: "active"}, {Selection: key, Status: "paid", Paid: true, Terminal: true}} {
+		conn := open("?selection=" + key)
+		expect(key)
+		hub.Broadcast(session.SessionToken, update)
+		var got realtime.PaymentEvent
+		if err := conn.ReadJSON(&got); err != nil || got.Status != update.Status {
+			t.Fatalf("last update = %+v, err=%v", got, err)
+		}
+		// The server must release even if an old tab never closes its socket.
+		expect("released")
 	}
 }
 
@@ -204,9 +362,12 @@ func TestCheckoutWatchPayPageLifecycle(t *testing.T) {
 	}
 	script := html.String()
 	for _, marker := range []string{
+		`function stopPaymentUpdates()`, `clearTimeout(statusTimer)`, `clearTimeout(reconnectTimer)`, `statusRequest.abort()`, `paymentSocket.close()`,
+		`data.selection_changed`, `stopPaymentUpdates()`, `window.location.reload()`, `if (paymentFinished) stopPaymentUpdates()`,
+		`/ws" + watchQuery`,
 		`paymentSocket.readyState === WebSocket.OPEN ? {} : { "X-Checkout-Watch": "1" }`,
-		`headers: headers`,
-		`window.addEventListener("pagehide"`, `pageClosed = true`, `clearTimeout(statusTimer)`, `paymentSocket.close()`,
+		`/status.json" + watchQuery`, `headers: headers`, `signal: statusRequest.signal`,
+		`window.addEventListener("pagehide"`, `pageClosed = true`, `stopPaymentUpdates()`,
 		`function startPaymentUpdates()`, `connectPaymentSocket()`, `if (paymentSocket) scheduleStatusPoll()`, `else pollStatus()`,
 		`window.addEventListener("pageshow"`, `if (!event.persisted) return`, `pageClosed = false`, `startPaymentUpdates()`,
 	} {

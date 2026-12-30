@@ -142,6 +142,7 @@ func verifyPortalJWT(token string, sessionHash string, now time.Time) error {
 func currentPortalJWTSessionHash(c fiber.Ctx) string {
 	names := []string{
 		"dealer_session",
+		"merchant_totp_pending",
 		"admin_session",
 		"admin_totp_pending",
 		"admin_totp_setup",

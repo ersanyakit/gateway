@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	configuration "core/application/configuration"
 	"core/blockchain"
@@ -128,7 +129,7 @@ func TestMerchantWithdrawalForRegisteredAssets(t *testing.T) {
 				req := httptest.NewRequest(http.MethodPost, "/withdraw", strings.NewReader(form.Encode()))
 				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 				req.AddCookie(&http.Cookie{Name: dealerSessionCookie, Value: signedDealerSessionValue(merchant.String())})
-				resp, err := app.Test(req)
+				resp, err := app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second})
 				check(err)
 				defer resp.Body.Close()
 				for _, cookie := range resp.Cookies() {

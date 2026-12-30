@@ -104,13 +104,16 @@ func TestPaymentErrorEnvelopesOmitInternalFailures(t *testing.T) {
 
 func TestTransferErrorsOnlyUseKnownBusinessReasons(t *testing.T) {
 	for _, expected := range []error{
-		repositories.ErrInsufficientAvailableBalance, repositories.ErrRefundLimitExceeded,
+		repositories.ErrRefundLimitExceeded,
 		outboundPolicyError("velocity limit exceeded"),
 	} {
 		err := fmt.Errorf("%s: %w", privateDiagnostic, expected)
 		if got := transferErrorMessage(err, "failed"); got != expected.Error() {
 			t.Fatalf("got %q, want %q", got, expected)
 		}
+	}
+	if got := transferErrorMessage(fmt.Errorf("%s: %w", privateDiagnostic, repositories.ErrInsufficientAvailableBalance), "failed"); got != insufficientBalanceMessage {
+		t.Fatalf("insufficient balance returned %q", got)
 	}
 	if got := transferErrorMessage(errors.New(privateDiagnostic), "failed"); got != "failed" {
 		t.Fatalf("unknown error returned %q", got)

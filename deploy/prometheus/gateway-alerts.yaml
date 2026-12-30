@@ -21,16 +21,6 @@ groups:
           summary: "Gateway could not read some metrics. Other alerts may be blind"
           runbook_url: "docs/money-path-observability-runbook.md#gateway-down"
 
-      - alert: GatewayDepositWatchStale
-        expr: max by (chain, chain_id) (gateway_deposit_watch_age_seconds) > 600
-        for: 5m
-        labels:
-          severity: page
-          domain: money-path
-        annotations:
-          summary: "Gateway cannot look up incoming payments on a chain"
-          runbook_url: "docs/money-path-observability-runbook.md#chain-lag-or-provider-outage"
-
       - alert: GatewayProviderLag
         expr: max by (chain, chain_id, provider_hash) (gateway_provider_lag_blocks) > 25
         for: 5m

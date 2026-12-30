@@ -60,8 +60,8 @@ func (t *testChain) SweepERC20To(ctx context.Context, wallet WalletDetails, cont
 	return nil, errors.New("not used")
 }
 
-func (t *testChain) PrefundGas(ctx context.Context, reserveWallet WalletDetails, userAddress string) (bool, error) {
-	return false, errors.New("not used")
+func (t *testChain) PrefundGas(ctx context.Context, reserveWallet WalletDetails, userAddress string) (*TransactionResult, error) {
+	return nil, errors.New("not used")
 }
 
 func (t *testChain) ValidateAddress(address string) bool { return address != "" }

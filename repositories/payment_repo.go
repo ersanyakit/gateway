@@ -304,6 +304,64 @@ func (r *PaymentRepo) ListByMerchantProductPage(ctx context.Context, merchantID,
 	return paymentSessionPage(base, status, page, limit, 20)
 }
 
+type MerchantPaymentSearch struct {
+	ProductID    uuid.UUID
+	Query        string
+	CountryCodes []string
+}
+
+// Use the name shown at checkout, not the current product name or the other
+// fields in the JSON snapshot. SQLite and PostgreSQL both support ->>.
+type paymentTextMatch struct{ field, pattern string }
+
+func (m paymentTextMatch) Build(b clause.Builder) {
+	b.WriteString("LOWER(")
+	b.WriteQuoted(column(m.field))
+	if m.field == "product_snapshot" {
+		b.WriteString(" ->> 'name'")
+	}
+	b.WriteString(") LIKE LOWER(")
+	b.AddVar(b, m.pattern)
+	b.WriteString(") ESCAPE '!'")
+}
+
+func (r *PaymentRepo) merchantPaymentSearch(ctx context.Context, merchantID uuid.UUID, search MerchantPaymentSearch) (*gorm.DB, error) {
+	base := r.db.WithContext(ctx).Where(eq("merchant_id", merchantID))
+	if search.ProductID != uuid.Nil {
+		var err error
+		base, err = r.merchantProductPayments(ctx, merchantID, search.ProductID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	escape := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
+	pattern := "%" + escape.Replace(search.Query) + "%"
+	var matches []clause.Expression
+	for _, field := range []string{"order_id", "user_id", "product_id", "product_snapshot", "checkout_ip", "selected_symbol"} {
+		matches = append(matches, paymentTextMatch{field, pattern})
+	}
+	if len(search.CountryCodes) != 0 {
+		matches = append(matches, in("checkout_country_code", search.CountryCodes))
+	}
+	return base.Where(clause.Or(matches...)), nil
+}
+
+func (r *PaymentRepo) SearchMerchantPaymentPage(ctx context.Context, merchantID uuid.UUID, search MerchantPaymentSearch, status string, page, limit int) ([]models.PaymentSession, int64, error) {
+	base, err := r.merchantPaymentSearch(ctx, merchantID, search)
+	if err != nil {
+		return nil, 0, err
+	}
+	return paymentSessionPage(base, status, page, limit, 20)
+}
+
+func (r *PaymentRepo) SearchMerchantPaymentStats(ctx context.Context, merchantID uuid.UUID, search MerchantPaymentSearch) (map[string]int64, error) {
+	base, err := r.merchantPaymentSearch(ctx, merchantID, search)
+	if err != nil {
+		return nil, err
+	}
+	return paymentSessionStats(base)
+}
+
 func (r *PaymentRepo) ListByDomainPage(ctx context.Context, merchantID, domainID uuid.UUID, status string, page, limit int) ([]models.PaymentSession, int64, error) {
 	return r.HistoryPage(ctx, merchantID, domainID, PaymentHistoryFilter{Status: status}, page, limit)
 }

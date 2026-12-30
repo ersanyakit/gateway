@@ -168,8 +168,8 @@
       </details>
       <details id="faq-fees" data-topic="funds" data-popular>
         <summary>{{if $tr}}Komisyon ve ağ ücreti ne kadar?{{else}}How much are processing and network fees?{{end}}</summary>
-        {{if $tr}}<p>Tahsilat komisyonu için işletmenize uygulanan güncel tarifeyi kullanın. Örneğin 100 USDT satışta net tutar, komisyon ve varsa işletmeye yansıtılan masraflara bağlıdır. Gönderici ayrıca cüzdanın gösterdiği ağ ücretini ve alıcıya ulaşacak tutarı kontrol etmeli.</p>
-        {{else}}<p>Check your merchant terms for processing fees. On a 100 USDT sale, net proceeds depend on the agreed fee and any charges passed on to the merchant. The sender should also check the wallet’s network fee and the amount the recipient will receive.</p>{{end}}
+        {{if $tr}}<p>Komisyon ödemelerde {{.PlatformFees.Payment "tr"}}, çekimlerde {{.PlatformFees.Withdrawal "tr"}}, iadelerde {{.PlatformFees.Refund "tr"}}. Çekim ve iade komisyonu gönderilen tutara eklenir. Çekim ve iadelerin ağ ücretini biz öderiz. Müşteri, ödemeyi gönderirken kendi cüzdanının gösterdiği ağ ücretini öder.</p>
+        {{else}}<p>The fee is {{.PlatformFees.Payment "en"}} on payments, {{.PlatformFees.Withdrawal "en"}} on withdrawals and {{.PlatformFees.Refund "en"}} on refunds. Withdrawal and refund fees are added to the amount sent. We pay the network fees for withdrawals and refunds. Customers pay the network fee shown in their wallet when they send a payment.</p>{{end}}
       </details>
       <details id="faq-balance" data-topic="funds">
         <summary>{{if $tr}}Tahsilat nereye gelir? Bankaya aktarılır mı?{{else}}Where do funds go? Can I settle to a bank?{{end}}</summary>

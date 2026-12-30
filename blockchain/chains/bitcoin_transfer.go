@@ -529,8 +529,8 @@ func btcChainResourceUTXOs(utxos []btcUTXO) []chainresource.UTXO {
 }
 
 // PrefundGas is not applicable for Bitcoin — transaction fees come from UTXOs.
-func (b *BitcoinChain) PrefundGas(_ context.Context, _ blockchain.WalletDetails, _ string) (bool, error) {
-	return false, nil
+func (b *BitcoinChain) PrefundGas(_ context.Context, _ blockchain.WalletDetails, _ string) (*blockchain.TransactionResult, error) {
+	return nil, nil
 }
 
 // Esplora's fee estimates are derived from the node's current mempool, in sat/vB.

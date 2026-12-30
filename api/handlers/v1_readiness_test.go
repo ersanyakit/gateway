@@ -76,8 +76,8 @@ func (f fakeReadinessChain) SweepTo(context.Context, blockchain.WalletDetails, s
 func (f fakeReadinessChain) SweepERC20To(context.Context, blockchain.WalletDetails, string, string) (*blockchain.TransactionResult, error) {
 	return nil, nil
 }
-func (f fakeReadinessChain) PrefundGas(context.Context, blockchain.WalletDetails, string) (bool, error) {
-	return false, nil
+func (f fakeReadinessChain) PrefundGas(context.Context, blockchain.WalletDetails, string) (*blockchain.TransactionResult, error) {
+	return nil, nil
 }
 func (f fakeReadinessChain) ValidateAddress(string) bool       { return true }
 func (f fakeReadinessChain) AddWorker(blockchain.Worker) error { return nil }

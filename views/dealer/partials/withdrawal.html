@@ -1,0 +1,145 @@
+<div class="withdraw-layout">
+  <section class="withdraw-box" data-merchant-live="withdrawal">
+    {{if and .WithdrawalWallets .WithdrawalAssets}}
+    {{$fees := .PlatformFees}}
+    <form action="/merchant/withdrawals" method="post" data-withdrawal-form aria-label="Çekim formu">
+      <div hidden data-withdrawal-balances data-bps="{{$fees.WithdrawalBps}}">
+        {{range .WithdrawalWallets}}
+          {{$walletID := .ID}}
+          {{range .Balances}}
+          <span data-wallet-id="{{$walletID}}" data-asset-key="{{.AssetKey}}" data-available-raw="{{.AvailableRaw}}"
+                data-max="{{.MaxWithdrawal}}" data-locked="{{.Locked}}"></span>
+          {{end}}
+        {{end}}
+      </div>
+
+      <div class="withdraw-step" data-withdraw-edit>
+        <div class="withdraw-networks" data-network-picker>
+          <header><h3>Çekim ağı</h3>{{template "picker-arrows" "ağlar"}}</header>
+          <div class="withdraw-rail" role="group" aria-label="Çekim ağı">
+            {{range .SettingsVisibleChains}}
+            <button type="button" data-network="{{.Key}}" aria-pressed="false">
+              <span>{{if .ChainLogoURL}}<img src="{{.ChainLogoURL}}" width="36" height="36" alt="">{{else}}{{.Key}}{{end}}</span>
+              {{.Chain}}
+            </button>
+            {{end}}
+          </div>
+        </div>
+        <div class="withdraw-networks" data-asset-picker>
+          <input type="hidden" name="asset">
+          <header>
+            <h3>Varlık</h3><code data-selected-token></code>
+            {{template "picker-arrows" "varlıklar"}}
+          </header>
+          <div class="withdraw-rail" role="group" aria-label="Çekilecek varlık">
+            {{range .WithdrawalAssets}}
+            <button type="button" data-withdraw-asset data-value="{{.Value}}" data-balance-key="{{.AssetKey}}" data-chain="{{.Chain}}"
+                    data-chain-label="{{.ChainLabel}}" data-symbol="{{.Symbol}}" data-decimals="{{.Decimals}}" data-logo="{{.LogoURL}}"
+                    data-token="{{.Token}}" data-short-token="{{if .Token}}{{.DisplayToken}}{{end}}" aria-pressed="false" hidden
+                    {{if .Token}}title="{{.Token}}" aria-label="{{.Symbol}} · {{.DisplayToken}}"{{end}}>
+              <span>{{if .LogoURL}}<img src="{{.LogoURL}}" width="36" height="36" alt="">{{else}}{{.Symbol}}{{end}}</span>
+              {{.Symbol}}
+            </button>
+            {{end}}
+          </div>
+        </div>
+        <div class="withdraw-fields">
+          <label class="withdraw-field" {{if eq (len .WithdrawalWallets) 1}}hidden{{end}}>Bakiye kaynağı
+            <select name="wallet_id" data-native-select="true" required aria-label="Bakiye kaynağı">
+              {{range .WithdrawalWallets}}<option value="{{.ID}}">{{.Label}}</option>{{end}}
+            </select>
+          </label>
+          <div class="transfer-entry">
+            <label for="withdraw-address">{{template "panel-icon" "wallet"}}Alıcı cüzdan adresi</label>
+            <span data-address-chain></span>
+            <input type="text" id="withdraw-address" name="to_address" dir="ltr" placeholder="Alıcının cüzdan adresini yapıştırın" maxlength="128" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="withdraw-address-status" required>
+            <span id="withdraw-address-status" role="status" hidden></span>
+          </div>
+          <div class="transfer-entry">
+            <label for="withdraw-amount">{{template "panel-icon" "out"}}Çekim miktarı</label>
+            <span class="withdraw-unit"><img data-withdraw-logo width="18" height="18" alt="" hidden><span data-withdraw-symbol></span></span>
+            <input type="text" id="withdraw-amount" name="amount" inputmode="decimal" dir="ltr" maxlength="100" placeholder="0.00" autocomplete="off" spellcheck="false" aria-describedby="withdraw-amount-status withdraw-balances" required>
+            <span id="withdraw-amount-status" role="status" hidden></span>
+            <dl class="withdraw-balances" id="withdraw-balances">
+              <div><dt>Kullanılabilir</dt><dd data-available>—</dd></div>
+              <div><dt>Kilitli</dt><dd data-locked>—</dd></div>
+            </dl>
+          </div>
+          <div class="withdraw-allocation" role="group" aria-label="Çekim bakiye yüzdesi">
+            <div class="withdraw-percent">
+              <label><input data-percent inputmode="decimal" maxlength="6" aria-label="Bakiye yüzdesini düzenle" value="0">%</label>
+              <button type="button" data-step="-1" aria-label="Bakiye yüzdesini azalt">−</button>
+              <button type="button" data-step="1" aria-label="Bakiye yüzdesini artır">+</button>
+            </div>
+            <input data-slider type="range" min="0" max="100" step="0.01" value="0" aria-label="Kullanılacak bakiye yüzdesi">
+            <div class="withdraw-ticks">
+              <button type="button" data-part="0">0%</button>
+              <button type="button" data-part="25">25%</button>
+              <button type="button" data-part="50">50%</button>
+              <button type="button" data-part="75">75%</button>
+              <button type="button" data-part="100">Maks.</button>
+            </div>
+          </div>
+        </div>
+        <dl class="withdraw-cost">
+          <div><dt>Çekim komisyonu <span class="withdraw-rate">({{$fees.Withdrawal "tr"}})</span></dt><dd data-fee>—</dd></div>
+          <div><dt>Kasadan düşecek toplam</dt><dd data-total>—</dd></div>
+        </dl>
+        <details class="withdraw-note">
+          <summary>Not ekle</summary>
+          <input name="note" placeholder="İsteğe bağlı açıklama" aria-label="Çekim notu" autocomplete="off">
+        </details>
+        <p class="withdraw-hint">{{template "panel-icon" "info"}}<span>Alıcı adresi seçtiğiniz ağı desteklemeli. Ağ ücretini Gateway karşılar.</span></p>
+        <p class="withdraw-warning" data-withdraw-error role="status" hidden></p>
+        <button class="withdraw-submit" data-inspect type="submit" disabled>Çekimi incele {{template "panel-icon" "next"}}</button>
+      </div>
+      <section class="withdraw-step" data-withdraw-review aria-label="Çekim özeti" hidden>
+        <div class="withdraw-summary">
+          <img data-withdraw-logo width="44" height="44" alt="" hidden>
+          <div><h3 tabindex="-1">Gönderilecek tutar</h3><strong data-send></strong></div>
+        </div>
+        <dl class="withdraw-cost">
+          <div><dt>Ağ</dt><dd data-review-chain></dd></div>
+          <div><dt>Bakiye kaynağı</dt><dd data-review-wallet></dd></div>
+          <div><dt>Token sözleşmesi</dt><dd><code data-review-token></code></dd></div>
+          <div class="withdraw-recipient"><dt>Alıcı cüzdan adresi</dt><dd><code data-review-address></code></dd></div>
+          <div><dt>Çekim komisyonu</dt><dd data-fee></dd></div>
+          <div><dt>Ağ ücreti</dt><dd>Gateway karşılar</dd></div>
+          <div><dt>Not</dt><dd data-review-note></dd></div>
+          <div><dt>Kasadan düşecek toplam</dt><dd data-total></dd></div>
+        </dl>
+        <p class="withdraw-hint">{{template "panel-icon" "info"}}<span>Tutar ve komisyon kasanızda ayrılır. Transfer yönetici onayından sonra ağa gönderilir.</span></p>
+        <div class="withdraw-actions">
+          <button type="button" data-back>Geri dön</button>
+          <button class="withdraw-submit" type="submit" data-confirm disabled>Talebi onayla</button>
+        </div>
+      </section>
+    </form>
+    {{else}}
+      <p class="withdraw-hint">{{if not .WithdrawalWallets}}Çekim yapabilmek için önce bir alan adı ve sabit adres oluşturun.{{else}}Çekim için görünür ağ bulunamadı. Ağ ayarlarınızı kontrol edin.{{end}}</p>
+    {{end}}
+  </section>
+  <section class="withdraw-box withdraw-recent" aria-label="Son çekimler">
+    <header><h3>Son çekimler</h3><button type="button" data-refresh-withdrawals aria-label="Çekim durumlarını yenile">{{template "panel-icon" "reload"}}</button></header>
+    <div data-merchant-live>
+      {{range .Withdrawals}}
+      <article>
+        <div>
+          {{if .ChainLogoURL}}<img src="{{.ChainLogoURL}}" alt="" width="24" height="24">{{end}}
+          <strong>{{.AmountDisplay}} {{.Symbol}}</strong>
+          <span class="merchant-status-pill {{.StatusClass}}">{{.StatusLabel}}</span>
+        </div>
+        <div class="withdraw-recipient">
+          <span>Alıcı cüzdanı · {{.ChainLabel}}</span>
+          <button type="button" data-copy-value="{{.ToAddress}}">Kopyala</button>
+          <code dir="ltr">{{.ToAddress}}</code>
+        </div>
+        <p>{{.CreatedShort}} UTC {{if .ExplorerURL}}<a href="{{.ExplorerURL}}" target="_blank" rel="noopener noreferrer">İşlemi gör ↗</a>{{end}}</p>
+      </article>
+      {{else}}
+      <p>Henüz çekim talebiniz yok.</p>
+      {{end}}
+    </div>
+    <a class="withdraw-history" href="{{.WithdrawalsURL}}?status=all">Tüm talepler {{template "panel-icon" "next"}}</a>
+  </section>
+</div>

@@ -61,7 +61,7 @@ func HandleV1PaymentCancel(deps V1APIDeps) fiber.Handler {
 			return v1Err(c, fiber.StatusConflict, "payment can no longer be canceled")
 		}
 		if changed {
-			notifications := PaymentHandlerDeps{PaymentHub: deps.PaymentHub, PaymentRepo: deps.PaymentRepo}
+			notifications := PaymentHandlerDeps{PaymentHub: deps.PaymentHub, PaymentRepo: deps.PaymentRepo, CancelCheckoutWatch: deps.CancelCheckoutWatch}
 			if deps.WebhookDeliveryRepo != nil {
 				notifications.WebhookDeliveryRepo = deps.WebhookDeliveryRepo
 			}
@@ -77,6 +77,9 @@ func HandleV1PaymentCancel(deps V1APIDeps) fiber.Handler {
 }
 
 func notifyPaymentCancellation(ctx context.Context, deps PaymentHandlerDeps, s *models.PaymentSession) {
+	if deps.CancelCheckoutWatch != nil {
+		deps.CancelCheckoutWatch(*s)
+	}
 	if deps.PaymentHub != nil {
 		deps.PaymentHub.Broadcast(s.SessionToken, checkoutRealtimeEvent(*s, time.Now()))
 		deps.PaymentHub.NotifyMerchant(s.MerchantID)

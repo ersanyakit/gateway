@@ -206,6 +206,7 @@ func autoMigrateModels() []any {
 		&models.ReconciliationJob{},
 		&models.ActivityLog{},
 		&models.OutboundPolicySetting{},
+		&models.PlatformFeeSetting{},
 		&models.OutboundAddressWhitelist{},
 		&models.NetworkOperationalState{},
 		&models.ProviderHealthSnapshot{},
@@ -324,6 +325,10 @@ func requiredSchemaColumns() []requiredSchemaColumn {
 		{table: "domains", model: &models.Domain{}, field: "NATSURL"},
 		{table: "domains", model: &models.Domain{}, field: "NATSSubject"},
 		{table: "merchants", model: &models.Merchant{}, field: "ID"},
+		{table: "merchants", model: &models.Merchant{}, field: "TOTPSecret"},
+		{table: "merchants", model: &models.Merchant{}, field: "TOTPLastStep"},
+		{table: "merchants", model: &models.Merchant{}, field: "TOTPEpoch"},
+		{table: "merchants", model: &models.Merchant{}, field: "TOTPRecoveryHashes"},
 		{table: "transactions", model: &models.Transaction{}, field: "UniqueHash"},
 		{table: "transactions", model: &models.Transaction{}, field: "OriginalEventID"},
 		{table: "transactions", model: &models.Transaction{}, field: "OriginalResourceID"},
@@ -573,6 +578,12 @@ func requiredSchemaColumns() []requiredSchemaColumn {
 		{table: "activity_logs", model: &models.ActivityLog{}, field: "BeforeStatus"},
 		{table: "activity_logs", model: &models.ActivityLog{}, field: "AfterStatus"},
 		{table: "activity_logs", model: &models.ActivityLog{}, field: "CorrelationID"},
+		{table: "platform_fee_settings", model: &models.PlatformFeeSetting{}, field: "ID"},
+		{table: "platform_fee_settings", model: &models.PlatformFeeSetting{}, field: "PaymentBps"},
+		{table: "platform_fee_settings", model: &models.PlatformFeeSetting{}, field: "WithdrawalBps"},
+		{table: "platform_fee_settings", model: &models.PlatformFeeSetting{}, field: "RefundBps"},
+		{table: "platform_fee_settings", model: &models.PlatformFeeSetting{}, field: "UpdatedBy"},
+		{table: "platform_fee_settings", model: &models.PlatformFeeSetting{}, field: "UpdatedAt"},
 		{table: "outbound_policy_settings", model: &models.OutboundPolicySetting{}, field: "ID"},
 		{table: "outbound_policy_settings", model: &models.OutboundPolicySetting{}, field: "MerchantID"},
 		{table: "outbound_policy_settings", model: &models.OutboundPolicySetting{}, field: "DomainID"},
@@ -866,10 +877,10 @@ func ReconcileLedgerEntryCheckConstraints(ctx context.Context, db *gorm.DB) erro
 	})
 }
 
-const ledgerCheckVersion = "ledger_entries_amount_present_v2"
+const ledgerCheckVersion = "ledger_entries_amount_present_v3"
 
 type ledgerGuardVersion struct {
-	AmountRaw string `gorm:"check:ledger_entries_amount_present_v2,amount_raw <> ''"`
+	AmountRaw string `gorm:"check:ledger_entries_amount_present_v3,amount_raw <> ''"`
 }
 
 func (ledgerGuardVersion) TableName() string { return "ledger_entries" }

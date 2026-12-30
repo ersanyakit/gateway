@@ -117,11 +117,17 @@ type CheckoutPendingTransfer struct {
 	ConfirmationsRequired uint   `json:"confirmations_required"`
 }
 
+// Donation links do not expire, even if an older checkout marked them expired.
+func (s PaymentSession) HasAwaitingPaymentStatus() bool {
+	return s.Status == PaymentStatusAwaitingPayment ||
+		s.Status == PaymentStatusExpired && IsDonationLinkType(s.LinkType)
+}
+
 // The grace period is for confirming existing transfers only. ExpiresAt
 // remains the deadline for accepting new payments.
 func (s PaymentSession) AwaitingCheckoutConfirmations(now time.Time) bool {
 	return len(s.CheckoutPendingTransfers) > 0 && s.CheckoutPendingUntil != nil &&
 		s.CheckoutPendingUntil.After(now) && s.PaidAt == nil &&
-		(s.Status == PaymentStatusAwaitingPayment ||
+		(s.HasAwaitingPaymentStatus() ||
 			s.Status == PaymentStatusPartialPaid && s.PaymentOutcome == PaymentOutcomePartialAggregating)
 }

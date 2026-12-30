@@ -12,6 +12,10 @@ LoadCredential=mnemonic:/etc/gateway-signer/mnemonic
 LoadCredential=hmac:/etc/gateway-signer/hmac
 Environment=SIGNER_MNEMONIC_FILE=%d/mnemonic
 Environment=SIGNER_HMAC_SECRET_FILE=%d/hmac
+# Daily totals survive a restart in /var/lib/gateway-signer.
+StateDirectory=gateway-signer
+StateDirectoryMode=0700
+Environment=SIGNER_STATE_FILE=%S/gateway-signer/state.json
 ExecStart=/opt/gateway-signer/gateway-signer
 Restart=on-failure
 RestartSec=5

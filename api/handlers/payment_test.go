@@ -134,6 +134,7 @@ func TestCheckoutLanguageSwitcherMarkupContract(t *testing.T) {
 				`aria-haspopup="dialog"`, `aria-expanded="false"`, `aria-controls="checkoutLanguageDialog"`,
 				`<dialog class="crypto-lang-dialog"`, `data-language-dialog`, `aria-modal="true"`, `aria-labelledby="checkoutLanguageTitle"`,
 				`data-language-close`, `class="crypto-lang-options"`, `data-language-search`,
+				fmt.Sprintf(`data-language-count>%d</bdi>`, len(menu.Options)),
 				`class="crypto-lang-flag" src="/static/icons/flags/tr.svg"`,
 				`class="crypto-lang-flag" src="/static/icons/flags/gb.svg"`,
 				`aria-label="Türkçe"`, `aria-label="English"`,
@@ -143,7 +144,7 @@ func TestCheckoutLanguageSwitcherMarkupContract(t *testing.T) {
 					t.Fatalf("%s/%s missing language switcher markup %q", name, code, want)
 				}
 			}
-			if strings.Count(html, `aria-current="page"`) != 1 || strings.Count(html, `hreflang="`) != len(checkoutLanguages) {
+			if strings.Count(html, `aria-current="page"`) != 1 || strings.Count(html, `class="crypto-lang-check"`) != 1 || strings.Count(html, `hreflang="`) != len(checkoutLanguages) {
 				t.Fatalf("wrong language count on %s/%s", name, code)
 			}
 			for _, forbidden := range []string{`crypto-lang-code`, `>TR<`, `>EN<`, `ZgotmplZ`, `<no value>`} {
@@ -1518,6 +1519,42 @@ func TestCheckoutMutationHandlersRejectGETWithoutMutation(t *testing.T) {
 			}
 			if repo.resetCalls != 0 || repo.cancelCalls != 0 {
 				t.Fatalf("GET mutated checkout: reset=%d cancel=%d", repo.resetCalls, repo.cancelCalls)
+			}
+		})
+	}
+}
+
+func TestCheckoutCancelResultOnlyReadsExistingCancellation(t *testing.T) {
+	for _, status := range []string{models.PaymentStatusPending, models.PaymentStatusAwaitingPayment, models.PaymentStatusPaid, models.PaymentStatusCanceled} {
+		t.Run(status, func(t *testing.T) {
+			session := &models.PaymentSession{
+				ID: uuid.New(), SessionToken: "cancel-view", Status: status, OrderID: "order-1",
+				CancelURL: "https://merchant.example/return", LinkType: models.PaymentLinkTypeDonation,
+			}
+			repo := &fakeCheckoutMutationRepo{fakePaymentSessionRepo: &fakePaymentSessionRepo{sessions: []*models.PaymentSession{session}}}
+			app := fiber.New(fiber.Config{Views: fiberhtml.New("../../views", ".html")})
+			app.Get("/checkout/:token/cancel", HandleCheckoutCancelResult(PaymentHandlerDeps{PaymentRepo: repo}))
+			resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/checkout/cancel-view/cancel?lang=tr", nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if repo.cancelCalls != 0 || repo.resetCalls != 0 || session.Status != status || resp.Header.Get("Location") != "" {
+				t.Fatal("viewing a cancellation must not change or redirect the payment")
+			}
+			if status != models.PaymentStatusCanceled {
+				if resp.StatusCode != http.StatusMethodNotAllowed || resp.Header.Get("Allow") != http.MethodPost {
+					t.Fatalf("GET for %s must still require POST, got %d", status, resp.StatusCode)
+				}
+				return
+			}
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			html := string(body)
+			if resp.StatusCode != http.StatusOK || !strings.Contains(html, "Ödeme iptal edildi") || !strings.Contains(html, `href="/invoice/cancel-view"`) || strings.Contains(html, "<form") {
+				t.Fatalf("expected a read-only cancellation result linking to the invoice, got %d", resp.StatusCode)
 			}
 		})
 	}

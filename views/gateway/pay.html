@@ -15,134 +15,112 @@
     {{template "gateway/header" .}}
 
     <section class="crypto-card">
-      <div class="crypto-stack">
-        {{if .ProductName}}
-        <div class="crypto-product-strip compact">
-          {{if .ProductLogoURL}}<img class="crypto-product-logo compact" src="{{.ProductLogoURL}}" alt="">{{else}}<div class="crypto-product-avatar compact">{{printf "%.1s" .ProductName}}</div>{{end}}
-          <div class="crypto-product-copy">
-            <strong class="crypto-product-title">{{.ProductName}}</strong>
-            {{if .ProductDescription}}<p class="crypto-product-description">{{.ProductDescription}}</p>{{end}}
-          </div>
-        </div>
-        {{end}}
-        <div class="crypto-flex-between crypto-align-start crypto-payment-summary-bar">
-          <div>
-            {{if not .CheckoutState.Terminal}}
-            <div data-payable-action{{if not .CheckoutState.Payable}} hidden{{end}}>
-              <p class="crypto-label">{{if .IsDonation}}{{.Locale.Text.sendChosen}}{{else}}{{.Locale.Text.sendExact}}{{end}}</p>
-              <div class="crypto-send-amount">{{if .IsDonation}}{{.Locale.Text.chosenAmount}} {{.Session.SelectedSymbol}}{{else}}<bdi dir="ltr" data-amount-display>{{.AmountDisplay}}</bdi>{{end}}</div>
-            </div>
-            {{end}}
-            <div id="selectedMethod"{{if .CheckoutState.Payable}} hidden{{end}}>
-              <p class="crypto-label">{{.Locale.Text.paymentMethod}}</p>
-              <div class="crypto-send-amount"><bdi dir="ltr">{{.Session.SelectedSymbol}} · {{.ChainName}}</bdi></div>
-            </div>
-            <p class="crypto-muted">{{.Locale.Text.order}} <bdi>{{.Session.OrderID}}</bdi>{{if not .IsDonation}} · <bdi dir="ltr">{{.Session.Amount}} {{.Session.Currency}}</bdi>{{end}}</p>
-          </div>
-          {{if .IsDonation}}
-          <div class="crypto-timer crypto-no-expiry" data-payable-action{{if not .CheckoutState.Payable}} hidden{{end}}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M8 12c1.4-2 2.7-3 4-3s2.6 1 4 3c-1.4 2-2.7 3-4 3s-2.6-1-4-3z"></path></svg>
-            <span>{{.Locale.Text.noExpiry}}</span>
-          </div>
-          {{else}}
-          <div class="crypto-timer" data-countdown-unix="{{.ExpiresAtUnix}}" data-payable-action{{if not .CheckoutState.Payable}} hidden{{end}}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M12 6v6l4 2"></path></svg>
-            <span>--:--</span>
-          </div>
-          {{end}}
-        </div>
-
-        <section class="crypto-status-box {{.StatusMode}}" id="statusLabel" role="status" data-checkout-status="{{.CheckoutState.Status}}">
-          <span class="crypto-status-orb" aria-hidden="true">
-            <svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"></path><path d="M1.42 9a16 16 0 0 1 21.16 0"></path><path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path><path d="M12 20h.01"></path></svg>
-          </span>
-          <span>
-            <strong id="statusTitle">{{.StatusTitle}}</strong>
-            <small id="statusBody">{{.StatusBody}}</small>
-          </span>
-          {{if not .CheckoutState.Terminal}}<span class="crypto-bouncing-dots"><i></i><i></i><i></i></span>{{end}}
-        </section>
-
-        {{if and (not .CheckoutState.Terminal) (not .IsDonation)}}
-        <div class="crypto-progress-bar" data-payable-action{{if not .CheckoutState.Payable}} hidden{{end}}><span data-progress-fill data-countdown-unix="{{.ExpiresAtUnix}}"></span></div>
-        {{end}}
-
-      </div>
-
-      <div class="crypto-payment-pane"{{if not .CheckoutState.Terminal}} data-payable-action{{if not .CheckoutState.Payable}} hidden{{end}}{{end}}>
+      <aside class="crypto-order-panel crypto-scan">
+        <div class="crypto-product-strip">{{template "gateway/product" .}}</div>
         {{if not .CheckoutState.Terminal}}
-        <section class="crypto-payment-board">
-          <div class="crypto-payment-qr-pane">
-            <section class="crypto-qr-wrap">
-              <div class="crypto-qr-outer">
-                <img id="paymentQR" data-qr-url="{{.QRCodeURL}}"{{if .CheckoutState.Payable}} src="{{.QRCodeURL}}"{{end}} width="272" height="272" alt="{{.Locale.Text.qr}}">
-                {{if .SelectedAssetLogoURL}}
-                  <span class="crypto-qr-logo"><img src="{{.SelectedAssetLogoURL}}" alt="{{.Session.SelectedSymbol}}"></span>
-                {{else}}
-                  <span class="crypto-qr-logo">{{.Session.SelectedSymbol}}</span>
-                {{end}}
-              </div>
-              <span class="crypto-net-pill">
-                {{if .ChainLogoURL}}<img src="{{.ChainLogoURL}}" alt="{{.ChainName}}" style="width:14px;height:14px;object-fit:contain;border-radius:3px;margin-right:4px;">{{else}}<i></i>{{end}}
-                {{.ChainName}}
-              </span>
-            </section>
-          </div>
-
-          <div class="crypto-payment-detail-pane">
-            <section class="crypto-copy-section">
-              <div class="crypto-copy-header">
-                <p class="crypto-label">{{.Locale.Text.address}}</p>
-                <button class="crypto-copy-btn" type="button" data-copy-target="depositAddress">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-                  {{.Locale.Text.copy}}
-                </button>
-              </div>
-              <code class="crypto-copy-value" id="depositAddress">{{.Session.DepositAddress}}</code>
-            </section>
-
-            {{if not .IsDonation}}
-            <section class="crypto-copy-section">
-              <div class="crypto-copy-header">
-                <p class="crypto-label">{{.Locale.Text.exactAmount}}</p>
-                <button class="crypto-copy-btn" type="button" data-copy-target="amountDue">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-                  {{.Locale.Text.copy}}
-                </button>
-              </div>
-              <code class="crypto-copy-value no-bg" id="amountDue" data-amount-display>{{.AmountDisplay}}</code>
-            </section>
+        <div class="crypto-qr-wrap" data-payable-action{{if not .CheckoutState.Payable}} hidden{{end}}>
+          <div class="crypto-qr-outer">
+            <img id="paymentQR" data-qr-url="{{.QRCodeURL}}"{{if .CheckoutState.Payable}} src="{{.QRCodeURL}}"{{end}} width="272" height="272" alt="{{.Locale.Text.qr}}">
+            {{if .SelectedAssetLogoURL}}
+              <span class="crypto-qr-logo"><img src="{{.SelectedAssetLogoURL}}" alt=""></span>
             {{end}}
-
-            <details class="crypto-uri-details">
-              <summary>{{.Locale.Text.uri}}</summary>
-              <div class="crypto-copy-header">
-                <span></span>
-                <button class="crypto-copy-btn" type="button" data-copy-target="paymentURI">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-                  {{.Locale.Text.copy}}
-                </button>
-              </div>
-              <code class="crypto-copy-value" id="paymentURI">{{.PaymentURI}}</code>
-            </details>
           </div>
-        </section>
+        </div>
+        {{end}}
+        <div class="crypto-scan-footer">
+          {{template "gateway/secure" .}}
+          {{template "gateway/timer" .}}
+        </div>
+        {{if and (not .CheckoutState.Terminal) (not .IsDonation)}}
+        <div class="crypto-progress-bar" data-payable-action{{if not .CheckoutState.Payable}} hidden{{end}}>
+          <span data-progress-fill data-start-unix="{{.Session.CreatedAt.UnixMilli}}" data-countdown-unix="{{.ExpiresAtUnix}}"></span>
+        </div>
+        {{end}}
+      </aside>
 
-        <section class="crypto-warning">
-          <span>!</span>
-          <p>{{range .Locale.Warning .Session.SelectedSymbol .ChainName}}{{if .Emphasis}}<strong dir="ltr">{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{end}}</p>
+      <div class="crypto-payment-board">
+        <section class="crypto-status-box {{.StatusMode}}" id="statusLabel" role="status" data-checkout-status="{{.CheckoutState.Status}}">
+          <h1 id="statusTitle">{{.StatusTitle}}</h1>
+          <p id="statusBody">{{.StatusBody}}</p>
         </section>
+        <div id="selectedMethod"{{if .CheckoutState.Payable}} hidden{{end}}>
+          <span>{{.Locale.Text.paymentMethod}}</span>
+          <strong dir="ltr">{{.Session.SelectedSymbol}} · {{.ChainName}}</strong>
+        </div>
 
-        <div class="crypto-actions">
-          <button class="crypto-primary-btn" type="button" data-copy-target="depositAddress">{{.Locale.Text.copyAddress}}</button>
-          {{if and .CheckoutState.Payable (not .AggregatePartial)}}
-          <form method="post" action="{{.ChangeAssetURL}}">
-            <button class="crypto-ghost-btn" type="submit">{{.Locale.Text.changeAsset}}</button>
-          </form>
-          <form method="post" action="{{.CancelURL}}" data-cancel-checkout>
-            <button class="crypto-ghost-btn" type="submit">{{.Locale.Text.cancel}}</button>
-          </form>
+        {{if not .CheckoutState.Terminal}}
+        <div class="crypto-payment-pane" data-payable-action{{if not .CheckoutState.Payable}} hidden{{end}}>
+          <section class="crypto-transfer" aria-label="{{if .IsDonation}}{{.Locale.Text.sendChosen}}{{else}}{{.Locale.Text.paymentMethod}}{{end}}">
+            <div class="crypto-method">
+              {{if .SelectedAssetLogoURL}}<span class="crypto-token-icon" data-coin="{{.Session.SelectedSymbol}}"><img src="{{.SelectedAssetLogoURL}}" alt=""></span>{{end}}
+              <div>
+                <span class="crypto-label">{{.Locale.Text.asset}}</span>
+                <strong class="crypto-send-asset" dir="ltr"{{if .IsDonation}} title="{{.Locale.Text.chosenAmount}} {{.Session.SelectedSymbol}}"{{end}}>{{.Session.SelectedSymbol}}</strong>
+              </div>
+            </div>
+            <div class="crypto-method">
+              {{if .ChainLogoURL}}<img class="crypto-chain-mark" src="{{.ChainLogoURL}}" alt="">{{end}}
+              <div>
+                <span class="crypto-label">{{.Locale.Text.network}}</span>
+                <strong class="crypto-network-name" dir="ltr">{{.ChainName}}</strong>
+              </div>
+            </div>
+          </section>
+
+          {{if not .IsDonation}}
+          <div class="crypto-amount-row">
+            <div>
+              <p class="crypto-label">{{.Locale.Text.sendExact}}</p>
+              <strong class="crypto-send-amount" dir="ltr" id="amountDue" data-amount-display>{{.AmountDisplay}}</strong>
+            </div>
+            <button class="crypto-copy-btn" type="button" data-copy-target="amountDue" title="{{.Locale.Text.exactAmount}}">
+              {{template "gateway/copyIcon"}}{{.Locale.Text.copy}}
+            </button>
+          </div>
           {{end}}
+
+          <section class="crypto-wallet">
+            <div class="crypto-copy-header">
+              <h2>{{.Locale.Text.address}}</h2>
+              <button type="button" aria-expanded="false" aria-controls="paymentURISection" id="togglePaymentURI">
+                {{.Locale.Text.uri}}
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"></path></svg>
+              </button>
+            </div>
+            <code class="crypto-copy-value" dir="ltr" id="depositAddress">{{.Session.DepositAddress}}</code>
+            <button class="crypto-primary-btn" type="button" data-copy-target="depositAddress">{{template "gateway/copyIcon"}}{{.Locale.Text.copyAddress}}</button>
+            <div class="crypto-uri-details" id="paymentURISection" hidden>
+              <div class="crypto-copy-header">
+                <h2>{{.Locale.Text.uri}}</h2>
+                <button class="crypto-copy-btn" type="button" data-copy-target="paymentURI">{{template "gateway/copyIcon"}}{{.Locale.Text.copy}}</button>
+              </div>
+              <code class="crypto-copy-value" dir="ltr" id="paymentURI">{{.PaymentURI}}</code>
+            </div>
+          </section>
+
+          <section class="crypto-warning">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.27 4a2 2 0 0 1 3.46 0l8.28 14.3a2 2 0 0 1-1.73 3H3.72a2 2 0 0 1-1.73-3Z"></path><path d="M12 9v4m0 3.5v.1"></path></svg>
+            <p>{{range .Locale.Warning .Session.SelectedSymbol .ChainName}}{{if .Emphasis}}<strong dir="ltr">{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{end}}</p>
+          </section>
+
+          <div class="crypto-actions">
+            {{if and .CheckoutState.Payable (not .AggregatePartial)}}
+            <form method="post" action="{{.ChangeAssetURL}}" data-change-checkout>
+              <input type="hidden" name="selection" value="{{.CheckoutSelection}}">
+              <button class="crypto-ghost-btn" type="submit">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h17l-4-4m5 14H4l4 4"></path></svg>
+                {{.Locale.Text.changeAsset}}
+              </button>
+            </form>
+            <form method="post" action="{{.CancelURL}}" data-cancel-checkout>
+              <input type="hidden" name="selection" value="{{.CheckoutSelection}}">
+              <button class="crypto-ghost-btn" type="submit">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>
+                {{.Locale.Text.cancel}}
+              </button>
+            </form>
+            {{end}}
+          </div>
         </div>
         {{else}}
         <section class="crypto-summary-card">
@@ -157,22 +135,26 @@
     </section>
   </main>
 
+  {{if not .CheckoutState.Terminal}}
   <script>
+    var uriToggle = document.getElementById("togglePaymentURI");
+    var uriSection = document.getElementById("paymentURISection");
+    uriToggle.addEventListener("click", function () {
+      uriSection.hidden = !uriSection.hidden;
+      uriToggle.setAttribute("aria-expanded", String(!uriSection.hidden));
+    });
+
     function setPaymentStatus(mode, title, body, isTerminalMode) {
       var status = document.getElementById("statusLabel");
       var statusTitle = document.getElementById("statusTitle");
       var statusBody = document.getElementById("statusBody");
       if (!status || !statusTitle || !statusBody) return;
-      var waitIndicator = status.querySelector(".crypto-bouncing-dots");
       isTerminalMode = isTerminalMode === true;
       status.className = "crypto-status-box " + mode;
       status.setAttribute("data-checkout-status", mode);
       status.classList.toggle("is-terminal", isTerminalMode);
       statusTitle.textContent = title;
       statusBody.textContent = body;
-      if (waitIndicator) {
-        waitIndicator.hidden = isTerminalMode;
-      }
     }
 
     function setPaymentAvailability(isPayable, isTerminal) {
@@ -180,7 +162,9 @@
       isTerminal = isTerminal === true;
       var qr = document.getElementById("paymentQR");
       if (isPayable && !isTerminal && qr && !qr.hasAttribute("src")) {
-        qr.src = qr.dataset.qrUrl + "?v=" + Date.now();
+        var qrURL = new URL(qr.dataset.qrUrl, window.location.origin);
+        qrURL.searchParams.set("v", Date.now());
+        qr.src = qrURL.href;
       }
       document.body.classList.toggle("checkout-terminal", isTerminal);
       document.getElementById("selectedMethod").hidden = isPayable && !isTerminal;
@@ -204,16 +188,48 @@
       submittingCancel = true;
     });
     var paymentFinished = false;
+    var selection = "{{.CheckoutSelection}}";
+    var watchQuery = "?selection=" + encodeURIComponent(selection);
     var statusVersion = 0;
     var statusTimer;
+    var reconnectTimer;
+    var statusRequest;
+    var paymentSocket = null;
+    var pageClosed = false;
+
+    function stopPaymentUpdates() {
+      ++statusVersion;
+      window.clearTimeout(statusTimer);
+      window.clearTimeout(reconnectTimer);
+      if (statusRequest) statusRequest.abort();
+      statusRequest = null;
+      if (paymentSocket) paymentSocket.close();
+      paymentSocket = null;
+    }
+
+    var changeForm = document.querySelector("[data-change-checkout]");
+    if (changeForm) changeForm.addEventListener("submit", function () {
+      pageClosed = true;
+      stopPaymentUpdates();
+    });
 
     function handlePaymentPayload(data) {
       if (paymentFinished) return true;
-      if (!data || !data.status) return false;
+      if (!data) return false;
+      // Never show one selection's address alongside another selection's
+      // payment status or QR code after a change in a different tab.
+      if (data.selection_changed || (data.event && !data.terminal && data.selection !== selection)) {
+        pageClosed = true;
+        stopPaymentUpdates();
+        setPaymentAvailability(false, false);
+        window.location.reload();
+        return true;
+      }
+      if (!data.status) return false;
       var isTerminal = data.terminal === true;
       var isPayable = data.payable === true;
       paymentFinished = isTerminal || data.paid === true;
-      if (paymentFinished) window.clearTimeout(statusTimer);
+      if (paymentFinished) stopPaymentUpdates();
       if (data.status === "partial_paid" && isPayable && !isTerminal) {
         // The socket contains state only. Never reveal the old full amount
         // while waiting for the server's remaining amount and wallet URI.
@@ -301,17 +317,15 @@
       return false;
     }
 
-    var paymentSocket = null;
-    var pageClosed = false;
     function connectPaymentSocket() {
       if (pageClosed || paymentSocket || paymentFinished || !("WebSocket" in window)) return;
-      var wsURL = (window.location.protocol === "https:" ? "wss://" : "ws://") + window.location.host + "/checkout/{{.Session.SessionToken}}/ws";
+      var wsURL = (window.location.protocol === "https:" ? "wss://" : "ws://") + window.location.host + "/checkout/{{.Session.SessionToken}}/ws" + watchQuery;
       var socket;
       try {
         socket = new WebSocket(wsURL);
         paymentSocket = socket;
       } catch (error) {
-        window.setTimeout(connectPaymentSocket, 3000);
+        reconnectTimer = window.setTimeout(connectPaymentSocket, 3000);
         return;
       }
 
@@ -322,9 +336,8 @@
           // Discard polls started before this pushed state. Re-read once after
           // subscribing to cover a payment committed during the handshake.
           ++statusVersion;
-          if (handlePaymentPayload(data)) {
-            socket.close();
-          } else if (data.event === "payment.connected" || data.status === "partial_paid") {
+          if (handlePaymentPayload(data)) return;
+          if (data.event === "payment.connected" || data.status === "partial_paid") {
             pollStatus();
           } else {
             scheduleStatusPoll();
@@ -344,7 +357,7 @@
             false
           );
         }
-        window.setTimeout(connectPaymentSocket, 3000);
+        reconnectTimer = window.setTimeout(connectPaymentSocket, 3000);
       });
     }
     function scheduleStatusPoll() {
@@ -356,9 +369,11 @@
       if (pageClosed || paymentFinished) return;
       window.clearTimeout(statusTimer);
       var version = ++statusVersion;
+      if (statusRequest) statusRequest.abort();
+      statusRequest = new AbortController();
       try {
         var headers = paymentSocket && paymentSocket.readyState === WebSocket.OPEN ? {} : { "X-Checkout-Watch": "1" };
-        var response = await fetch("/checkout/{{.Session.SessionToken}}/status.json", { cache: "no-store", headers: headers });
+        var response = await fetch("/checkout/{{.Session.SessionToken}}/status.json" + watchQuery, { cache: "no-store", headers: headers, signal: statusRequest.signal });
         var data = await response.json();
         if (version === statusVersion) handlePaymentPayload(data);
       } catch (e) {}
@@ -376,10 +391,8 @@
     window.addEventListener("online", pollStatus);
     window.addEventListener("pagehide", function () {
       pageClosed = true;
-      ++statusVersion;
-      window.clearTimeout(statusTimer);
-      if (paymentSocket) paymentSocket.close();
-      paymentSocket = null;
+      stopPaymentUpdates();
+      setPaymentAvailability(false, false);
     });
     function startPaymentUpdates() {
       connectPaymentSocket();
@@ -390,10 +403,16 @@
     }
     window.addEventListener("pageshow", function (event) {
       if (!event.persisted) return;
+      if (paymentFinished) {
+        window.location.reload();
+        return;
+      }
+      submittingCancel = false;
       pageClosed = false;
       startPaymentUpdates();
     });
     startPaymentUpdates();
   </script>
+  {{end}}
 </body>
 </html>

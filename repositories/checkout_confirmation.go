@@ -25,11 +25,12 @@ func noCheckoutHold(now time.Time) clause.Expression {
 func checkoutSelectionMatches(stored, snapshot models.PaymentSession, f models.ChainFact) bool {
 	return stored.ID == snapshot.ID && stored.WalletID == snapshot.WalletID &&
 		stored.MerchantID == snapshot.MerchantID && stored.DomainID == snapshot.DomainID &&
+		stored.ExpectedAmountRaw == snapshot.ExpectedAmountRaw &&
 		stored.SelectedChainID != nil && *stored.SelectedChainID == f.ChainID &&
 		NormalizeWalletLookupAddress(f.ChainID, stored.DepositAddress) == f.ObservedAddress &&
 		chainAssetIdentityEqual(f.ChainID, stored.SelectedToken, f.Token) &&
 		strings.EqualFold(stored.SelectedSymbol, f.Symbol) && stored.SelectedDecimals == f.Decimals &&
-		(stored.Status == models.PaymentStatusAwaitingPayment || stored.Status == models.PaymentStatusPartialPaid)
+		(stored.HasAwaitingPaymentStatus() || stored.Status == models.PaymentStatusPartialPaid)
 }
 
 // TrackCheckoutConfirmation remembers a verified, included transfer before the

@@ -29,6 +29,8 @@ Current artifacts:
 - `202612300017_support_inbox` adds `models.SupportRequest` for support, token listing and partnership inquiries. Include these records in access controls and backups.
 - `202612300018_payment_checkout_origin` adds nullable `checkout_ip` and `checkout_country_code` columns to `payment_sessions` for the first checkout visit. Leave historical values unknown. Restrict access to visitor addresses in the database and backups.
 - `202612300019_checkout_pending_transfers` adds nullable `checkout_pending_transfers` (JSON in a text column) and `checkout_pending_until` (timestamp) to `payment_sessions`. The bounded list holds references to transfers verified within the original payment window. These transfers can receive confirmations for up to 24 hours after expiry. The deadline for new payments stays unchanged. Leave both columns null for existing sessions. This migration requires no block storage or historical backfill.
+- `202612300020_platform_fees` adds `platform_fee_settings` and allows the `platform_fee` and `network_fee` entry types and the `platform_fees` account in `ledger_entries`. Rebuilding the ledger checks validates existing rows under a table lock. Earlier transactions are not charged.
+- `202612300021_merchant_totp` adds `totp_secret`, `totp_last_step`, `totp_epoch` and `totp_recovery_hashes` to `merchants`. Existing accounts start with empty credentials and zero counters. Two-factor authentication remains off until enrollment. Keep the encryption key available across replicas and restores. Before reopening merchant access, verify that both password and OIDC sign-in require a second factor for an enrolled test account. Keep merchant access closed during a rollback to a version that cannot enforce this check.
 
 Verification owner for all artifacts is `services/database.VerifySchema`.
 
@@ -61,7 +63,7 @@ go run ./cmd/gateway-db rebuild-balances
 
 Before enabling payouts and refunds, obtain the original verified addresses for Solana, TRON and Bitcoin. Re-enter them through the administrator whitelist form with their original capitalization. Check global entries too. Historical entries lost case information and no longer authorize non-EVM transfers. Toggling their active flag cannot recover the original address. Keep affected withdrawals disabled if the original cannot be verified.
 
-After verification and backfills, set `GATEWAY_DB_MIGRATION_VERSION=202612300019_checkout_pending_transfers` in the deployment configuration for this release. Check that the value matches the version printed by `gateway-db verify`. The command leaves deployment configuration unchanged.
+After verification and backfills, set `GATEWAY_DB_MIGRATION_VERSION=202612300021_merchant_totp` in the deployment configuration for this release. Check that the value matches the version printed by `gateway-db verify`. The command leaves deployment configuration unchanged.
 
 Retire all previous writers before the rebuild. In particular, older versions folded case-sensitive token identifiers. New versions preserve exact Base58 identities, and reads fall back to the journal when legacy rows are present. Compare the resulting wallet, domain and merchant balances against the journal before reopening traffic. Rebuilding is repeatable. Avoid a mixed-version rollback that writes the old keys again.
 

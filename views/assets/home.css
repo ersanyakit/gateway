@@ -957,6 +957,9 @@ html:has(.payment-demo[open]) { overflow: hidden; }
 .landing-footer a:not(.landing-brand) { display: inline-flex; align-items: center; min-height: 36px; }
 .landing-footer a:is(:hover,[aria-current]) { color: var(--color-accent-text); }
 .landing-footer a:hover:not(.landing-brand) { text-decoration: underline; text-underline-offset: 4px; }
+.footer-fees { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 0; border-top: 1px solid var(--color-line); padding-block: 17px; font-size: 14px; }
+.footer-fees div { display: flex; gap: 8px; }
+.footer-fees dd { margin: 0; color: var(--color-nav); font-weight: 550; }
 .footer-base, .footer-base nav { display: flex; align-items: center; gap: 20px; }
 .footer-base { flex-wrap: wrap; border-top: 1px solid var(--color-line); padding-block: 17px; font-size: 14px; }
 .footer-base nav { margin-left: auto; }

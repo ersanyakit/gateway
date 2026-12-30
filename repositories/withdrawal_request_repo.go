@@ -152,7 +152,7 @@ func (r *WithdrawalRequestRepo) CreateRecoverWithHold(ctx context.Context, reque
 			return err
 		}
 		txLedger := NewLedgerRepo(tx)
-		err := txLedger.CreateWithdrawalHoldWithDB(ctx, tx, *request)
+		err := txLedger.createRecoverHoldWithDB(ctx, tx, *request)
 		if err != nil {
 			if !errors.Is(err, ErrInsufficientAvailableBalance) {
 				return err
@@ -160,7 +160,7 @@ func (r *WithdrawalRequestRepo) CreateRecoverWithHold(ctx context.Context, reque
 			if releaseErr := txLedger.ReleaseSweepHoldsForWithdrawalWithDB(ctx, tx, *request); releaseErr != nil {
 				return errors.Join(err, releaseErr)
 			}
-			if err := txLedger.CreateWithdrawalHoldWithDB(ctx, tx, *request); err != nil {
+			if err := txLedger.createRecoverHoldWithDB(ctx, tx, *request); err != nil {
 				return err
 			}
 		}

@@ -1298,8 +1298,8 @@ func TestEmbeddedMigrationArtifactsAreValid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("latest migration id: %v", err)
 	}
-	if latest != "202612300019_checkout_pending_transfers" {
-		t.Fatalf("latest migration id = %q, want checkout pending transfers migration", latest)
+	if latest != "202612300021_merchant_totp" {
+		t.Fatalf("latest migration id = %q, want merchant TOTP migration", latest)
 	}
 }
 
@@ -1336,6 +1336,54 @@ func TestApplyGORMMigrationsUpgradesPartialSchema(t *testing.T) {
 	}
 	if err := VerifySchema(ctx, db); err != nil {
 		t.Fatalf("verify upgraded schema: %v", err)
+	}
+}
+
+func TestMerchantTOTPUpgradePreservesExistingAccounts(t *testing.T) {
+	db := testdb.Open(t)
+	ctx := t.Context()
+	if err := ApplyGORMMigrations(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	merchant := models.Merchant{ID: uuid.New(), Name: "Legacy", Email: "legacy@example.test"}
+	if err := db.Create(&merchant).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Remove the columns in reverse verification order to exercise each check
+	// and recreate a merchant that predates two-factor authentication.
+	for _, field := range []string{"TOTPRecoveryHashes", "TOTPEpoch", "TOTPLastStep", "TOTPSecret"} {
+		if err := db.Migrator().DropColumn(&models.Merchant{}, field); err != nil {
+			t.Fatal(err)
+		}
+		if err := VerifySchema(ctx, db); err == nil || !strings.Contains(err.Error(), "merchants."+field+" is missing") {
+			t.Fatalf("expected missing %s column, got %v", field, err)
+		}
+	}
+	if err := ApplyGORMMigrations(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	var upgraded models.Merchant
+	if err := db.Where(map[string]any{
+		"id": merchant.ID, "email": merchant.Email, "is_active": true,
+		"totp_secret": "", "totp_last_step": 0, "totp_epoch": 0, "totp_recovery_hashes": "",
+	}).First(&upgraded).Error; err != nil {
+		t.Fatalf("legacy merchant must start with two-factor authentication disabled: %v", err)
+	}
+	upgraded.TOTPSecret, upgraded.TOTPRecoveryHashes = "test-ciphertext", "test-hashes"
+	upgraded.TOTPLastStep, upgraded.TOTPEpoch = 100, 2
+	if err := db.Save(&upgraded).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyGORMMigrations(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	var restored models.Merchant
+	if err := db.First(&restored, merchant.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if restored.TOTPSecret != upgraded.TOTPSecret || restored.TOTPRecoveryHashes != upgraded.TOTPRecoveryHashes ||
+		restored.TOTPLastStep != upgraded.TOTPLastStep || restored.TOTPEpoch != upgraded.TOTPEpoch {
+		t.Fatal("repeat migration changed existing merchant enrollment")
 	}
 }
 

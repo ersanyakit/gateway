@@ -131,7 +131,7 @@ func (s *EthereumChain) SweepERC20To(ctx context.Context, wallet blockchain.Wall
 	return evmSweepERC20To(ctx, s.Name(), s.ChainID(), s.RPCs(), wallet, contractAddr, toAddress)
 }
 
-func (s *EthereumChain) PrefundGas(ctx context.Context, reserveWallet blockchain.WalletDetails, userAddress string) (bool, error) {
+func (s *EthereumChain) PrefundGas(ctx context.Context, reserveWallet blockchain.WalletDetails, userAddress string) (*blockchain.TransactionResult, error) {
 	return evmPrefundGas(ctx, s.Name(), s.ChainID(), s.RPCs(), reserveWallet, userAddress, evmGasThreshold(), evmGasPrefundAmount())
 }
 

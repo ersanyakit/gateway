@@ -98,7 +98,7 @@ Example registered assets:
 3. The merchant creates an invoice/payment session through `/api/v1/payment/create`, hosted checkout, or the portal.
 4. The customer selects a supported network and asset on the checkout screen.
 5. Gateway creates the deposit address, expected amount, QR code, and realtime status channel for the payment session.
-6. The gateway looks up incoming transfers for the selected address and asset, every five seconds while the pay page is open and less often after it closes.
+6. While the pay page is open, the gateway looks for transfers to the selected address on the selected network and asset, normally every five seconds.
 7. The gateway independently verifies the transaction, destination, asset, amount, wallet ownership and required confirmations.
 8. When the payment session matches the expected amount and asset, payment status is updated. Underpaid, overpaid, partial paid, or succeeded events can be emitted.
 9. Ledger entries, deposit lifecycle, sweep/refund/payout jobs, and money event outbox flows progress idempotently.
@@ -106,13 +106,13 @@ Example registered assets:
 
 ### When deposit detection runs
 
-An open payment page is checked every five seconds. Tabs with the same payment selection share a subscription on each server. After the last tab closes, the gateway keeps checking a payable checkout in the background: every 30 seconds in the first hour, then every 5 to 15 minutes. It also checks static addresses, and expired or canceled checkouts for 24 hours. A transfer to a closed checkout is recorded as a deposit but does not reopen the payment. Cancellation and a final outcome end tracking. A customer changing assets starts a new watch when the new pay page opens.
+Keep the pay page open until it confirms payment. Tabs on the same server share one subscription for the same session and selection. Closing the last tab, changing the selection, canceling the payment or reaching a final outcome stops that watch. Reopening an eligible checkout resumes checks for the current selection. Static addresses and closed checkouts receive no automatic address checks.
 
-For aggregate payments, each finalized installment reduces the amount shown on the form and in QR codes that support amounts. The payment deadline stops new transfers. If an included transfer with at least one confirmation was verified before the deadline, the gateway can recheck that transaction for up to 24 more hours. A mempool transaction alone does not qualify.
+For aggregate payments, each finalized installment reduces the amount shown on the form and in QR codes that support amounts. The payment deadline stops new transfers. If the gateway verified an included transfer with at least one confirmation before the deadline, an open checkout can recheck that transaction for up to 24 more hours. A mempool transaction alone does not qualify.
 
 There is no global chain scan, persistent scan cursor or block archive for checkout. Address providers see the public address being checked. Each check considers up to 10 candidate hashes. Provider delays, rate limits and bounded history can hide an older transfer. Automatic lookup covers direct native payments and supported token transfers. It excludes internal native transfers through contracts and wallets created through the wallet-provider API.
 
-For a missed transfer or a standalone wallet, submit the known hash in the portal or use signed `POST /api/v1/transaction/rescan` with the `transaction:rescan` scope. The operation checks that one transaction and can record canonical block evidence. Confirm the payment outcome before fulfillment. See [checkout discovery, providers and recovery](docs/chain-fact-boundary.md).
+For a missed transfer, static address or standalone wallet, submit the known hash in the portal or use signed `POST /api/v1/transaction/rescan` with the `transaction:rescan` scope. The operation checks that one transaction and can record canonical block evidence. Confirm the payment outcome before fulfillment. See [checkout discovery, providers and recovery](docs/chain-fact-boundary.md).
 
 ### Checkout visitor IP and country
 
@@ -714,9 +714,9 @@ The application starts these background processes:
 - Deposit fact processing worker
 - Pending transaction finality worker
 - Ledger/reserve reconciliation worker
-- One deposit watcher for each registered network
+- One on-demand checkout watcher for each registered network
 
-An active checkout normally checks the selected address every five seconds and backs off after provider errors. The WebSocket subscription keeps the watch active. When disconnected, the pay page can request a single check through a status poll. Background checks cover addresses with no open page. Only a verified transfer meeting the confirmation requirement enters the deposit transaction. Merchant and checkout updates follow a successful commit. Existing fact processing, outbound confirmation, reconciliation and provider health checks run separately.
+The pay page's WebSocket subscription keeps the watch active. Provider errors increase the interval between checks. If the socket disconnects, the open page can request a single check through a status poll. Only a verified transfer meeting the confirmation requirement enters the deposit transaction. Merchant and checkout updates follow a successful commit. Existing fact processing, outbound confirmation, reconciliation and provider health checks run separately.
 
 Use `GET /api/v1/common/readiness` to validate gateway and wallet-provider readiness in live environments. The endpoint checks database access, production migration policy and `GATEWAY_DB_MIGRATION_VERSION` evidence, signer generation gates, backlog/drift state, all chain records, registered chain workers, Trust Wallet Core HD wallet derivation, and latest provider health snapshots. It returns `503` when dependencies are missing or broken. Provider health workers do not store raw RPC URLs or expose them through readiness/metric output. A healthy worker does not guarantee that a particular address index has caught up.
 

@@ -17,6 +17,9 @@ Ledger entries are the only authoritative source for merchant and wallet balance
 - `withdrawal_transit` tracks reserved outbound funds while withdrawal lifecycle completes.
 - `refund_transit` tracks reserved refund funds while refund lifecycle completes.
 - `platform_clearing` is the balancing account for money movement.
+- `platform_fees` holds the commission earned (`platform_fee`) less the network fees the platform paid (`network_fee`). A negative native balance is what the merchant's reserve wallet is short of.
+- A commission is charged on finalized deposits, withdrawal holds and refund holds at the rate in `platform_fee_settings`. Withdrawals and refunds charge it on top of the amount, and a failed or rejected request returns it. A reorg reverses it together with the deposit. Operator recoveries are not charged.
+- `network_fee` is posted once per transaction hash when finality is verified, including for reverted transfers. A native sweep books the difference between the deposit and the amount that reached the reserve. A gas prefund books the coins sent plus its own fee.
 - `pending` and `posted` entries participate in balance queries. Legacy `voided` entries are excluded.
 - `reorg_reversal` entries compensate previously posted rows without deleting history.
 - `withdrawal_release`, `refund_release`, and failed/cancelled `sweep_release` entries release active holds by referencing the original hold ledger entry id. The original hold rows stay unchanged.

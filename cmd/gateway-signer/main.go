@@ -43,7 +43,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	limits, err := chains.ParseSignerLimits(os.Getenv("SIGNER_MAX_NATIVE_AMOUNTS"))
+	limits, err := readLimits()
 	if err != nil {
 		return err
 	}
@@ -86,7 +86,7 @@ func run(ctx context.Context) error {
 		defer cancel()
 		_ = server.Shutdown(shutdown)
 	}()
-	audit.Info("signer listening", "address", address)
+	audit.Info("signer listening", "address", address, "transaction_limits", len(limits.PerTransaction), "daily_limits", len(limits.Daily), "limit_required", limits.RequireLimit)
 	if cert != "" && key != "" {
 		err = server.ListenAndServeTLS(cert, key)
 	} else {
@@ -96,6 +96,23 @@ func run(ctx context.Context) error {
 		return nil
 	}
 	return err
+}
+
+func readLimits() (chains.SignerLimits, error) {
+	limits := chains.SignerLimits{StateFile: strings.TrimSpace(os.Getenv("SIGNER_STATE_FILE"))}
+	var err error
+	if limits.PerTransaction, err = chains.ParseSignerLimits(os.Getenv("SIGNER_MAX_NATIVE_AMOUNTS") + "," + os.Getenv("SIGNER_MAX_TOKEN_AMOUNTS")); err != nil {
+		return limits, err
+	}
+	if limits.Daily, err = chains.ParseSignerLimits(os.Getenv("SIGNER_DAILY_AMOUNTS")); err != nil {
+		return limits, err
+	}
+	if value := strings.TrimSpace(os.Getenv("SIGNER_REQUIRE_LIMITS")); value != "" {
+		if limits.RequireLimit, err = strconv.ParseBool(value); err != nil {
+			return limits, errors.New("SIGNER_REQUIRE_LIMITS must be true or false")
+		}
+	}
+	return limits, nil
 }
 
 // readSecret takes a path, not a value, so secrets stay out of the process

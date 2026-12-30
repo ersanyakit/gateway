@@ -348,6 +348,8 @@ func (e outboundRejection) Unwrap() error { return errOutboundPolicyRejected }
 
 func outboundPolicyError(reason string) error { return outboundRejection(reason) }
 
+const insufficientBalanceMessage = "insufficient available balance for the amount and the platform commission"
+
 func transferErrorMessage(err error, fallback string) string {
 	var rejection outboundRejection
 	if errors.As(err, &rejection) {
@@ -357,10 +359,13 @@ func transferErrorMessage(err error, fallback string) string {
 	if errors.As(err, &unavailable) {
 		return unavailable.Error()
 	}
+	if errors.Is(err, repositories.ErrInsufficientAvailableBalance) {
+		return insufficientBalanceMessage
+	}
 	for _, businessError := range []error{
 		repositories.ErrRefundLimitExceeded, repositories.ErrRefundPaymentInvalid,
 		repositories.ErrRefundAmountInvalid, repositories.ErrRefundDestination,
-		repositories.ErrInsufficientAvailableBalance, repositories.ErrLedgerReservationRequired,
+		repositories.ErrLedgerReservationRequired,
 	} {
 		if errors.Is(err, businessError) {
 			return businessError.Error()

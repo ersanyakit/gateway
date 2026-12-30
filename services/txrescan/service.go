@@ -98,6 +98,7 @@ type eventCandidate struct {
 	Tx                    *types.TransactionParam
 	Confirmations         uint
 	ConfirmationsRequired uint
+	NetworkFee            *big.Int // Bitcoin only; account chains set it on the outbound transfer.
 }
 
 func New(chains *blockchain.ChainFactory, registry *asset.Registry, txRepo *repositories.TransactionRepo, walletRepo *repositories.WalletRepo) *Service {
@@ -373,7 +374,9 @@ func (s *Service) filterOwnedInboundEvents(ctx context.Context, chainID constant
 		if err != nil {
 			return nil, err
 		}
-		if wallet != nil && (merchantID == nil || wallet.MerchantID == *merchantID) {
+		// Index 0 is the merchant's treasury. The platform pays network fees by
+		// sending coins there, so a merchant must not claim them as a deposit.
+		if wallet != nil && (merchantID == nil || wallet.MerchantID == *merchantID && wallet.HDAddressId != 0) {
 			filtered = append(filtered, candidate)
 		}
 	}
@@ -534,6 +537,9 @@ func (s *Service) scanEVMTransaction(ctx context.Context, chain blockchain.Chain
 	}
 	if outbound != nil {
 		if err := outbound.checkEVM(tx, value); err != nil {
+			return nil, err
+		}
+		if outbound.networkFee, err = s.evmNetworkFee(ctx, chain, tx, receipt); err != nil {
 			return nil, err
 		}
 		if status == models.TransactionStatusFailed {
@@ -1063,6 +1069,7 @@ func (s *Service) scanBitcoin(ctx context.Context, chain blockchain.Chain, hash 
 			Type:                  "utxo_transfer",
 			Confirmations:         confirmations,
 			ConfirmationsRequired: confirmationsRequired,
+			NetworkFee:            bitcoinNetworkFee(tx),
 			Tx: &types.TransactionParam{
 				Context:       ctx,
 				ChainID:       chain.ChainID(),
@@ -1232,6 +1239,7 @@ func (s *Service) scanSolanaTransaction(ctx context.Context, chain blockchain.Ch
 		if err := outbound.checkSolana(blockTx, parsedKeys); err != nil {
 			return nil, err
 		}
+		outbound.networkFee = outbound.solanaCost(blockTx.Meta, status == models.TransactionStatusFailed)
 		if status == models.TransactionStatusFailed {
 			return outbound.failure(blockNumber, blockHash, confirmations, confirmationsRequired), nil
 		}
@@ -1623,6 +1631,10 @@ func (s *Service) scanTronTransaction(ctx context.Context, chain blockchain.Chai
 		if err := outbound.checkTron(txObj, infoObj, status); err != nil {
 			return nil, err
 		}
+		if infoObj.Fee < 0 {
+			return nil, fmt.Errorf("%w: TRON transaction has a negative fee", ErrIncompleteProviderResponse)
+		}
+		outbound.networkFee = big.NewInt(infoObj.Fee)
 		if status == models.TransactionStatusFailed {
 			return outbound.failure(blockNumber, blockHash, confirmations, confirmationsRequired), nil
 		}
@@ -2526,6 +2538,7 @@ type evmTx struct {
 	To               string `json:"to"`
 	Value            string `json:"value"`
 	Input            string `json:"input"`
+	GasPrice         string `json:"gasPrice"`
 	BlockHash        string `json:"blockHash"`
 	BlockNumber      string `json:"blockNumber"`
 	TransactionIndex string `json:"transactionIndex"`
@@ -2568,6 +2581,10 @@ type evmReceipt struct {
 	GasUsed           string   `json:"gasUsed"`
 	EffectiveGasPrice string   `json:"effectiveGasPrice"`
 	Logs              []evmLog `json:"logs"`
+	// Rollups charge these on top of execution gas.
+	L1Fee               string `json:"l1Fee"`
+	OperatorFeeScalar   string `json:"operatorFeeScalar"`
+	OperatorFeeConstant string `json:"operatorFeeConstant"`
 }
 
 type evmLog struct {
@@ -2583,6 +2600,7 @@ type evmLog struct {
 
 type btcTx struct {
 	TxID   string     `json:"txid"`
+	Fee    *int64     `json:"fee"`
 	Status *btcStatus `json:"status"`
 	Vin    []btcVin   `json:"vin"`
 	Vout   []btcVout  `json:"vout"`
@@ -2741,6 +2759,7 @@ type tronInfo struct {
 	BlockTimestamp       int64                     `json:"blockTimeStamp"`
 	ID                   string                    `json:"id"`
 	BlockNumber          int64                     `json:"blockNumber"`
+	Fee                  int64                     `json:"fee"`
 	Result               string                    `json:"result"`
 	InternalTransactions []tronInternalTransaction `json:"internal_transactions"`
 	Receipt              struct {

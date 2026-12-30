@@ -1875,7 +1875,7 @@
 .admin-vscode-root {
   min-height: 100vh;
   display: grid;
-  grid-template-rows: 64px minmax(0, 1fr) 30px;
+  grid-template-rows: 64px minmax(0, 1fr);
   background: var(--color-surface);
 }
 
@@ -1932,27 +1932,11 @@
 }
 
 .admin-titlebar-name,
-.admin-titlebar-user,
-.admin-titlebar-path {
+.admin-titlebar-user{
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-.admin-titlebar-command {
-  min-width: 0;
-  justify-self: center;
-  min-height: 36px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--color-line);
-  border-radius: 999px;
-  background: var(--color-surface);
-  padding: 0 .95rem;
-}
-
-.admin-titlebar-path,
 .admin-titlebar-actions {
   color: var(--color-muted);
   font-size: .8125rem;
@@ -2006,37 +1990,10 @@
   background: #fff;
 }
 
-.admin-workbench-header {
-  border-radius: 0 !important;
-  border-width: 0 0 1px !important;
-  box-shadow: none !important;
-}
-
-.admin-workbench-header > div {
-  min-height: 52px;
-}
-
-.admin-workbench-header h1 {
-  font-size: 1rem !important;
-}
-
-.admin-workbench-header p {
-  font-size: .75rem !important;
-}
-
-.admin-workbench-header .rounded-2xl,
-.admin-workbench-header .rounded-full {
-  border-radius: 6px !important;
-}
-
 .admin-shell {
   gap: 0;
   align-items: stretch;
   background: #fff;
-}
-
-.admin-activitybar {
-  display: none;
 }
 
 .admin-main {
@@ -2048,7 +2005,6 @@
 
 .admin-main > :not(style):not(script) {
   min-width: 0;
-  border-radius: 0 !important;
   box-shadow: none !important;
 }
 
@@ -2057,10 +2013,6 @@
 .admin-main > .overflow-hidden,
 .admin-main > .bg-white {
   border-width: 0 !important;
-}
-
-.admin-main > :not(style):not(script) + :not(style):not(script) {
-  border-top: 1px solid var(--color-line) !important;
 }
 
 .admin-main .border-line {
@@ -2540,35 +2492,6 @@
     grid-template-columns: 48px 260px minmax(0, 1fr);
   }
 
-  .admin-activitybar {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: .7rem;
-    border-right: 1px solid var(--color-line);
-    background: #fff;
-    padding: .75rem 0 .6rem;
-  }
-
-  .admin-activity-dot {
-    width: 1.65rem;
-    height: 1.65rem;
-    display: block;
-    border: 1px solid var(--color-line);
-    border-radius: 6px;
-    background: var(--color-surface);
-  }
-
-  .admin-activity-dot.is-active {
-    border-color: var(--color-accent-hover);
-    background: var(--color-accent-soft);
-    box-shadow: inset 3px 0 0 var(--color-accent);
-  }
-
-  .admin-activity-spacer {
-    flex: 1 1 auto;
-  }
-
   .admin-main {
     min-height: 0;
     overflow: auto;
@@ -2588,10 +2511,6 @@
     grid-template-columns: minmax(0, 1fr) auto;
     padding: 0 1rem;
     min-height: 58px;
-  }
-
-  .admin-titlebar-command {
-    display: none;
   }
 
   .admin-titlebar-user {
@@ -2800,8 +2719,6 @@
   gap: .5rem;
 }
 
-.merchant-section-filter,
-.merchant-rescan-form,
 .merchant-settings-form {
   display: grid;
   gap: .75rem;
@@ -2810,27 +2727,7 @@
   padding: .85rem 1rem;
 }
 
-.merchant-section-filter {
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  align-items: center;
-}
 
-.merchant-section-filter .admin-data-search {
-  width: 100%;
-}
-
-.merchant-rescan-form {
-  grid-template-columns: 220px minmax(0, 1fr) auto;
-  align-items: end;
-}
-
-.merchant-rescan-form .merchant-action-button {
-  min-height: 2.75rem;
-}
-
-.merchant-rescan-form[data-submitting="true"] {
-  background: var(--color-surface);
-}
 
 .merchant-rescan-feedback {
   grid-column: 1 / -1;
@@ -3031,13 +2928,21 @@
   max-width: 1.25rem;
 }
 
-.merchant-treasury-detail {
-  padding-left: 2.35rem;
+.treasury-breakdown {display:grid; gap:8px; padding:0; margin:0}
+.treasury-breakdown li {
+  display:grid; grid-template-columns:1fr minmax(0,auto); align-items:center; gap:8px 16px; padding:14px;
+  background:white; border:1px solid var(--color-line); border-radius:14px; font-size:14px;
 }
-
-.merchant-treasury-detail .admin-vault-detail-table td {
-  height: 2.65rem;
+.treasury-breakdown div {display:flex; align-items:center; gap:8px; font-weight:500; min-width:0}
+.treasury-breakdown img {border-radius:50%; width:24px; height:24px}
+.treasury-breakdown strong {text-align:right; white-space:normal; overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
+.treasury-breakdown :is(.token-address,small) {grid-column:1/-1; color:var(--color-muted); font-size:13px}
+.treasury-breakdown .token-address {flex-wrap:wrap; justify-content:space-between}
+.merchant-workbench .treasury-breakdown .token-address code,.merchant-workbench .payout-detail dd code {
+  display:block; max-width:100%; min-width:0; white-space:normal!important; word-break:break-all; overflow-wrap:anywhere; user-select:all;
 }
+.merchant-payouts > [data-merchant-live] {min-width:0; max-width:100%; overflow:hidden}
+.merchant-payouts .payout-detail dd {flex-wrap:wrap; gap:6px; max-width:100%}
 
 .merchant-network-panel {
   align-self: start;
@@ -3256,40 +3161,13 @@
   table-layout: fixed;
 }
 
-.admin-activity-table thead th:nth-child(1),
-.admin-activity-table tbody td:nth-child(1) {
-  width: 24%;
-}
-
-.admin-activity-table thead th:nth-child(2),
-.admin-activity-table tbody td:nth-child(2) {
-  width: 16%;
-}
-
-.admin-activity-table thead th:nth-child(3),
-.admin-activity-table tbody td:nth-child(3) {
-  width: 16%;
-}
-
-.admin-activity-table thead th:nth-child(4),
-.admin-activity-table tbody td:nth-child(4) {
-  width: 13%;
-}
-
-.admin-activity-table thead th:nth-child(5),
-.admin-activity-table tbody td:nth-child(5) {
-  width: 17%;
-}
-
-.admin-activity-table thead th:nth-child(6),
-.admin-activity-table tbody td:nth-child(6) {
-  width: 7%;
-}
-
-.admin-activity-table thead th:nth-child(7),
-.admin-activity-table tbody td:nth-child(7) {
-  width: 7%;
-}
+#admin-activity-table {table-layout:fixed}
+#admin-activity-table th:nth-child(1) {width:18%}
+#admin-activity-table th:nth-child(4) {width:13%}
+#admin-activity-table th:nth-child(6) {width:100px}
+#admin-activity-table th:nth-child(7) {width:124px}
+#admin-activity-table :is(td,.admin-activity-title,.admin-activity-muted,code) {white-space:normal; overflow-wrap:anywhere}
+#admin-activity-table .admin-activity-title {font-weight:500; margin-bottom:4px}
 
 .merchant-activity-table thead tr,
 .merchant-activity-table tbody tr,
@@ -3487,28 +3365,6 @@
 .merchant-audit-table th:nth-child(5),
 .merchant-audit-table td:nth-child(5) {
   width: 14%;
-}
-
-.merchant-activity-payments-table th:nth-child(1),
-.merchant-activity-payments-table td:nth-child(1) {
-  width: 32%;
-}
-
-.merchant-activity-payments-table th:nth-child(2),
-.merchant-activity-payments-table td:nth-child(2),
-.merchant-activity-payments-table th:nth-child(4),
-.merchant-activity-payments-table td:nth-child(4) {
-  width: 18%;
-}
-
-.merchant-activity-payments-table th:nth-child(3),
-.merchant-activity-payments-table td:nth-child(3) {
-  width: 14%;
-}
-
-.merchant-activity-payments-table th:nth-child(5),
-.merchant-activity-payments-table td:nth-child(5) {
-  width: 18%;
 }
 
 .merchant-activity-deposits-table th:nth-child(1),
@@ -3745,45 +3601,69 @@
   white-space: nowrap;
 }
 
-.merchant-wallet-address {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--color-ink);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: .75rem;
-  font-weight: 400;
-  line-height: 1.35;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.wallet-copy {justify-self:start; width:fit-content; color:var(--color-accent-text); font-weight:500; font-size:13px}
+.wallet-copy:hover {text-decoration:underline}
+.wallet-count {display:grid; gap:3px; white-space:nowrap; font-weight:500; color:var(--color-ink)}
+.wallet-count small {font-size:12px; color:var(--color-muted); font-weight:400}
+.merchant-wallet-detail {
+  container-type:inline-size; overflow:hidden; background:#fff; border:1px solid var(--color-line); border-radius:14px;
 }
-
+.wallet-addresses {list-style:none; margin:0; padding:0}
+.wallet-addresses li {padding:16px 20px}
+.wallet-addresses li + li {border-top:1px solid var(--color-line)}
+.wallet-networks {display:flex; flex-wrap:wrap; gap:8px 16px; margin-bottom:9px}
+.wallet-networks > :is(a,span) {
+  display:inline-flex; gap:7px; align-items:center; min-height:32px; line-height:1.3;
+  font-size:14px; font-weight:500; color:var(--color-ink); text-decoration:none; white-space:nowrap;
+}
+.wallet-networks img {width:26px; height:26px; object-fit:contain; border-radius:50%}
+.wallet-networks small {padding:3px 7px; border-radius:6px; font-size:11px; background:#fff3d6; color:#874700}
+.wallet-networks .panel-icon {width:13px; height:13px; color:var(--color-faint); margin-left:-3px}
+.wallet-networks a:is(:hover,:focus-visible),.wallet-networks a:is(:hover,:focus-visible) .panel-icon {color:var(--color-accent-text)}
+.wallet-address-value {
+  display:flex; gap:8px; align-items:center; justify-content:space-between; border-radius:10px;
+  background:var(--color-surface); padding:4px 5px 4px 14px;
+}
+.merchant-wallet-detail .wallet-addresses code.merchant-wallet-address {
+  min-width:0; padding:0; border:0; font:400 14px/1.5 ui-monospace,Menlo,monospace;
+  white-space:normal; overflow-wrap:anywhere; word-break:break-all; text-wrap:balance; user-select:all;
+}
+.wallet-address-copy {
+  display:inline-flex; flex:none; align-items:center; justify-content:center; gap:7px; border-radius:8px;
+  padding:0 12px; min-height:36px; color:var(--color-accent-text); font-size:13px; font-weight:500; white-space:nowrap; cursor:pointer;
+}
+.wallet-address-copy:hover {background:var(--color-accent-soft)}
+.wallet-address-copy[data-copy-state="success"] {background:#e1f8ef; color:#086344}
+.wallet-address-copy[data-copy-state="error"] {background:#ffeded; color:#a31b19}
+.wallet-address-copy:focus-visible, .wallet-networks a:focus-visible {outline:2px solid var(--color-accent); outline-offset:2px}
+.wallet-addresses .wallet-address-empty {color:var(--color-muted); white-space:normal}
+@container (max-width:720px) {
+  .wallet-addresses li {padding:12px}
+  .wallet-networks {gap:6px 12px}
+  .wallet-networks > :is(a,span) {font-size:13px; gap:5px}
+  .wallet-networks img {width:23px; height:23px}
+  .wallet-address-value {padding:7px 5px 7px 10px; gap:3px}
+  .merchant-wallet-detail .wallet-addresses code.merchant-wallet-address {font-size:13px}
+  .wallet-address-copy {position:relative; width:40px; min-height:40px; padding:0}
+  .wallet-address-copy span {position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%)}
+  .wallet-address-copy[data-copy-state] span {
+    bottom:100%; right:0; height:auto; width:max-content; max-width:none; clip-path:none;
+    border-radius:7px; padding:6px 10px; background:inherit; box-shadow:0 2px 10px #15396012;
+  }
+}
+@container (max-width:410px) {
+  .wallet-networks {display:grid; grid-template-columns:repeat(2,minmax(0,1fr))}
+  .wallet-networks > :has(small) {grid-column:1/-1}
+}
 .merchant-product-table-main .merchant-product-avatar {
   width: 1.8rem;
   height: 1.8rem;
 }
 
-.merchant-wallet-detail,
 .merchant-product-detail,
 .merchant-link-detail {
   overflow: hidden;
   padding: .75rem .85rem .8rem 2.35rem;
-}
-
-.merchant-wallet-detail .admin-vault-detail-table {
-  width: 100%;
-  min-width: 0;
-  table-layout: fixed;
-}
-
-.merchant-wallet-detail .admin-vault-detail-table th:first-child,
-.merchant-wallet-detail .admin-vault-detail-table td:first-child {
-  width: 7.5rem;
-}
-
-.merchant-wallet-detail .admin-vault-detail-table th:last-child,
-.merchant-wallet-detail .admin-vault-detail-table td:last-child {
-  min-width: 0;
 }
 
 .merchant-product-detail dl,
@@ -3829,61 +3709,10 @@
 }
 
 .merchant-wallet-missing {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .45rem;
-  align-items: center;
-  border-top: 1px dashed #fde68a;
-  background: #fffbeb;
-  margin: .75rem -.85rem -.8rem -2.35rem;
-  padding: .65rem .85rem .65rem 2.35rem;
+  display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:14px;
+  border-top:1px solid var(--color-line); white-space:normal;
 }
-
-.merchant-wallet-missing span {
-  color: #b45309;
-  font-size: .75rem;
-  font-weight: 600;
-}
-
-.merchant-withdrawal-available {
-  display: flex;
-  min-height: 2.45rem;
-  align-items: center;
-  justify-content: space-between;
-  gap: .75rem;
-  border: 1px solid var(--color-line);
-  border-radius: 6px;
-  background: var(--color-surface);
-  padding: 0 .75rem;
-}
-
-.merchant-withdrawal-available span {
-  color: var(--color-muted);
-  font-size: .75rem;
-  font-weight: 600;
-}
-
-.merchant-withdrawal-available strong {
-  min-width: 0;
-  overflow: hidden;
-  color: #047857;
-  font-size: .875rem;
-  font-weight: 600;
-  text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.merchant-withdrawal-max {
-  min-height: 2.45rem;
-  align-self: end;
-}
-
-.merchant-withdrawal-max:disabled {
-  cursor: not-allowed;
-  opacity: .45;
-}
-
+.merchant-wallet-missing span {font-size:13px; color:var(--color-muted)}
 .merchant-table-shell > :last-child {
   border-bottom: 0 !important;
 }
@@ -4572,11 +4401,6 @@ body.merchant-modal-open {
 }
 
 @media (max-width: 760px) {
-  .merchant-treasury-detail {
-    padding-left: 0;
-  }
-
-  .merchant-wallet-detail,
   .merchant-product-detail,
   .merchant-link-detail {
     padding-left: .75rem;
@@ -4586,11 +4410,6 @@ body.merchant-modal-open {
   .merchant-link-detail dl > div {
     grid-template-columns: 1fr;
     gap: .18rem;
-  }
-
-  .merchant-wallet-missing {
-    margin-left: -.75rem;
-    padding-left: .75rem;
   }
 
   .merchant-treasury-table th:nth-child(4),
@@ -4626,10 +4445,6 @@ body.merchant-modal-open {
     flex: 1 1 0;
   }
 
-  .merchant-section-filter,
-  .merchant-rescan-form {
-    grid-template-columns: 1fr;
-  }
 
   .merchant-panel-pagination {
     align-items: stretch;
@@ -4702,7 +4517,7 @@ body.merchant-modal-open {
 .admin-vscode-body:has(.merchant-workbench) .admin-vscode-root {
   min-height: 100vh;
   height: 100svh;
-  grid-template-rows: 64px minmax(0, 1fr) 30px;
+  grid-template-rows: 64px minmax(0, 1fr);
 }
 
 .merchant-shell-body .admin-vscode-main,
@@ -4811,60 +4626,6 @@ body.merchant-modal-open {
   padding: .85rem;
 }
 
-.admin-vscode-body:has(.admin-vscode-page) .admin-workbench-header {
-  border: 1px solid var(--color-line) !important;
-  border-radius: 18px !important;
-  background: #fff !important;
-  box-shadow: none !important;
-  padding: .95rem !important;
-}
-
-.admin-vscode-body:has(.admin-vscode-page) .admin-workbench-header > div {
-  display: grid !important;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: .9rem !important;
-  min-height: auto;
-  align-items: start !important;
-}
-
-.admin-vscode-body:has(.admin-vscode-page) .admin-workbench-header h1 {
-  margin-top: .45rem !important;
-  font-size: 1.65rem !important;
-  line-height: 1.1 !important;
-  letter-spacing: 0;
-}
-
-.admin-vscode-body:has(.admin-vscode-page) .admin-workbench-header p {
-  color: var(--color-muted) !important;
-  font-size: .8125rem !important;
-}
-
-.admin-vscode-body:has(.admin-vscode-page) .admin-workbench-header .rounded-full,
-.admin-vscode-body:has(.admin-vscode-page) .admin-workbench-header .rounded-2xl {
-  border-radius: 11px !important;
-}
-
-.admin-vscode-body:has(.admin-vscode-page) .admin-workbench-header .bg-wash {
-  background: var(--color-surface) !important;
-}
-
-.admin-vscode-body:has(.admin-vscode-page) .admin-workbench-header > div > div:last-child {
-  display: grid !important;
-  grid-template-columns: repeat(4, minmax(5.8rem, 1fr)) auto;
-  gap: .45rem !important;
-  align-items: stretch;
-}
-
-.admin-vscode-body:has(.admin-vscode-page) .admin-workbench-header > div > div:last-child > div,
-.admin-vscode-body:has(.admin-vscode-page) .admin-workbench-header > div > div:last-child > a {
-  min-height: 3.25rem;
-  border-color: var(--color-line) !important;
-}
-
-.admin-vscode-body:has(.admin-vscode-page) .admin-workbench-header strong {
-  font-size: 1.15rem !important;
-}
-
 .admin-vscode-body:has(.admin-vscode-page) .admin-shell {
   display: grid;
   grid-template-columns: minmax(13.5rem, 15.25rem) minmax(0, 1fr);
@@ -4873,10 +4634,6 @@ body.merchant-modal-open {
   min-height: calc(100vh - 64px - 30px - 1.7rem);
   height: auto;
   background: transparent;
-}
-
-.admin-vscode-body:has(.admin-vscode-page) .admin-activitybar {
-  display: none !important;
 }
 
 .admin-nav-link[aria-selected="true"] {
@@ -4896,10 +4653,6 @@ body.merchant-modal-open {
 
 .admin-vscode-body:has(.admin-vscode-page) .admin-main > :not(style):not(script) {
   min-width: 0;
-}
-
-.admin-vscode-body:has(.admin-vscode-page) .admin-main > :not(style):not(script) + :not(style):not(script) {
-  border-top: 0 !important;
 }
 
 .admin-vscode-body:has(.admin-vscode-page) .admin-main > .border,
@@ -5980,18 +5733,8 @@ body.merchant-modal-open {
   .admin-vscode-body:has(.admin-vscode-page) .admin-vscode-page {
     padding: .65rem;
   }
-
-  .admin-vscode-body:has(.admin-vscode-page) .admin-workbench-header > div,
   .admin-vscode-body:has(.admin-vscode-page) .admin-shell {
     grid-template-columns: 1fr;
-  }
-
-  .admin-vscode-body:has(.admin-vscode-page) .admin-workbench-header > div > div:last-child {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .admin-vscode-body:has(.admin-vscode-page) .admin-workbench-header > div > div:last-child > a {
-    grid-column: 1 / -1;
   }
 
   .admin-metrics-compact-head,
@@ -6012,9 +5755,6 @@ body.merchant-modal-open {
 }
 
 @media (max-width: 560px) {
-  .admin-vscode-body:has(.admin-vscode-page) .admin-workbench-header h1 {
-    font-size: 1.2rem !important;
-  }
 
   .admin-vscode-body:has(.admin-vscode-page) .admin-main .flex.items-center.justify-between,
   .admin-vscode-body:has(.admin-vscode-page) .admin-main .flex.items-start.justify-between {
@@ -6264,8 +6004,6 @@ body.merchant-modal-open {
   font-size: .8125rem;
 }
 
-.merchant-section-filter,
-.merchant-rescan-form,
 .merchant-settings-form,
 .merchant-panel-pagination,
 .merchant-products-tabs,
@@ -6273,8 +6011,6 @@ body.merchant-modal-open {
   border-color: var(--color-line);
 }
 
-.merchant-section-filter,
-.merchant-rescan-form,
 .merchant-settings-form {
   background: var(--color-surface);
 }
@@ -6594,18 +6330,10 @@ body.merchant-modal-open {
 }
 
 /* Merchant navigation rail and data-grid refinement. */
-.merchant-nav-sections,
-.merchant-nav-group {
+.merchant-nav-sections {
   display: grid;
   min-width: 0;
-}
-
-.merchant-nav-sections {
   gap: .9rem;
-}
-
-.merchant-nav-group {
-  gap: .25rem;
 }
 
 .merchant-sidebar-intro {
@@ -6653,12 +6381,6 @@ body.merchant-modal-open {
     justify-content: flex-start;
     padding: 0 .625rem;
     text-align: left;
-  }
-
-  .merchant-nav-group-utility {
-    margin-top: auto;
-    border-top: 1px solid var(--color-line);
-    padding-top: .58rem;
   }
 
 }
@@ -7092,16 +6814,6 @@ body.merchant-modal-open {
   padding: .6rem .7rem !important;
 }
 
-.merchant-shell-body .merchant-workbench .merchant-wallet-detail .admin-vault-detail-table thead th,
-.merchant-shell-body .merchant-workbench .merchant-wallet-detail .admin-vault-detail-table tbody td {
-  width: auto !important;
-}
-
-.merchant-shell-body .merchant-workbench .merchant-wallet-detail .admin-vault-detail-table thead th:first-child,
-.merchant-shell-body .merchant-workbench .merchant-wallet-detail .admin-vault-detail-table tbody td:first-child {
-  width: 7.5rem !important;
-}
-
 .merchant-shell-body .merchant-workbench .kewl-grid-pagination,
 .merchant-shell-body .merchant-workbench .merchant-panel-pagination {
   min-height: 58px;
@@ -7181,9 +6893,7 @@ body.merchant-modal-open {
     display: none;
   }
 
-  .merchant-nav-sections,
-  .merchant-nav-group,
-  .merchant-nav-group-utility {
+  .merchant-nav-sections {
     display: contents;
   }
 
@@ -7608,20 +7318,20 @@ body.merchant-modal-open {
 /* Shared merchant and administration navigation. */
 .panel-tree, .merchant-shell-body .merchant-dashboard-tabs.panel-tree {
   display:flex; flex-direction:column; align-self:start; gap:12px;
-  overflow:hidden; min-height:0; min-width:0; max-height:100%;
+  overflow:hidden; min-height:0; min-width:0; margin:24px 0 0 18px; max-height:calc(100dvh - 112px);
   padding:18px 10px 10px; border-radius:17px; border:1px solid var(--color-line);
-  background:white; color:var(--color-nav); font-size:16px;
+  background:white; color:var(--color-nav); font-size:14px;
 }
-.panel-tree.admin-tree {position:sticky; top:14px; max-height:max(260px, calc(100dvh - 232px))}
+.panel-tree.admin-tree {position:sticky; top:18px}
 .panel-tree [hidden] {display:none!important}
 .panel-tree .merchant-sidebar-intro {display:block; flex:none; margin:0 9px; padding:0; border:0}
-.panel-tree h2 {margin:0; font-size:19px; font-weight:600; letter-spacing:-.025em}
+.panel-tree h2 {margin:0; font-size:18px; line-height:1.2; font-weight:600; letter-spacing:-.025em}
 .panel-tree .tree-search {
-  display:flex; align-items:center; flex:none; height:44px; min-width:0; gap:10px;
-  margin:0 4px; padding:0 12px; border:1px solid #dce5ef; background:#f7faff;
-  border-radius:13px; color:#56657b; cursor:text;
+  display:flex; align-items:center; flex:none; height:38px; min-width:0; gap:8px;
+  margin:0 5px; padding:0 12px; border:1px solid var(--color-line); background:var(--color-surface);
+  border-radius:32px; color:var(--color-muted); cursor:text;
 }
-.panel-tree .tree-search svg {width:18px; height:18px; flex:none}
+.panel-tree .tree-search svg {width:16px; height:16px; flex:none}
 .panel-tree .tree-search:focus-within {
   border-color:var(--color-accent); background:white; color:var(--color-accent-text);
   box-shadow:0 0 0 3px var(--color-accent-soft);
@@ -7630,63 +7340,245 @@ body.merchant-modal-open {
 .panel-tree .tree-search input[type=search] {
   flex:1; width:0; min-width:0; min-height:0; height:100%; padding:0; margin:0; border:0;
   outline:0; background:transparent!important; box-shadow:none!important; border-radius:0;
-  font:400 16px/1.4 var(--font-sans); color:var(--color-nav);
+  font:400 13px/1.4 var(--font-sans); color:var(--color-nav);
 }
-.panel-tree .tree-search input::placeholder {color:#607089; opacity:1}
-.panel-tree .tree-body {min-height:0; overflow-y:auto; scrollbar-width:thin; scrollbar-color:#c5d4e5 transparent}
-.panel-tree :is(.merchant-nav-sections,.merchant-nav-group) {display:block; margin:0; padding:0; border:0}
+.panel-tree .tree-search input::placeholder {color:var(--color-muted); opacity:1}
+.panel-tree .tree-body {min-height:0; overflow-y:auto; scrollbar-width:thin; scrollbar-color:var(--panel-border-strong) transparent}
+.panel-tree .merchant-nav-sections {display:block; margin:0; padding:0; border:0}
 .panel-tree .tree-body a, .panel-tree summary, .panel-tree .tree-toggle {
   display:flex; align-items:center; width:100%; min-width:0; min-height:44px;
   gap:10px; padding:6px 8px; margin:0; border:0; border-radius:12px; outline-offset:-2px;
   background:none; box-shadow:none; color:var(--color-nav); line-height:1.35;
-  font-size:16px; font-weight:550; white-space:normal; text-align:start; overflow-wrap:anywhere;
+  font-size:14px; font-weight:500; white-space:normal; text-align:start; overflow-wrap:anywhere;
   justify-content:flex-start;
   text-decoration:none; cursor:pointer; list-style:none;
 }
 .panel-tree summary::-webkit-details-marker {display:none}
 .panel-tree summary::after {
-  content:""; flex:none; margin:0 7px 0 auto; width:7px; height:7px;
+  content:""; flex:none; margin:0 8px 0 auto; width:7px; height:7px;
   border:solid var(--color-muted); border-width:0 1.6px 1.6px 0; transform:rotate(-45deg);
 }
 .panel-tree details[open] summary::after {transform:rotate(45deg) translate(-1px,-1px)}
-.panel-tree .tree-children {margin:3px 0 7px 22px; border-left:1px solid #dce5ef; padding-left:10px}
-.panel-tree .tree-children a {min-height:42px; font-size:15px; font-weight:400; color:#445873}
-.panel-tree img {
-  flex:none; display:block; width:30px; height:30px; border-radius:50%;
-  object-fit:cover; padding:0; color:var(--color-accent-text); background:var(--color-accent-soft);
+.panel-tree .tree-children {margin:3px 0 7px 22px; border-left:1px solid var(--panel-border-strong); padding-left:10px}
+.panel-tree .tree-children a {min-height:38px; font-size:13px; font-weight:400; color:var(--color-muted)}
+/* Keşfet category covers use 3×3 sheets, except the 4×4 developer sheet. */
+.tree-cover {
+  position:relative; display:block; overflow:hidden; flex:none; width:30px; height:30px; border-radius:50%;
 }
-.panel-tree .tree-children img {width:24px; height:24px}
+.tree-children .tree-cover {width:24px; height:24px}
+.tree-cover img {
+  position:absolute; width:300%; max-width:none; height:auto;
+  left:calc(-100% * var(--col,0)); top:calc(-100% * var(--row,0));
+}
+.tree-cover img[src$="/developer-tools.avif"] {width:400%}
+.tree-overview {background-color:#b8a6ff}
+.tree-bank {background-color:#79e2ff}
+.tree-finance {background-color:#88f2ca; --col:1}
+.tree-receipt {background-color:#91afff; --col:2}
+.tree-chart {background-color:#79e2ff; --row:1}
+.tree-assets {background-color:#88f2ca; --col:1; --row:1}
+.tree-accounting {background-color:#c6f575; --col:2; --row:1}
+.tree-withdraw {background-color:#88f2ca; --row:2}
+.tree-wallet {background-color:#c6f575; --col:1; --row:2}
+.tree-users {background-color:#c6f575}
+.tree-business {background-color:#b3a3ff; --col:1}
+.tree-operations {background-color:#88f2ca; --col:1; --row:1}
+.tree-calendar {background-color:#c6f575; --col:2; --row:1}
+.tree-refund {background-color:#88f2ca}
+.tree-settings {background-color:#ffab5c; --col:1}
+.tree-vault {background-color:#ff96c6; --col:1; --row:1}
+.tree-web {background-color:#79e2ff; --row:2}
+.tree-plug {background-color:#ff96c6}
+.tree-inspect {background-color:#79e2ff; --col:1}
+.tree-debug {background-color:#c6f575; --col:2}
+.tree-code {background-color:#b3a3ff; --col:3}
+.tree-review {background-color:#c6f575; --row:1}
+.tree-support {background-color:#91afff; --col:3; --row:1}
+.tree-toolbox {background-color:#88f2ca; --row:2}
+.tree-tests {background-color:#b3a3ff; --col:1; --row:3}
+.tree-server {background-color:#ffcc40}
+.tree-cloud {background-color:#b3a3ff; --col:1}
+.tree-launch {background-color:#88f2ca; --col:2}
+.tree-network {background-color:#79e2ff; --col:2; --row:1}
+.tree-shield {background-color:#c6f575; --row:2}
 .panel-tree .merchant-nav-label {font-size:inherit; font-weight:inherit; white-space:normal}
 .panel-tree .tree-body :is(a,summary):hover {color:var(--color-accent-text); background:var(--color-accent-hover)}
 .panel-tree .tree-body a[aria-current="page"] {background:var(--color-accent-soft); color:var(--color-accent-text); font-weight:620}
 .panel-tree .tree-empty {padding:14px 8px; color:var(--color-muted)}
 @media (min-width:1101px) {
-  .merchant-shell-body .merchant-workbench:has(.panel-tree) {grid-template-columns:266px minmax(0,1fr)}
-  .merchant-shell-body .merchant-dashboard-tabs.panel-tree {margin:14px 0 14px 14px; max-height:calc(100% - 28px)}
+  .merchant-shell-body .merchant-workbench:has(.panel-tree) {grid-template-columns:clamp(268px,20vw,306px) minmax(0,1fr)}
+}
+@media (min-width:1024px) {
+  .admin-vscode-body:has(.admin-vscode-page) .admin-shell {grid-template-columns:clamp(268px,20vw,306px) minmax(0,1fr)}
 }
 @media (max-width:1100px) {
-  .merchant-shell-body .merchant-dashboard-tabs.panel-tree {position:static; margin:10px 14px 0; max-height:68dvh; padding:8px 10px; gap:8px}
+  .merchant-shell-body .merchant-dashboard-tabs.panel-tree {position:static; margin:12px 16px 0; max-height:68dvh; padding:2px 10px; gap:8px}
 }
 @media (max-width:1023px) {
-  .panel-tree.admin-tree {position:static; max-height:68dvh; padding:8px 10px; gap:8px}
+  .panel-tree.admin-tree {position:static; margin:12px 16px 0; max-height:68dvh; padding:2px 10px; gap:8px}
 }
 .panel-tree:has(.tree-toggle:not([hidden])) h2 {display:none}
+.admin-vscode-body .panel-tree:has(.tree-toggle[aria-expanded=true]) {padding-bottom:10px}
 .panel-tree .tree-toggle {min-height:44px; padding:0; color:var(--color-accent-text)}
 @media (pointer:coarse) {
   .panel-tree .tree-children a {min-height:44px}
+  .panel-tree .tree-search input[type=search] {font-size:16px}
 }
 
 /* Merchant withdrawals */
 .merchant-shell-body .merchant-workbench .merchant-payouts .adm-wrap.kewl-grid > table.kewl-grid-table > tbody > tr.kewl-grid-row > td {height:52px; padding:6px 20px !important}
 .merchant-withdrawals-table td > .payout-cell code {justify-self:start; border:0; background:none; padding:0}
-.payout-amount {grid-template-columns:minmax(0,1fr) auto}
-.payout-amount .merchant-withdrawal-max {min-width:72px}
-.payout-balances {display:flex; align-items:center; gap:12px; border-bottom:1px solid var(--color-line); padding:9px 16px; font-size:13px}
-.payout-balances > span {flex:none; color:var(--color-muted)}
-.payout-balances ul {display:flex; flex-wrap:wrap; gap:4px 18px; max-height:84px; margin:0; padding:0; overflow-y:auto; list-style:none}
-.payout-balances li {white-space:nowrap}
-.payout-balances strong {font-weight:600; font-variant-numeric:tabular-nums}
-.payout-balances small {color:var(--color-muted); font-size:12px}
+.withdraw-layout {
+  display:grid; grid-template-columns:minmax(0,1.55fr) minmax(310px,1fr);
+  min-width:0; gap:20px; align-items:start; color:var(--color-ink); font-variant-numeric:tabular-nums;
+}
+.withdraw-layout [hidden] {display:none!important}
+.withdraw-box {min-width:0; background:white; border:1px solid var(--color-line); border-radius:20px; padding:20px}
+.withdraw-layout :is(form,h3,dl,dd,p) {margin:0; min-width:0}
+.withdraw-layout img {flex:none; aspect-ratio:1; border-radius:50%; object-fit:contain}
+.withdraw-step {display:grid; min-width:0; grid-template-columns:minmax(0,1fr); gap:12px}
+.withdraw-step :is(.withdraw-networks,.withdraw-fields,.withdraw-cost,.withdraw-summary) {background:var(--color-surface); border-radius:18px}
+.withdraw-networks {padding:10px 10px 6px; min-width:0}
+.withdraw-networks header {display:flex; align-items:center; gap:6px}
+.withdraw-networks header button {display:grid; place-items:center; width:30px; height:30px; border-radius:50%; background:white; color:var(--color-accent-text); border:1px solid var(--color-line)}
+.withdraw-networks header button:first-of-type {transform:rotate(180deg)}
+.withdraw-networks header button:disabled {opacity:.4}
+.withdraw-networks h3 {padding-inline:4px; margin-right:auto; font-size:14px; font-weight:600}
+.withdraw-rail {display:flex; gap:6px; scroll-snap-type:x proximity; overflow-x:auto; scrollbar-width:none; padding:4px; overscroll-behavior-x:contain}
+.withdraw-rail button {
+  display:flex; flex:0 0 var(--item-width,66px); scroll-snap-align:start; min-width:0; flex-direction:column; align-items:center; gap:6px; padding:5px 0; overflow-wrap:anywhere;
+  min-height:72px; text-align:center; font:400 12px/14px var(--font-sans); color:var(--color-muted); border-radius:12px;
+}
+.withdraw-rail button:hover {background:var(--color-surface-strong)}
+.withdraw-rail button[aria-pressed=true] {color:var(--color-accent-text); font-weight:600}
+.withdraw-rail button:focus-visible,.withdraw-networks header button:focus-visible {outline:2px solid var(--color-accent); outline-offset:1px}
+.withdraw-networks header code {font-size:12px; color:var(--color-muted); overflow-wrap:anywhere}
+.withdraw-rail button span {
+  display:grid; place-items:center; width:46px; height:46px; flex:none; border:1.5px solid var(--color-line); padding:3px;
+  border-radius:50%; background:white; overflow:hidden;
+}
+.withdraw-rail button[aria-pressed=true] span {
+  border:2px solid transparent;
+  background:linear-gradient(white,white) padding-box,linear-gradient(135deg,#34c5ff,var(--color-accent) 55%,#765aff) border-box;
+  box-shadow:0 2px 8px #0088ff29;
+}
+.withdraw-fields,.withdraw-cost {padding-inline:14px}
+.withdraw-unit img {height:18px; width:18px}
+.withdraw-summary img {height:44px}
+.withdraw-rail img {width:36px; height:36px}
+.withdraw-recent img {height:24px}
+.withdraw-fields > :not([hidden]) ~ *, .withdraw-cost > :not([hidden]) ~ * {border-top:1px solid var(--color-line)}
+.withdraw-field {display:grid; min-width:0; gap:2px; color:var(--color-muted); font-size:13px; font-weight:400}
+.withdraw-field {padding:10px 2px}
+.withdraw-field:focus-within {color:var(--color-accent-text)}
+.merchant-shell-body .withdraw-fields :is(select,[data-percent],[data-slider]) {
+  width:100%; height:auto; min-height:0; min-width:0; padding:0; border:none; background:transparent!important;
+  border-radius:0!important; box-shadow:none!important; outline:none; color:var(--color-ink); font:400 16px/24px var(--font-sans);
+}
+.merchant-shell-body .withdraw-fields select {font-weight:500; cursor:pointer}
+.merchant-shell-body .withdraw-fields :is(select,[data-percent],[data-slider]):focus-visible {outline:2px solid var(--color-accent); outline-offset:2px}
+.transfer-entry {display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:14px 0}
+.transfer-entry label {display:flex; align-items:center; gap:7px; color:var(--color-ink); font-size:14px; font-weight:600}
+.transfer-entry .panel-icon {color:var(--color-accent-text)}
+.transfer-entry :is([data-address-chain],.withdraw-unit) {display:inline-flex; align-items:center; gap:5px; margin-left:auto; padding:3px 9px; border-radius:14px; font-weight:500; font-size:12px; background:var(--color-accent-soft); color:var(--color-accent-text)}
+.transfer-entry [data-address-chain].is-testnet {color:#87440b; background:#ffedce}
+.admin-vscode-body .withdraw-step .transfer-entry :is(input,textarea) {
+  width:100%; min-width:0; padding:12px; min-height:48px; color:var(--color-ink); background:white;
+  font:500 15px/1.5 ui-monospace,Menlo,monospace; border:1px solid var(--panel-border-strong); border-radius:12px!important;
+}
+.admin-vscode-body .withdraw-step .transfer-entry input {height:50px}
+.admin-vscode-body .withdraw-step #withdraw-amount {font:500 18px/1.4 var(--font-sans); font-variant-numeric:tabular-nums}
+.admin-vscode-body .withdraw-step #withdraw-amount::placeholder {font:inherit}
+.admin-vscode-body .withdraw-step .transfer-entry :is(input,textarea)::placeholder {color:var(--color-muted); font:400 14px/1.5 var(--font-sans); word-break:normal}
+.admin-vscode-body .withdraw-step .transfer-entry :is(input,textarea):focus {outline:2px solid var(--color-accent); outline-offset:1px}
+.admin-vscode-body .withdraw-step .transfer-entry input[aria-invalid=true] {border-color:#c73854}
+.admin-vscode-body [data-rescan-form] .transfer-entry textarea {min-height:100px; field-sizing:content; resize:vertical; overflow-wrap:anywhere; word-break:break-all}
+#withdraw-address-status {color:var(--color-muted); font-size:13px}
+[aria-invalid=false] + #withdraw-address-status {color:#087748}
+#withdraw-amount-status {width:100%; font-size:13px}
+[aria-invalid=true] + #withdraw-address-status,#withdraw-amount-status,.withdraw-warning {color:#ad2439}
+.withdraw-balances {width:100%; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; padding-inline:2px; font-size:13px}
+.withdraw-balances div:last-child {text-align:right}
+.withdraw-layout dt {color:var(--color-muted)}
+.withdraw-layout dd {overflow-wrap:anywhere; font-weight:500}
+.withdraw-allocation {display:grid; min-width:0; gap:6px; padding:8px 2px 12px; --track:var(--panel-border-strong); --fill:#0c8911}
+.withdraw-percent {display:flex; align-items:center; gap:8px; height:36px}
+.withdraw-percent label {display:flex; align-items:center; color:var(--fill); font-size:24px; font-weight:500; margin-right:auto}
+.merchant-shell-body .withdraw-percent input[data-percent] {color:inherit; font:inherit; font-variant-numeric:tabular-nums; min-width:1ch}
+.withdraw-percent button {width:28px; height:28px; border-radius:50%; background:var(--color-surface-strong); color:var(--color-nav); font-size:18px}
+.withdraw-allocation button:disabled {opacity:.42; cursor:default}
+.withdraw-allocation button:enabled:hover {color:var(--color-accent-text)}
+.merchant-shell-body .withdraw-allocation input[type=range] {
+  appearance:none; height:8px; margin-block:8px; border-radius:99px!important; cursor:pointer;
+  background:linear-gradient(to right,var(--fill) 0 var(--progress,0%),transparent var(--progress,0%)),
+    radial-gradient(circle,var(--color-muted) 1.5px,transparent 2px) center / 25% 100% repeat-x, var(--track)!important;
+}
+.withdraw-allocation input[type=range]::-webkit-slider-thumb {appearance:none; width:16px; height:16px; border-radius:50%; background:white; box-shadow:0 0 0 1px #102b5020,0 2px 4px #102b5030}
+.withdraw-allocation input[type=range]::-moz-range-thumb {width:16px; height:16px; border:0; border-radius:50%; background:white; box-shadow:0 0 0 1px #102b5020,0 2px 4px #102b5030}
+.withdraw-ticks {display:grid; grid-template-columns:repeat(4,1fr); position:relative; color:var(--color-muted); font-size:13px}
+.withdraw-ticks button {min-height:24px; justify-self:start}
+.withdraw-ticks button:not(:first-child,:last-child) {transform:translateX(-50%)}
+.withdraw-ticks button:last-child {position:absolute; right:0}
+.withdraw-cost > div {display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px 12px; padding:10px 0; font-size:14px}
+.withdraw-cost dd {text-align:right; margin-left:auto; max-width:100%}
+.withdraw-cost code {white-space:normal; overflow-wrap:anywhere; font-size:13px}
+.withdraw-note {font-size:13px; color:var(--color-accent-text)}
+.withdraw-note summary {cursor:pointer; width:fit-content}
+.withdraw-note input {margin-top:8px; width:100%; padding:10px; background:white; border:1px solid var(--color-line); color:var(--color-nav)}
+.withdraw-hint,.withdraw-warning {display:flex; align-items:start; gap:8px; padding:10px 12px; border-radius:12px; font-size:13px; line-height:1.5}
+.withdraw-hint {background:var(--color-surface); color:var(--color-muted)}
+.withdraw-warning {background:#fff1f2}
+.withdraw-actions {display:grid; grid-template-columns:1fr 1fr; gap:10px}
+.withdraw-submit,.withdraw-actions button {
+  display:flex; justify-content:center; align-items:center; min-height:46px; gap:8px; border-radius:14px;
+  background:var(--color-surface-strong); color:var(--color-accent-text); font-size:16px; font-weight:500;
+}
+.withdraw-step .withdraw-submit {background:var(--color-accent); color:white}
+.withdraw-step .withdraw-submit:enabled:hover {background:var(--color-accent-pressed)}
+.withdraw-step .withdraw-submit:disabled {background:var(--color-accent-soft); color:var(--color-accent-text); cursor:not-allowed}
+.withdraw-summary {display:flex; gap:12px; align-items:center; padding:16px; container-type:inline-size}
+.withdraw-summary > div {flex:1; min-width:0}
+.withdraw-summary h3 {color:var(--color-muted); font-size:14px; font-weight:400}
+.withdraw-summary strong {font-size:clamp(15px,calc((100cqi - 58px)/var(--review-width,1)),26px); font-weight:600; overflow-wrap:anywhere}
+.withdraw-recent :is(header,article > div,.withdraw-history) {display:flex; align-items:center; gap:8px}
+.withdraw-recent header {justify-content:space-between; margin-bottom:12px}
+.withdraw-recent h3 {font-size:18px; font-weight:600}
+.withdraw-recent header button {width:32px; height:32px; border-radius:50%; color:var(--color-accent-text); background:var(--color-accent-hover)}
+.withdraw-recent header button:active {transform:rotate(90deg)}
+.withdraw-recent article {border-top:1px solid var(--color-line); padding:14px 0; font-size:14px}
+.withdraw-recent article > div {flex-wrap:wrap; margin-bottom:6px}
+.withdraw-recent article strong {font-weight:600; overflow-wrap:anywhere}
+.withdraw-recent article .merchant-status-pill {margin-left:auto}
+.withdraw-recent p {color:var(--color-muted); font-size:13px; line-height:1.65; overflow-wrap:anywhere}
+.withdraw-recent p a {margin-left:6px}
+.withdraw-box .withdraw-recipient {display:grid; grid-template-columns:1fr auto; gap:6px; background:var(--color-surface); border-radius:12px; padding:10px 12px; font-size:13px; color:var(--color-muted)}
+.withdraw-recipient button {color:var(--color-accent-text); font-weight:500}
+.withdraw-box .withdraw-recipient :is(dd,code) {display:block; grid-column:1/-1; text-align:left; margin:0; padding:0; color:var(--color-ink); font:500 14px/1.45 ui-monospace,Menlo,monospace; overflow-wrap:anywhere; word-break:break-all; white-space:normal; user-select:all}
+.withdraw-cost .withdraw-recipient {padding:12px 0; border-radius:0}
+.rescan-guide ol {counter-reset:guide; display:grid; gap:16px; margin:18px 0; color:var(--color-muted); font-size:14px; line-height:1.6}
+.rescan-guide li {position:relative; padding-left:38px; counter-increment:guide}
+.rescan-guide li::before {content:counter(guide); position:absolute; inset:0 auto auto 0; display:grid; place-items:center; width:26px; height:26px; border-radius:50%; color:var(--color-accent-text); background:var(--color-accent-soft); font-weight:600}
+.rescan-guide li strong {font-weight:500; color:var(--color-ink)}
+.panel-notice {display:flex; gap:10px; align-items:flex-start; border-radius:14px; padding:14px 16px; background:#e3f8ef; color:#086447; font-size:14px; line-height:1.5; overflow-wrap:anywhere}
+.panel-notice.is-error {background:#ffedf1; color:#a12138}
+.panel-notice svg {flex:none; margin-top:2px}
+@media(max-width:560px) {
+  .admin-vscode-body .withdraw-step .transfer-entry :is(input,textarea) {font-size:16px}
+  .withdraw-networks h3 {font-size:13px}
+}
+.withdraw-recent a {color:var(--color-accent-text); font-size:14px; font-weight:500; text-decoration:none}
+.withdraw-recent a:hover {text-decoration:underline}
+.withdraw-history {border-top:1px solid var(--color-line); justify-content:space-between; padding-top:14px; margin-top:8px}
+@media (max-width:900px), (min-width:1101px) and (max-width:1160px) {
+  .withdraw-layout {grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:560px) {
+  .withdraw-box {padding:12px; border-radius:16px}
+  .withdraw-step {gap:10px}
+  .withdraw-fields,.withdraw-cost {padding-inline:12px}
+  .withdraw-balances {font-size:12px}
+  .withdraw-actions button {font-size:14px}
+}
 .payout-filters {display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); border-bottom:1px solid var(--color-line)}
 .payout-filters a {
   display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:46px; padding:0 16px;
@@ -7714,51 +7606,13 @@ body.merchant-modal-open {
 .payout-detail dd {display:flex; align-items:center; gap:8px; margin:2px 0 0; font-size:13px; overflow-wrap:anywhere}
 .payout-detail code {min-width:0; overflow-wrap:anywhere; white-space:normal}
 @media (max-width:900px) {
-  .payout-filters {display:flex; overflow-x:auto}
+  .payout-filters {display:flex; overflow-x:auto; scrollbar-width:thin; overscroll-behavior-x:contain}
   .payout-filters a {flex:none}
   .payout-detail {grid-template-columns:minmax(0,1fr); padding-left:0}
   .payout-detail > :is(div,.is-wide,.is-error) {grid-column:auto}
 }
 
-/* Merchant brand: the panel speaks the same language as the public site. */
-.merchant-shell-body {
-  --font-sans:"Roboto", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --color-ink:#102b50; --color-nav:#102b50; --color-muted:#586e88; --color-faint:#8ba0b8;
-  --color-line:#e1ebf5; --color-surface:#f3f9ff; --color-surface-strong:#e8f3fd; --panel-border-strong:#cbdff2;
-}
-.admin-vscode-body.merchant-shell-body .admin-vscode-root {grid-template-rows:72px minmax(0,1fr)}
-.merchant-shell-body .merchant-titlebar {display:flex; align-items:center; justify-content:space-between; padding:0 24px; border-bottom:1px solid var(--color-line)}
-.merchant-titlebar-brand {display:flex; align-items:center; min-height:44px}
-.merchant-titlebar-brand img {width:140px; height:44px; object-fit:contain}
-.merchant-titlebar .admin-titlebar-actions {gap:8px}
-.merchant-titlebar .admin-titlebar-link {min-height:40px; padding:0 16px; border-radius:40px; background:none; font-size:14px; font-weight:500}
-.merchant-titlebar .admin-titlebar-link:last-child {background:var(--color-accent-soft); color:var(--color-accent-text)}
-.merchant-titlebar .admin-titlebar-link:hover {background:var(--color-accent-hover); color:var(--color-accent-text)}
-.merchant-titlebar-account {gap:10px; margin-right:8px; padding-left:16px}
-.merchant-user-avatar {width:36px; height:36px; font-size:15px; text-transform:uppercase}
-.merchant-account-copy {gap:0; line-height:1.3}
-.merchant-account-copy strong {color:var(--color-ink); font-size:14px; font-weight:500}
-.merchant-account-label {max-width:220px; font-size:13px}
-
-.merchant-shell-body .panel-tree .tree-search {height:42px; margin:0 0 4px; border-radius:40px; border-color:var(--color-line); background:var(--color-surface)}
-.merchant-shell-body .panel-tree .tree-search input[type=search] {font-size:14px}
-.merchant-shell-body .panel-tree .tree-body :is(a,summary) {min-height:44px; padding:6px 12px; gap:12px; border-radius:16px; font-size:15px; font-weight:500}
-.merchant-shell-body .panel-tree .tree-body :is(a,summary) > :is(img,svg) {flex:none; width:28px; height:28px; border-radius:0; background:none; object-fit:contain}
-.merchant-shell-body .panel-tree .tree-body details {margin-top:4px}
-.merchant-shell-body .panel-tree .tree-children {margin:0 0 6px 25px; border-color:var(--color-line); padding-left:14px}
-.merchant-shell-body .panel-tree .tree-children a {min-height:38px; font-size:14px; font-weight:400; color:var(--color-muted)}
-.merchant-shell-body .panel-tree .tree-body a:hover {color:var(--color-accent-text)}
-.merchant-shell-body .panel-tree .tree-body a[aria-current="page"] {color:var(--color-accent-text); font-weight:500}
-.merchant-shell-body .panel-tree .merchant-nav-badge {border:0; background:var(--color-accent); color:#fff; font-size:12px}
-.merchant-shell-body .panel-tree .merchant-nav-group-utility {margin-top:4px}
-@media (min-width:1101px) {
-  .merchant-shell-body .merchant-workbench:has(.panel-tree) {grid-template-columns:256px minmax(0,1fr)}
-  .merchant-shell-body .merchant-dashboard-tabs.panel-tree {align-self:stretch; margin:0; max-height:none; padding:20px 14px; border-width:0 1px 0 0; border-radius:0}
-  .merchant-shell-body .panel-tree .merchant-sidebar-intro {position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%)}
-  .merchant-shell-body .panel-tree .tree-body {flex:1}
-}
-
-/* Merchant pages: one title row, then white cards on the sky surface. */
+/* Merchant forms and controls. */
 .merchant-shell-body .merchant-workbench > section.grid {grid-auto-rows:max-content; align-content:start; justify-content:center; grid-template-columns:minmax(0,1240px); gap:20px; padding:28px 32px 48px}
 .merchant-shell-body .merchant-workbench > section > .merchant-section-header {min-height:0; padding:0; border:0; background:none}
 .merchant-shell-body .merchant-workbench > section > .merchant-section-header > div:not(.merchant-section-actions) {flex:1; min-width:0}
@@ -7771,10 +7625,10 @@ body.merchant-modal-open {
 .merchant-shell-body .merchant-products-panel .merchant-section-header p {font-size:14px}
 .merchant-shell-body .merchant-toolbar-badge {min-height:0; border:0; background:none; padding:0; font-size:14px; font-weight:400}
 
-.merchant-shell-body .merchant-action-button {min-height:44px; border-color:transparent; border-radius:40px !important; background:var(--color-accent-soft); padding:0 22px; color:var(--color-accent-text); font-size:15px; font-weight:500; white-space:nowrap}
+.merchant-shell-body .merchant-action-button {min-height:44px; border-color:transparent; border-radius:8px !important; background:var(--color-accent-soft); padding:0 22px; color:var(--color-accent-text); font-size:15px; font-weight:500; white-space:nowrap}
 .merchant-shell-body .merchant-action-button.is-primary {background:var(--color-accent); color:#fff}
 .merchant-shell-body .merchant-action-button.is-primary:not(:disabled):hover {background:var(--color-accent-pressed)}
-.merchant-shell-body .merchant-row-button {border-radius:40px !important}
+.merchant-shell-body .merchant-row-button {border-radius:8px !important}
 .merchant-shell-body .merchant-workbench .kewl-grid .merchant-row-button:where(:not(.is-danger)) {border-radius:40px; padding:0 14px; font-size:13px}
 .merchant-shell-body .merchant-modal-panel {border:0; border-radius:24px; box-shadow:0 20px 90px #00123938}
 .merchant-shell-body .merchant-modal-backdrop {background:rgb(18 104 185 / 26%); backdrop-filter:blur(8px)}
@@ -7784,34 +7638,10 @@ body.merchant-modal-open {
 .merchant-shell-body .merchant-modal-close {width:40px; height:40px; border:0; border-radius:50%; background:var(--color-surface)}
 .merchant-shell-body .merchant-workbench :is(input:not([type=checkbox],[type=search]),select,textarea,.admin-rich-trigger) {border-radius:14px !important; border-color:var(--panel-border-strong) !important}
 
-.merchant-shell-body .merchant-products-tabs {gap:4px; padding:12px 16px; background:none}
-.merchant-shell-body .merchant-products-panel .merchant-products-tab {min-height:40px; padding:0 16px; gap:8px; border:0; border-radius:40px; color:var(--color-muted); font-size:14px; font-weight:500}
-.merchant-shell-body .merchant-products-panel .merchant-products-tab[aria-selected="true"] {background:var(--color-accent-soft); color:var(--color-accent-text)}
-.merchant-shell-body .merchant-products-panel .merchant-products-tabs .merchant-products-tab[class] span {display:inline; min-width:0; height:auto; border:0; background:none; color:inherit; padding:0; font-size:13px; font-weight:400; line-height:inherit; opacity:.8}
-
-.merchant-shell-body .merchant-workbench .admin-data-toolbar {min-height:64px; justify-content:space-between; border-bottom:0; padding:10px 20px}
-.merchant-shell-body .merchant-workbench .admin-data-search {min-height:42px; border-radius:40px !important; font-size:14px}
-.merchant-shell-body .merchant-workbench .admin-data-count {min-height:0; border:0; background:none; padding:0; color:var(--color-muted); font-size:14px; font-weight:400}
 .merchant-shell-body .merchant-activity-order-note {font-size:14px; font-weight:400}
-.merchant-shell-body .merchant-section-filter {display:flex; background:none; padding:14px 20px}
-.merchant-shell-body .merchant-rescan-form {grid-template-columns:240px minmax(0,1fr) auto; gap:16px; border:0; background:none; padding:24px}
-.merchant-shell-body .merchant-workbench .adm-wrap {overflow-x:auto; border-top:1px solid var(--color-line) !important}
-.merchant-shell-body .merchant-workbench .adm-wrap > table > thead > tr > th,
-.merchant-shell-body .merchant-workbench .adm-wrap.kewl-grid > table.kewl-grid-table > thead > tr > th,
-.merchant-shell-body .merchant-workbench .kewl-grid .admin-vault-detail-table thead th {
-  height:42px; padding:0 20px !important; background:var(--color-surface) !important; color:var(--color-muted);
-  font-size:13px; font-weight:500; letter-spacing:0; text-transform:none; vertical-align:middle;
-}
-.merchant-shell-body .merchant-workbench .adm-wrap > table > tbody > tr > td,
-.merchant-shell-body .merchant-workbench .adm-wrap.kewl-grid > table.kewl-grid-table > tbody > tr.kewl-grid-row > td {padding:10px 20px !important; font-size:14px; vertical-align:middle}
-.merchant-shell-body .merchant-workbench .adm-wrap.kewl-grid > table.kewl-grid-table > tbody > tr:last-child > td {border-bottom:0 !important}
-.merchant-shell-body .merchant-workbench .adm-wrap :is(.merchant-activity-muted,.merchant-activity-time,.merchant-activity-mono,.admin-vault-meta) {font-size:13px; font-weight:400}
-.merchant-shell-body .merchant-workbench .adm-wrap .merchant-activity-title {font-size:14px; font-weight:500}
 .merchant-shell-body .merchant-workbench .merchant-treasury-table .font-mono {color:var(--color-ink); font-family:inherit; font-size:15px}
 .merchant-shell-body .merchant-workbench .adm-wrap .admin-expand-button {border:0; background:none}
 .merchant-shell-body .merchant-workbench :is(.merchant-treasury-table,.merchant-products-table,.merchant-links-table) td > .admin-vault-meta {display:block; margin-top:0; padding-left:36px}
-.merchant-shell-body .merchant-workbench .merchant-panel-pagination {border-top:1px solid var(--color-line) !important; padding:12px 20px !important; font-size:14px}
-.merchant-shell-body .merchant-workbench .merchant-panel-pagination .pg :is(a,span) {min-width:36px; height:36px; border-radius:40px !important; font-size:14px}
 .merchant-shell-body .merchant-empty-state {min-height:220px; align-content:center; gap:6px; border:0; border-top:1px solid var(--color-line); background:none; font-size:14px}
 .merchant-shell-body .merchant-empty-state::before {content:""; width:72px; height:72px; margin-bottom:8px; background:url(/assets/illustrations/webhook.avif) center/contain no-repeat}
 .merchant-shell-body .merchant-empty-state strong {font-size:17px}
@@ -7822,14 +7652,19 @@ body.merchant-modal-open {
 .merchant-shell-body .merchant-links-table td:nth-child(2) .admin-vault-meta {padding-left:0}
 .merchant-shell-body .merchant-row-actions {flex-wrap:nowrap}
 .merchant-shell-body .merchant-treasury-grid {grid-template-columns:minmax(0,1fr) 340px; gap:20px}
-.merchant-shell-body .merchant-network-list {gap:0; padding:4px 20px 10px}
+.merchant-shell-body .merchant-network-list {gap:0; padding:0 20px 10px}
 .merchant-shell-body .merchant-network-row {min-height:58px; border:0; border-bottom:1px solid var(--color-line); border-radius:0; background:none; padding:8px 0}
 .merchant-shell-body .merchant-network-row:last-child {border-bottom:0}
 .merchant-shell-body .merchant-network-row :is(strong) {font-size:14px; font-weight:500}
 .merchant-shell-body .merchant-network-row small {font-size:13px}
 .merchant-shell-body .merchant-network-state {border:0; background:none; font-size:13px; font-weight:400}
-.merchant-shell-body .payout-balances {padding:14px 20px; font-size:14px}
-.merchant-shell-body .payout-filters a {min-height:52px; padding:0 20px; font-size:14px}
+.merchant-shell-body .payout-filters a {min-height:52px; padding:0 16px; font-size:14px}
+@media (max-width:680px) {
+  .merchant-shell-body .payout-filters a {min-height:44px; padding:0 12px; font-size:13px}
+  .merchant-shell-body .merchant-workbench .merchant-payouts .payout-detail dd {align-items:start; flex-direction:column}
+  .merchant-shell-body .merchant-workbench .merchant-payouts .payout-detail dd .merchant-row-button {width:auto}
+  .merchant-shell-body .merchant-treasury-grid .merchant-section-header {align-items:start; gap:8px}
+}
 
 .merchant-shell-body .merchant-chain-policy-bar {padding:16px 20px}
 .merchant-shell-body .merchant-chain-policy-bar strong {font-size:15px; font-weight:500}
@@ -7859,15 +7694,10 @@ body.merchant-modal-open {
 .merchant-shell-body .merchant-domain-actions .merchant-row-button {min-height:36px; padding:0 14px; font-size:13px}
 .merchant-shell-body .merchant-domain-disclosure > summary {min-height:44px; padding:0 20px; font-size:14px}
 
-.merchant-shell-body .merchant-rescan-form :is(.merchant-form-control,.admin-rich-trigger,.merchant-action-button) {height:48px; min-height:48px}
-.merchant-shell-body .merchant-rescan-form label {font-size:14px; font-weight:500}
 
 .merchant-shell-body .merchant-evidence-card {overflow-wrap:anywhere}
 .merchant-shell-body .merchant-status-pill {white-space:nowrap}
 .merchant-shell-body .merchant-workbench .adm-wrap.kewl-grid > table.merchant-links-table {min-width:940px}
-.merchant-status-filter {display:flex; flex-wrap:wrap; gap:6px}
-.merchant-shell-body .merchant-status-filter .merchant-row-button {width:auto; min-height:38px; padding:0 14px; font-size:14px; font-weight:400}
-.merchant-status-filter span {margin-left:6px; color:var(--color-muted); font-size:13px}
 .merchant-payment-context {display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0 12px; padding:6px 20px; background:var(--color-surface); color:var(--color-muted); font-size:14px; overflow-wrap:anywhere}
 .merchant-payment-context a, .ov-legend a {display:inline-flex; align-items:center; min-height:32px; color:var(--color-accent-text); font-weight:500; text-decoration:underline; text-underline-offset:3px}
 .merchant-payment-context a:hover, .ov-legend a:hover {text-decoration-thickness:2px}
@@ -7877,26 +7707,10 @@ body.merchant-modal-open {
 .merchant-dashboard-overview :is(ul,ol) {list-style:none}
 .merchant-dashboard-overview h2 {font-size:17px; font-weight:600; line-height:1.4; letter-spacing:-.02em}
 .merchant-dashboard-overview h2 small {margin-left:6px; color:var(--color-muted); font-size:14px; font-weight:400; letter-spacing:0}
-.merchant-dashboard-header {position:relative; isolation:isolate; overflow:hidden; border-radius:24px; background:#e4f6ff}
-.ov-hero-art {position:absolute; z-index:-2; top:0; right:0; width:62%; height:100%; object-fit:cover; object-position:50% 34%}
-.merchant-dashboard-header::before {content:""; position:absolute; z-index:-1; inset:0; background:linear-gradient(90deg,#e4f6ff 38%,#e4f6ffd9 48%,#e4f6ff00 68%)}
-.ov-hero-copy {max-width:560px; padding:32px 36px}
-.merchant-dashboard-header h1 {font-size:34px; font-weight:600; line-height:1.1; letter-spacing:-.045em}
-.merchant-dashboard-header h1 span {color:#007cf0}
-.ov-hero-copy > p {margin-top:8px; color:#244e78; font-size:15px; line-height:1.6; overflow-wrap:anywhere}
-.merchant-shell-body .merchant-header-actions {display:flex; flex-wrap:wrap; justify-content:flex-start; gap:10px; margin-top:22px}
-.merchant-dashboard-header .merchant-action-button:not(.is-primary) {background:#fff}
-.merchant-dashboard-header[data-start] {border:1px solid var(--color-line)}
-.merchant-dashboard-header[data-start] .ov-hero-art {height:calc(100% - 92px)}
-.merchant-dashboard-header[data-start] .ov-hero-copy {max-width:500px; padding:44px 40px 48px}
-.merchant-dashboard-header[data-start] h1 {margin-top:18px; font-size:clamp(40px,4.4vw,56px); line-height:1.08; letter-spacing:-.055em}
-.merchant-dashboard-header[data-start] h1 + p {max-width:42ch; margin-top:18px}
-.ov-hero-copy > .ov-hello {display:inline-block; margin:0; padding:6px 14px; border:1px solid #badfff; border-radius:40px; background:rgb(255 255 255 / 78%); color:#18588f; font-size:14px; line-height:1.45}
 .ov-steps {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); background:#fff}
 .ov-steps li + li {border-left:1px solid var(--color-line)}
 .ov-steps a {display:flex; align-items:center; gap:14px; min-height:92px; padding:14px 24px; color:var(--color-ink); text-decoration:none}
 .ov-steps a:hover {background:var(--color-accent-hover)}
-.ov-steps img {flex:none; width:44px; height:44px; object-fit:contain}
 .ov-steps strong {display:block; font-size:16px; font-weight:500}
 .ov-steps small {display:block; color:var(--color-muted); font-size:14px}
 .ov-steps .is-next strong {color:var(--color-accent-text)}
@@ -7906,17 +7720,42 @@ body.merchant-modal-open {
 .ov-card, .ov-balance {min-width:0; padding:24px; border:1px solid var(--color-line) !important; border-radius:20px !important; background:#fff}
 .ov-main {display:grid; grid-template-columns:minmax(0,1fr) 360px; gap:20px}
 .ov-revenue {display:flex; flex-direction:column}
+.merchant-dashboard-overview h2:has(.panel-icon),.merchant-treasury-grid .merchant-section-header h2 {display:flex; gap:10px; align-items:center; flex-wrap:wrap}
+.merchant-dashboard-overview h2 .panel-icon,.merchant-treasury-grid h2 .panel-icon {
+  width:34px; height:34px; padding:7px; border-radius:11px; background:var(--color-accent-soft); color:var(--color-accent-text);
+}
+.merchant-dashboard-overview h2 small {margin-left:auto}
+.merchant-dashboard-overview .ov-balance ul {margin-block:12px 18px}
+.ov-balance li img {border:3px solid white; box-shadow:0 0 0 1px var(--color-line)}
+.ov-balance .ov-balance-actions a:first-child {background:var(--color-accent); color:white}
+.ov-balance .ov-balance-actions a:first-child:hover {background:var(--color-accent-pressed)}
+.merchant-shell-body .merchant-network-icon {border:3px solid white; box-shadow:0 0 0 1px var(--color-line); border-radius:50%; width:34px; height:34px}
+.merchant-shell-body .merchant-network-row .merchant-network-state {border-radius:24px; font-size:12px; padding:3px 9px}
+.merchant-shell-body .merchant-treasury-grid .merchant-toolbar-badge {align-self:flex-start; font-size:13px; color:var(--color-muted)}
+.merchant-shell-body .merchant-treasury-grid .merchant-section-header {gap:12px; align-items:center; flex-wrap:wrap}
+.merchant-shell-body .merchant-treasury-grid .merchant-section-header p {margin-top:8px}
+.merchant-empty-state .merchant-action-button,.merchant-empty-state .merchant-row-button {margin-top:10px}
+.admin-vscode-body .merchant-workbench .merchant-activity-server-toolbar .admin-data-count {margin:0 auto 0 0}
+.admin-vscode-body .merchant-workbench .merchant-activity-server-toolbar {min-height:52px}
+.merchant-workbench .merchant-payment-context {margin:14px 18px 0; padding:12px 14px; border-radius:12px; border:0; line-height:1.5}
+.admin-vscode-body .adm-wrap .merchant-status-pill {border-radius:20px!important; padding-inline:9px!important}
+@media (max-width:680px) {
+  .merchant-dashboard-overview h2:has(.panel-icon) {font-size:16px; gap:8px}
+  .merchant-dashboard-overview h2 small {font-size:12px}
+  .merchant-workbench .merchant-payment-context {margin:12px 12px 0}
+  .merchant-workbench .merchant-activity-order-note {font-size:12px}
+}
 .ov-revenue-head {display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px 20px}
-.merchant-dashboard-overview .ov-figure {margin-top:4px; font-size:42px; font-weight:600; line-height:1.1; letter-spacing:-.045em; overflow-wrap:anywhere}
+.merchant-dashboard-overview .ov-figure {margin-top:14px; font-size:42px; font-weight:600; line-height:1.1; letter-spacing:-.045em; overflow-wrap:anywhere}
 .ov-figure small {color:var(--color-muted); font-size:18px; font-weight:500; letter-spacing:0}
 .merchant-dashboard-overview .ov-sub {margin-top:8px; color:var(--color-muted); font-size:14px}
 .ov-sub b {font-weight:500}
 .ov-sub .is-up {color:#0b7a53}
 .ov-sub .is-down {color:#b42318}
-.ov-count {color:var(--color-muted); font-size:14px}
+.ov-count {align-self:start; color:var(--color-muted); font-size:14px}
 .ov-count strong {color:var(--color-ink); font-weight:600}
 .ov-plot {margin-top:auto; padding-top:32px}
-.ov-bars {position:relative; display:flex; height:180px; border-bottom:1px solid var(--panel-border-strong); background:linear-gradient(var(--color-line),var(--color-line)) 0 0/100% 1px no-repeat, linear-gradient(var(--color-line),var(--color-line)) 0 50%/100% 1px no-repeat}
+.ov-bars {position:relative; display:flex; height:128px; border-bottom:1px solid var(--panel-border-strong); background:linear-gradient(var(--color-line),var(--color-line)) 0 0/100% 1px no-repeat, linear-gradient(var(--color-line),var(--color-line)) 0 50%/100% 1px no-repeat}
 .ov-bars::before {content:"En yüksek " attr(data-peak); position:absolute; top:-20px; left:0; color:var(--color-muted); font-size:12px}
 .ov-bars > div {position:relative; display:flex; flex:1; align-items:flex-end; justify-content:center}
 .ov-bars i {width:calc(100% - 6px); max-width:20px; border-radius:4px 4px 0 0; background:var(--color-accent)}
@@ -7934,7 +7773,7 @@ body.merchant-modal-open {
 
 .ov-balance {display:flex; flex-direction:column}
 .ov-balance h2 {display:flex; align-items:center; gap:12px}
-.ov-balance h2 img {width:40px; height:40px; object-fit:contain}
+.ov-balance h2 .panel-icon,.ov-steps .panel-icon {color:var(--color-accent); width:22px; height:22px}
 .ov-balance ul {margin:12px 0 20px}
 .ov-balance > p {margin:12px 0 20px; color:var(--color-muted); font-size:14px; line-height:1.6}
 .ov-balance li {display:flex; align-items:center; gap:12px; min-height:56px; border-bottom:1px solid var(--color-line)}
@@ -7943,7 +7782,7 @@ body.merchant-modal-open {
 .ov-balance li span {flex:1; color:var(--color-muted); font-size:15px}
 .ov-balance li strong {font-size:19px; font-weight:600; font-variant-numeric:tabular-nums; letter-spacing:-.02em; overflow-wrap:anywhere; text-align:right}
 .ov-balance-actions {display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:auto}
-.ov-balance-actions a {display:grid; min-height:44px; place-items:center; border-radius:40px; background:var(--color-accent-soft); color:var(--color-accent-text); font-size:14px; font-weight:500; text-align:center; text-decoration:none}
+.ov-balance-actions a {display:flex; justify-content:center; align-items:center; gap:6px; min-height:42px; border-radius:12px; background:var(--color-accent-soft); color:var(--color-accent-text); font-size:14px; font-weight:500; text-align:center; text-decoration:none}
 .ov-balance-actions a:hover {background:var(--color-accent-hover)}
 
 .ov-pair {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px}
@@ -8011,7 +7850,6 @@ body.merchant-modal-open {
   .ov-steps {grid-template-columns:minmax(0,1fr)}
   .ov-steps li + li {border:0; border-top:1px solid var(--color-line)}
   .ov-steps a {min-height:76px}
-  .merchant-dashboard-header[data-start] .ov-hero-art {height:calc(100% - 230px)}
 }
 @media (max-width:820px) {
   .admin-vscode-body.merchant-shell-body .admin-vscode-root {grid-template-rows:64px minmax(calc(100svh - 64px),auto)}
@@ -8028,45 +7866,630 @@ body.merchant-modal-open {
   .merchant-shell-body .merchant-section-actions .merchant-action-button {flex:1; padding:0 12px}
   .merchant-shell-body .merchant-products-panel .merchant-section-actions {width:auto}
   .merchant-shell-body .merchant-toolbar-badge {justify-content:flex-start}
-  .merchant-shell-body .merchant-section-filter .merchant-action-button {flex:none; width:auto}
   .merchant-shell-body :is(.ov-account,.merchant-domain-actions,.adm-wrap) .merchant-row-button {width:auto}
-  .merchant-shell-body .merchant-status-filter .merchant-row-button {padding-inline:10px; font-size:13px}
-  .merchant-shell-body .merchant-rescan-form {grid-template-columns:minmax(0,1fr); padding:18px 16px}
-  .merchant-dashboard-header .ov-hero-art, .merchant-dashboard-header[data-start] .ov-hero-art {top:0; width:100%; height:190px; object-position:50% 30%}
-  .merchant-dashboard-header::before {background:linear-gradient(#e4f6ff00 110px,#e4f6ff 190px)}
-  .merchant-dashboard-header .ov-hero-copy, .merchant-dashboard-header[data-start] .ov-hero-copy {padding:178px 20px 24px}
-  .merchant-dashboard-header[data-start] h1 {font-size:38px}
   .merchant-shell-body .merchant-header-actions .merchant-action-button {width:auto; flex:1 1 auto; padding:0 14px}
   .ov-card, .ov-balance {padding:18px 16px}
   .merchant-dashboard-overview .ov-figure {font-size:32px}
-  .ov-payments table {min-width:0}
-  .ov-payments :is(th,td) {padding-inline:16px}
+  .ov-payments table {min-width:0; table-layout:fixed}
+  .ov-payments :is(th,td) {padding-inline:8px; font-size:13px; overflow-wrap:anywhere}
+  .ov-payments :is(th,td):first-child {width:37%; padding-left:12px}
+  .ov-payments :is(th,td):last-child {width:29%; padding-right:12px}
+  .ov-payments td small {max-width:100%; font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .ov-payments td small.checkout-origin {white-space:normal}
   .ov-payments :is(th,td):is(:nth-child(2),:nth-child(4)) {display:none}
-  .ov-payments td strong {max-width:130px}
+  .ov-payments td strong {max-width:100%}
   .ov-card-head {padding:14px 16px}
   .merchant-overview-links {gap:14px 26px}
 }
 
-/* Keep each request's status visible next to the link on narrow screens. */
-@media (max-width:820px) {
-  #merchant-activity-payments-table,
-  #merchant-activity-payments-table tbody {display:block; min-width:0; width:100%}
-  #merchant-activity-payments-table thead {position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%)}
-  #merchant-activity-payments-table .kewl-grid-resize-handle {display:none}
-  #merchant-activity-payments-table tbody tr {
-    display:grid; grid-template-columns:minmax(0,1fr) minmax(0,42%);
-    gap:6px 10px; padding:14px 16px; align-items:center;
+/* Shared portal chrome. */
+.admin-vscode-body {
+  --font-sans:"Roboto",system-ui,sans-serif;
+  --color-ink:#102b50; --color-nav:#102b50; --color-muted:#586e88; --color-faint:#8ba0b8;
+  --color-line:#e1ebf5; --color-surface:#f3f9ff; --color-surface-strong:#e8f3fd; --panel-border-strong:#cbdff2;
+}
+.panel-icon {display:inline-block; flex:none; vertical-align:middle}
+.admin-vscode-body .admin-titlebar {
+  display:flex; align-items:center; justify-content:space-between; height:64px; min-height:0;
+  padding:0 24px; background:white; border-bottom:1px solid var(--color-line);
+}
+.admin-titlebar :is(.admin-titlebar-brand,.merchant-titlebar-brand) {display:flex; align-items:center; gap:11px; text-decoration:none}
+.admin-titlebar .admin-titlebar-mark {width:36px; height:36px; border-radius:9px; background:var(--color-accent); font:bold 26px/1 Arial,sans-serif; color:white}
+.admin-titlebar .admin-titlebar-name {color:var(--color-ink); font:bold 24px/1 Arial,sans-serif; letter-spacing:-.045em}
+.admin-titlebar .admin-titlebar-actions {gap:22px}
+.admin-titlebar .admin-titlebar-link {display:inline-flex; align-items:center; gap:8px; padding:0; color:var(--color-accent-text); font-size:14px; font-weight:500; background:none}
+.admin-titlebar .admin-titlebar-link:last-child {color:var(--color-nav)}
+.admin-titlebar .admin-titlebar-link:hover {background:none; color:var(--color-accent-text); text-decoration:underline}
+.admin-titlebar .merchant-titlebar-account {display:flex; align-items:center; gap:10px; min-width:0; padding:0; border:0}
+.admin-titlebar .admin-titlebar-link + .merchant-titlebar-account {padding-left:22px; border-left:1px solid var(--color-line)}
+.admin-titlebar .merchant-user-avatar {display:grid; place-items:center; width:36px; height:36px; background:var(--color-accent-soft); color:var(--color-accent-text); border-radius:50%; font-weight:600; font-size:15px; text-transform:uppercase}
+.admin-titlebar .merchant-account-copy {display:grid; gap:1px; line-height:1.3; min-width:0; font-size:14px}
+.admin-titlebar .merchant-account-copy > * {overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:215px}
+.admin-titlebar .merchant-account-label {font-size:12px; color:var(--color-muted); font-weight:400}
+.admin-vscode-body:has(.admin-vscode-page) .admin-vscode-page {padding:0; gap:0!important}
+.admin-vscode-body:has(.admin-vscode-page) .admin-shell {gap:0; min-height:calc(100dvh - 64px)}
+.admin-vscode-body:has(.admin-vscode-page) .admin-main,
+.merchant-shell-body .merchant-workbench > section.grid {padding:26px clamp(18px,2vw,36px) 36px; gap:20px; min-width:0; align-content:start}
+.admin-vscode-body:has(.admin-vscode-page) .admin-main {display:grid; grid-template-columns:minmax(0,1fr)}
+.admin-vscode-body .admin-shell .admin-main > * {margin:0; min-width:0}
+.admin-vscode-body .admin-main :is(.panel-title,.panel-heading h1),
+.merchant-shell-body .merchant-workbench > section > .merchant-section-header h2,
+.merchant-dashboard-header h1 {margin:0; font:700 29px/1.18 Arial,sans-serif; letter-spacing:-.04em; color:var(--color-ink)}
+.panel-heading p, .merchant-dashboard-header .ov-hero-copy p {margin:6px 0 0; font-size:15px; color:var(--color-muted); line-height:1.45}
+.merchant-shell-body .merchant-workbench .merchant-action-button {display:inline-flex; align-items:center; gap:8px; min-height:40px; padding:0 16px; border-radius:13px!important; background:white; border:1px solid var(--panel-border-strong); color:var(--color-nav); box-shadow:none; font-size:14px; font-weight:500}
+.merchant-shell-body .merchant-workbench .merchant-action-button:hover {background:var(--color-surface)}
+.merchant-shell-body .merchant-workbench .merchant-action-button.is-primary {background:var(--color-accent); border-color:var(--color-accent); color:white; box-shadow:0 2px 4px #0088ff1a}
+.merchant-shell-body .merchant-workbench .merchant-action-button.is-primary:hover {background:var(--color-accent-pressed)}
+.merchant-dashboard-header .ov-hero-copy {display:grid; grid-template-columns:1fr auto; align-items:center; gap:0 20px}
+.merchant-dashboard-header .merchant-header-actions {grid-area:1/2/3; display:flex; gap:10px; flex-wrap:wrap; margin:0}
+.merchant-dashboard-header[data-start] .ov-hero-copy {grid-template-columns:1fr}
+.merchant-dashboard-header[data-start] .merchant-header-actions {grid-area:auto; margin-top:14px}
+.merchant-dashboard-header[data-start] h1 br {display:none}
+.merchant-dashboard-header[data-start] h1 span::before {content:" "}
+.merchant-dashboard-header .ov-steps {margin-top:20px; border:1px solid var(--color-line); border-radius:12px}
+.merchant-dashboard-overview .ov-card, .merchant-dashboard-overview .ov-balance,
+.merchant-shell-body .merchant-products-panel, .admin-vscode-body .admin-main > .rounded-3xl {
+  border:1px solid var(--color-line)!important; border-radius:20px!important; box-shadow:0 2px 5px #172f5604!important
+}
+.test-transfer {display:grid; grid-template-columns:minmax(0,1.55fr) minmax(280px,1fr); gap:20px; align-items:start}
+.test-transfer > * {min-width:0}
+.test-transfer .test-sessions {grid-column:1/-1}
+.test-transfer aside p {padding:12px; border-radius:12px; font-size:14px; line-height:1.5; font-weight:400; background:var(--color-surface)}
+.test-transfer aside h3 {font-weight:600}
+.test-sessions .adm-wrap {max-width:100%; overflow-x:auto}
+.test-sessions .adm-wrap form {min-width:0}
+.test-sessions .adm-wrap input {width:100%; min-width:0}
+.support-tabs {display:flex; flex-wrap:wrap; gap:8px}
+.support-tabs a {padding:10px 16px; border:1px solid var(--color-line); border-radius:14px; background:white; font-size:14px; font-weight:500; color:var(--color-muted)}
+.support-tabs a[aria-current] {background:var(--color-accent-soft); color:var(--color-accent-text)}
+.support-tabs a:hover {border-color:var(--color-accent)}
+.support-empty {display:grid; justify-items:center; gap:14px; padding:48px 12px; font-weight:500; font-size:16px}
+@media(max-width:900px),(min-width:1101px) and (max-width:1160px) {
+  .test-transfer {grid-template-columns:minmax(0,1fr)}
+  .test-transfer aside {grid-row:3}
+}
+/* Shared admin panel headings, section icons and filters. */
+.admin-vscode-body .admin-main .rounded-3xl h2:has(.panel-icon) {
+  display:flex; align-items:center; gap:10px; font-size:17px; font-weight:600; color:var(--color-ink); line-height:1.35;
+}
+.admin-main .rounded-3xl h2 .panel-icon {
+  flex:none; width:34px; height:34px; padding:7px; border-radius:11px;
+  color:var(--color-accent-text); background:var(--color-accent-soft);
+}
+.admin-main .rounded-3xl h2:has(.panel-icon) + p {font-size:14px; font-weight:400; line-height:1.5; margin-top:7px; text-wrap:pretty}
+.admin-main .rounded-3xl > .border-b:has(h2) {align-items:center; border-color:var(--color-line)}
+.admin-main .rounded-3xl > .border-b form[method=get] > label > span {font-size:12px; letter-spacing:normal; text-transform:none; font-weight:500}
+.admin-main :is(form,.border-b) :is(a,button,select,input):focus-visible {outline:2px solid var(--color-accent); outline-offset:2px}
+.admin-main .panel-heading {display:block}
+.admin-main .panel-heading p {max-width:72ch; text-wrap:pretty}
+.admin-main .panel-stats a {padding:22px; gap:10px}
+.admin-main .panel-stats a .panel-icon {width:30px; height:30px; padding:7px; border-radius:50%; background:var(--color-surface); color:var(--color-accent-text)}
+.admin-main .panel-stats a:hover .panel-icon {background:white}
+@media (max-width:680px) {
+  .admin-main .rounded-3xl > .border-b:has(h2) {padding:14px; gap:12px}
+  .admin-main .rounded-3xl > .border-b form[method=get] {width:100%; min-width:0}
+  .admin-main .rounded-3xl > .border-b form[method=get] label {flex:auto; min-width:0}
+  .admin-main .rounded-3xl > .border-b form[method=get] label select {width:100%; max-width:100%; min-width:0}
+  .admin-main .panel-stats a {padding:14px; min-width:0; gap:8px; font-size:13px}
+  .admin-main .panel-stats a .panel-icon {width:22px; height:22px; padding:4px}
+}
+.panel-top,.panel-top > div {display:flex; align-items:center; flex-wrap:wrap; gap:10px; justify-content:space-between}
+.panel-top .merchant-row-button {gap:8px; min-height:38px; font-size:14px}
+.panel-stats {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); border-radius:20px; background:white; border:1px solid var(--color-line); overflow:hidden}
+.panel-stats a {display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:center; padding:18px 22px; color:var(--color-muted); text-decoration:none; font-size:14px}
+.panel-stats a:not(:nth-child(3n+1)) {border-left:1px solid var(--color-line)}
+.panel-stats a:nth-child(n+4) {border-top:1px solid var(--color-line)}
+.panel-stats strong {grid-row:2; font-size:28px; line-height:1.15; color:var(--color-ink); font-variant-numeric:tabular-nums; font-weight:600}
+.panel-stats a .panel-icon {grid-area:1/2/3; color:var(--color-faint)}
+.panel-stats a:hover {background:var(--color-accent-hover); color:var(--color-accent-text)}
+.merchant-shell-body .merchant-products-tabs {gap:8px; padding:14px 18px 0; background:white; border:0; overflow-x:auto; scrollbar-width:thin}
+.merchant-shell-body .merchant-products-panel .merchant-products-tab {
+  position:relative; flex:none; min-height:42px; padding:0 14px; gap:9px; border:0; border-radius:12px;
+  background:none; color:var(--color-muted); font-size:14px; font-weight:500
+}
+.merchant-shell-body .merchant-products-panel .merchant-products-tab[aria-selected="true"] {background:var(--color-accent-soft); color:var(--color-accent-text)}
+.merchant-shell-body .merchant-products-tab[aria-selected=false]:hover {background:var(--color-surface); color:var(--color-ink)}
+.merchant-shell-body .merchant-products-panel .merchant-products-tabs .merchant-products-tab[class] span {
+  display:inline-grid; place-items:center; min-width:24px; padding:0 7px; border:0; background:var(--color-surface-strong);
+  height:22px; color:var(--color-muted); border-radius:12px; font-size:12px; font-weight:500
+}
+.merchant-shell-body .merchant-products-panel .merchant-products-tabs .merchant-products-tab[aria-selected="true"] span {background:white; color:var(--color-accent-text)}
+
+/* Tables share one toolbar, header rhythm and set of status colors. */
+.admin-vscode-body :is(.merchant-workbench,.admin-main) .admin-data-toolbar {
+  display:flex; flex-wrap:wrap; align-items:center; gap:12px; min-height:64px; padding:14px 18px;
+  background:white; border:0; justify-content:flex-start
+}
+.admin-vscode-body :is(.merchant-workbench,.admin-main) .admin-data-count {margin-left:auto; padding:0; border:0; min-height:0; background:none; color:var(--color-muted); font-size:13px; font-weight:400; font-variant-numeric:tabular-nums}
+.admin-vscode-body .admin-data-toolbar .admin-data-filter-form {display:flex; gap:8px; align-items:center; margin:0}
+.admin-vscode-body .admin-data-filter-form .admin-rich-trigger {color:var(--color-ink)!important; background:white!important; border:1px solid var(--panel-border-strong)!important; box-shadow:none!important; border-radius:8px!important; min-height:38px}
+.admin-vscode-body .admin-data-filter-form button[type=submit] {border-radius:8px!important; background:var(--color-accent)!important; color:white; padding:0 16px; min-height:38px; box-shadow:none!important; font-size:14px}
+.admin-vscode-body :is(.merchant-workbench,.admin-main) input.admin-data-search,
+.payment-filter summary,.panel-search {
+  display:flex; align-items:center; width:min(360px,100%); min-width:0; min-height:38px; height:38px;
+  border:1px solid var(--panel-border-strong); border-radius:12px!important; background:white;
+  font-size:14px; color:var(--color-nav); font-weight:400; padding:0 12px; box-shadow:0 1px 2px #24355206
+}
+.admin-vscode-body input.admin-data-search:focus, .panel-search:focus-within, .payment-filter[open] summary {
+  outline:0; border-color:var(--color-accent); box-shadow:0 0 0 3px var(--color-accent-soft)
+}
+.panel-search {padding:0}
+.panel-search :is(a,button) {display:grid; place-items:center; height:100%; width:38px; flex:none; background:transparent; color:var(--color-muted); border:0; cursor:pointer}
+.panel-search :is(a,button):hover {color:var(--color-accent-text)}
+.admin-vscode-body .merchant-workbench .panel-search input[type=search] {min-height:0; height:100%; flex:1; min-width:0; padding:0 8px 0 0; outline:none; border:0; box-shadow:none; background:none; font:inherit}
+.panel-search:has(a) input::-webkit-search-cancel-button {display:none}
+.panel-search input::placeholder {color:var(--color-muted)}
+.merchant-products-panel:has(.payment-filter), .merchant-products-view:has(.payment-filter) {overflow:visible}
+.payment-filter {position:relative}
+.payment-filter summary {list-style:none; gap:10px; width:auto; min-width:185px; cursor:pointer; font-weight:500}
+.payment-filter summary::-webkit-details-marker {display:none}
+.payment-filter summary .panel-icon:last-child {margin-left:auto; width:15px; transform:rotate(90deg)}
+.payment-filter[open] summary .panel-icon:last-child {transform:rotate(-90deg)}
+.payment-options {position:absolute; top:calc(100% + 6px); left:0; z-index:50; width:224px; max-height:min(375px,50dvh); overflow:auto; padding:5px; background:#fff; border:1px solid var(--color-line); border-radius:10px; box-shadow:0 8px 30px #0c1e441a}
+.payment-options a {display:flex; align-items:center; justify-content:space-between; min-height:36px; padding:5px 10px; font-size:14px; color:var(--color-nav); border-radius:6px; text-decoration:none}
+.payment-options a:hover {background:var(--color-surface)}
+.payment-options a[aria-current] {background:var(--color-accent-soft); color:var(--color-accent-text); font-weight:500}
+.payment-options span {color:var(--color-muted); font-size:13px; font-variant-numeric:tabular-nums}
+.admin-vscode-body .adm-wrap > table {font-variant-numeric:tabular-nums}
+.admin-vscode-body .adm-wrap > table > tbody > tr[hidden] {display:none!important}
+.admin-vscode-body .adm-wrap > table > tbody > tr:focus-visible {outline:2px solid var(--color-accent); outline-offset:-2px}
+.admin-vscode-body .kewl-grid .admin-sort-button {font:inherit; color:inherit; gap:6px}
+.admin-vscode-body .kewl-grid .admin-sort-indicator {color:var(--color-muted)}
+.admin-vscode-body .kewl-grid th[aria-sort] .admin-sort-button {color:var(--color-accent-text)}
+.admin-vscode-body .kewl-grid .kewl-grid-resize-handle {opacity:0}
+.admin-vscode-body .kewl-grid th:hover .kewl-grid-resize-handle {opacity:1}
+.admin-vscode-body .kewl-grid :is(.merchant-activity-title,.admin-payment-session strong,.admin-payment-party strong,.admin-payment-asset strong) {font-size:14px; font-weight:500; color:var(--color-ink)}
+.admin-vscode-body .kewl-grid :is(.merchant-activity-muted,.merchant-activity-time,.admin-payment-session small,.admin-payment-party small,.admin-payment-state small,.admin-payment-asset small) {font-size:12.5px; line-height:1.4; color:var(--color-muted); font-weight:400}
+.admin-vscode-body .kewl-grid .admin-expand-button {border:0; color:var(--color-muted); background:transparent; box-shadow:none; border-radius:6px; flex:none; width:26px; height:30px}
+.admin-vscode-body .kewl-grid .admin-expand-button:is(:hover,[aria-expanded=true]) {color:var(--color-accent-text); background:var(--color-accent-soft)}
+.admin-vscode-body .kewl-grid .adm-chain-icon {width:25px; height:25px}
+.admin-vscode-body .kewl-grid .admin-payment-asset {gap:9px}
+.admin-vscode-body .kewl-grid .admin-payment-actions {display:flex; align-items:center; gap:6px}
+.admin-vscode-body .kewl-grid .admin-payment-actions .merchant-row-button {padding:0 9px; min-height:30px; width:auto; font-size:12px}
+.admin-vscode-body .admin-payment-detail-item code {white-space:normal; overflow-wrap:anywhere; border:0; padding:0; background:none; font-size:12px; line-height:1.55; font-weight:400}
+.admin-vscode-body .adm-wrap .admin-payment-detail-item > span {font-size:12px; text-transform:none; letter-spacing:0; font-weight:500}
+.admin-vscode-body .adm-wrap .admin-payment-detail {gap:16px 24px; padding:6px 12px}
+.admin-vscode-body :is(.merchant-workbench,.admin-main) .adm-wrap .merchant-row-button {border-radius:6px!important; color:var(--color-nav); background:white; border:1px solid var(--panel-border-strong); font-weight:500; box-shadow:0 1px 2px #17274f08}
+.admin-vscode-body .adm-wrap .merchant-row-button:hover {color:var(--color-accent-text); border-color:var(--color-accent)}
+.admin-vscode-body .adm-wrap .merchant-row-button.is-danger {color:#b21f35}
+.admin-vscode-body :is(.merchant-workbench,.admin-main) .merchant-status-pill {
+  display:inline-flex; width:fit-content; min-height:23px; align-items:center; gap:6px; padding:3px 8px;
+  color:var(--tone,#475569); background:var(--fill,#eef1f5); border:0; border-radius:6px; font-size:12px; font-weight:500;
+  line-height:1.4; white-space:normal; text-align:left
+}
+.admin-vscode-body :is(.merchant-workbench,.admin-main) .merchant-status-pill::before {content:""; display:block; flex:none; background:currentColor; border-radius:50%; width:6px; height:6px}
+.admin-vscode-body .merchant-status-pill.is-success {--tone:#087748; --fill:#e1f7eb}
+.admin-vscode-body .merchant-status-pill.is-warning {--tone:#925000; --fill:#fff2d6}
+.admin-vscode-body .merchant-status-pill.is-info, .admin-vscode-body .merchant-status-pill[title=awaiting_payment] {--tone:var(--color-accent-text); --fill:var(--color-accent-soft)}
+.admin-vscode-body .merchant-status-pill.is-danger {--tone:#bc283d; --fill:#ffeaed}
+.admin-vscode-body .merchant-status-pill[title=expired] {--tone:#475569; --fill:#eef1f5}
+.admin-vscode-body :is(.merchant-panel-pagination,.kewl-grid-pagination) {background:white; border-top:1px solid var(--color-line); color:var(--color-muted); font-variant-numeric:tabular-nums; font-weight:400}
+.admin-vscode-body .panel-empty {text-align:center; height:126px; color:var(--color-muted)}
+.panel-empty a {color:var(--color-accent-text)}
+.admin-vscode-body .payment-lines {display:grid; grid-template-columns:minmax(0,1fr); gap:3px; font-size:14px; color:var(--color-ink); font-weight:400; line-height:1.35; min-width:0}
+.payment-lines :is(strong,small,bdi) {display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.payment-lines .checkout-country {gap:7px}
+.payment-lines .checkout-country img {width:20px; height:15px; object-fit:cover; border-radius:2px}
+.admin-vscode-body .payment-lines :is(small,bdi) {font-family:inherit; color:var(--color-muted); font-weight:400; font-size:12.5px}
+.admin-vscode-body .payment-lines strong,.admin-vscode-body .payment-amount strong {font-weight:600; color:var(--color-ink)}
+.payment-asset {display:flex; align-items:center; min-width:0; gap:10px}
+.payment-asset img {border-radius:50%; flex:none}
+.payment-amount {font-variant-numeric:tabular-nums; overflow-wrap:anywhere}
+.payment-unit {color:var(--color-muted); font-size:12px}
+[data-payment-key] {cursor:pointer}
+.payment-disclosure {display:grid; place-items:center; width:30px; height:32px; background:transparent; color:var(--color-muted); border:0; border-radius:6px; cursor:pointer}
+.payment-disclosure[aria-expanded=true] .panel-icon {transform:rotate(90deg)}
+.payment-disclosure:hover,.payment-disclosure[aria-expanded=true] {background:var(--color-accent-soft); color:var(--color-accent-text)}
+.payment-details {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px 24px; padding:8px 4px; font-size:13px; white-space:normal}
+.payment-details dt {color:var(--color-muted); font-size:12px; margin-bottom:4px}
+.payment-details dd {overflow-wrap:anywhere}
+.payment-details .payment-url {grid-column:1/-1}
+.payment-url dd {display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+.payment-url dd > a:first-child {color:var(--color-accent-text); max-width:100%}
+.payment-details .checkout-country {display:inline-flex; gap:6px; align-items:center}
+#merchant-activity-payments-table, #admin-payments-table {table-layout:fixed; min-width:0; width:100%}
+#merchant-activity-payments-table th:nth-child(1) {width:auto}
+#merchant-activity-payments-table th:nth-child(2) {width:17%}
+#merchant-activity-payments-table th:nth-child(3) {width:15%}
+#merchant-activity-payments-table th:nth-child(4) {width:14%}
+#merchant-activity-payments-table th:nth-child(5) {width:16%}
+#merchant-activity-payments-table th:nth-child(6) {width:11%; min-width:104px}
+#merchant-activity-payments-table th:last-child {width:50px}
+#admin-payments-table th:nth-child(1) {width:auto}
+#admin-payments-table th:nth-child(2) {width:16%}
+#admin-payments-table th:nth-child(3) {width:13%}
+#admin-payments-table th:nth-child(4) {width:12%}
+#admin-payments-table th:nth-child(5) {width:15%}
+#admin-payments-table th:nth-child(6) {width:max(11%,112px)}
+#admin-payments-table th:nth-child(7) {width:146px}
+
+/* Keep cell geometry consistent across existing fixed and resizable table variants. */
+@layer portal-grid {
+  .admin-vscode-body .adm-wrap.kewl-grid {border:0!important; border-radius:0!important; box-shadow:none!important}
+  .admin-vscode-body .adm-wrap > table > thead > tr > th,
+  .ov-payments th {
+    height:40px!important; padding:0 14px!important; background:var(--color-surface)!important; color:var(--color-nav)!important;
+    font-size:13px!important; font-weight:500!important; line-height:1.35!important; letter-spacing:0!important;
+    vertical-align:middle!important; text-transform:none!important; border:0!important; box-shadow:none!important
   }
-  #merchant-activity-payments-table tbody tr + tr {border-top:1px solid var(--color-line)}
-  #merchant-activity-payments-table tbody td {
-    position:static; width:auto; min-width:0; height:auto; padding:0 !important; border:0;
+  .admin-vscode-body .adm-wrap > table > tbody > tr:not([hidden]) > td {
+    padding:12px 14px!important; border:0!important; border-bottom:1px solid var(--color-line)!important; box-shadow:none!important;
+    background:white!important; color:var(--color-ink)!important; font-size:14px!important; font-weight:400!important;
+    line-height:1.4!important; vertical-align:middle!important
   }
-  #merchant-activity-payments-table td:first-child {grid-area:1/1/3/2}
-  #merchant-activity-payments-table td[colspan] {grid-column:1/-1; white-space:normal}
-  #merchant-activity-payments-table td:nth-child(2) {grid-area:2/2; text-align:right}
-  #merchant-activity-payments-table td:nth-child(3) {grid-area:1/2; text-align:right}
-  #merchant-activity-payments-table td:nth-child(4) .merchant-activity-cell {display:flex; align-items:center; gap:6px}
-  #merchant-activity-payments-table td:nth-child(5) {text-align:right}
-  #merchant-activity-payments-table .merchant-activity-time {white-space:normal}
-  #merchant-activity-payments-table .checkout-ip {display:inline-block; max-width:100%; font-size:12px; text-wrap:balance; vertical-align:top}
+  .admin-vscode-body .adm-wrap > table > tbody > tr:hover > td {background:var(--color-accent-hover)!important}
+  .admin-vscode-body .adm-wrap > table > tbody > tr:is([data-grid-selected=true],[data-admin-row-expanded=true],:has(.payment-disclosure[aria-expanded=true])) > td {background:var(--color-accent-soft)!important}
+  .admin-vscode-body .adm-wrap > table > tbody > tr:is([data-payment-detail],[data-admin-table-detail-for]) > td {background:var(--color-surface)!important}
+  .admin-vscode-body .adm-wrap > table > tbody > tr > td[colspan] {width:auto!important; text-align:start}
+  .admin-vscode-body .adm-wrap > table > tbody > tr > td.panel-empty,
+  .admin-vscode-body .adm-wrap > table > tbody > tr[data-admin-table-empty] > td {text-align:center!important; padding-block:34px!important; color:var(--color-muted)!important}
+  .admin-vscode-body .adm-wrap > table:has(> tbody > tr[data-admin-table-empty]:not([hidden])) > thead {display:none!important}
+  #merchant-activity-payments-table .payment-amount,#admin-payments-table tr > :nth-child(4) {text-align:right!important; white-space:normal!important}
+  #admin-payments-table tr > :is(th,td):nth-child(6) {text-align:left!important}
+  #admin-payments-table th:nth-child(6) button {justify-content:start!important}
+  .admin-vscode-body .adm-wrap > table > tbody > tr[hidden] {display:none!important}
+  .admin-vscode-body .pg :is(a,span) {border-radius:7px!important; font-size:13px!important; font-weight:500!important; min-width:32px!important; height:32px!important}
+  .admin-vscode-body .pg .pg-active {color:white!important; background:var(--color-accent)!important; border-color:var(--color-accent)!important}
+  .admin-vscode-body .merchant-panel-pagination {padding:12px 16px!important}
+}
+
+.admin-vscode-body .merchant-titlebar-account strong {color:var(--color-ink)}
+.admin-vscode-body .admin-data-filter-form select[data-native-select] {width:auto; min-width:158px; border:1px solid var(--panel-border-strong); border-radius:8px; min-height:38px; background:white; padding:0 10px; font-size:14px; font-weight:400}
+.admin-vscode-body .checkout-country {min-width:0; max-width:100%}
+.admin-vscode-body .checkout-country > span {overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.payment-lines .checkout-country + small {padding-left:27px}
+.payment-lines .checkout-country:not(:has(img)) + small {padding-left:0}
+.merchant-products-panel > .merchant-products-tabs:first-child {border-radius:20px 20px 0 0}
+.admin-vscode-body .adm-wrap .kewl-grid-table .payment-lines {font-size:14px}
+@layer portal-grid {
+  .admin-vscode-body .merchant-status-pill {
+    min-width:0; color:var(--tone,#475569)!important; background:var(--fill,#eef1f5)!important;
+    border:0!important; border-radius:6px!important; padding:4px 9px!important; font-size:12.5px!important;
+  }
+  .admin-vscode-body .merchant-status-pill::before {background:currentColor!important}
+  .admin-vscode-body .admin-main > [data-admin-live], .merchant-workbench .merchant-products-panel {border-radius:20px!important}
+  .admin-vscode-body .admin-main > [data-admin-live] > div:first-child {border-radius:20px 20px 0 0!important}
+  .admin-vscode-body .admin-main > [data-admin-live] :is(button[type=submit],select[data-native-select]) {border-radius:12px!important; box-shadow:none!important}
+  .admin-vscode-body .adm-wrap .adm-chain-icon {height:24px!important; width:24px!important}
+  .admin-vscode-body .admin-main .admin-payment-detail-item :is(strong,code) {overflow-wrap:anywhere!important; white-space:normal!important; font-size:13px!important}
+  .admin-vscode-body .adm-wrap > table > thead > tr > th {border-right:0!important}
+  .admin-vscode-body .adm-wrap > table > thead > tr > th:last-child .kewl-grid-resize-handle {display:none!important}
+  .admin-vscode-body .adm-wrap > table > thead > tr > th .kewl-grid-resize-handle {right:0!important}
+}
+@media(min-width:1341px) {
+  .admin-vscode-body .admin-titlebar-name {font-size:27px}
+  .admin-vscode-body .admin-titlebar-mark {width:39px; height:39px}
+  .admin-vscode-body .admin-main .panel-title, .merchant-dashboard-header h1,
+  .merchant-shell-body .merchant-workbench > section > .merchant-section-header h2 {font-size:32px}
+  .merchant-shell-body .merchant-workbench .merchant-action-button {min-height:44px; font-size:16px}
+  .merchant-shell-body .merchant-products-panel .merchant-products-tab {font-size:16px; min-height:46px; padding-inline:16px}
+  .admin-vscode-body :is(.merchant-workbench,.admin-main) .admin-data-toolbar {padding-block:18px; gap:16px}
+  .admin-vscode-body :is(.merchant-workbench,.admin-main) .admin-data-count {font-size:14px}
+  .admin-vscode-body .payment-filter summary {min-width:205px}
+  .admin-vscode-body .panel-search {width:min(400px,100%)}
+  .admin-vscode-body :is(.merchant-workbench,.admin-main) :is(input.admin-data-search,.panel-search,.payment-filter summary) {height:42px; font-size:15px}
+  .admin-vscode-body .admin-data-filter-form :is(button[type=submit],select[data-native-select]) {min-height:42px; font-size:15px}
+  .admin-vscode-body .adm-wrap .kewl-grid-table .payment-lines,
+  .admin-vscode-body .kewl-grid :is(.admin-payment-session strong,.admin-payment-party strong,.admin-payment-asset strong) {font-size:15px}
+  .admin-vscode-body .payment-lines :is(small,bdi), .admin-vscode-body .kewl-grid :is(.admin-payment-session small,.admin-payment-party small,.admin-payment-asset small) {font-size:13.5px}
+  .admin-vscode-body .payment-amount strong, .admin-vscode-body [data-payment-key] td:first-child strong {font-size:16px}
+  .admin-vscode-body .payment-unit {font-size:13px}
+  .payment-lines .checkout-country img {width:23px; height:17px}
+  .payment-lines .checkout-country:has(img) + small {padding-left:30px}
+  @layer portal-grid {
+    .admin-vscode-body .adm-wrap > table > thead > tr > th {height:44px!important; font-size:14px!important; font-weight:600!important; color:var(--color-nav)!important}
+    .admin-vscode-body .merchant-status-pill {font-size:13.5px!important}
+  }
+}
+@media(max-width:1100px) {
+  .admin-vscode-body .admin-titlebar {padding-inline:16px}
+  .merchant-shell-body .merchant-workbench > section.grid {padding:20px 16px 32px; gap:16px}
+}
+@media(max-width:1023px) {
+  .admin-vscode-body:has(.admin-vscode-page) .admin-shell {grid-template-columns:minmax(0,1fr); align-content:start}
+  .admin-vscode-body:has(.admin-vscode-page) .admin-main {padding:20px 16px 32px; gap:16px}
+}
+@media(max-width:760px) {
+  .admin-vscode-body .admin-titlebar {height:56px; gap:10px}
+  .admin-vscode-body .admin-titlebar .admin-titlebar-actions {gap:12px; flex-shrink:0}
+  .admin-vscode-body .admin-titlebar .merchant-account-copy, .merchant-titlebar .admin-titlebar-link:first-child {display:none}
+  .admin-vscode-body .admin-titlebar .merchant-titlebar-account {border:0; padding:0}
+  .admin-vscode-body .admin-titlebar .merchant-user-avatar {width:31px; height:31px; font-size:13px}
+  .admin-vscode-body .admin-titlebar .admin-titlebar-mark {width:30px; height:30px; font-size:21px}
+  .admin-vscode-body .admin-titlebar .admin-titlebar-name {font-size:21px}
+  .admin-vscode-body .admin-titlebar .admin-titlebar-link {gap:5px; font-size:13px}
+  .admin-vscode-body .admin-titlebar :is(.merchant-titlebar-brand,.admin-titlebar-brand) {gap:8px; flex-shrink:0}
+  .admin-vscode-body:has(.admin-vscode-page) .admin-vscode-root {grid-template-rows:56px auto}
+  .admin-vscode-body:has(.merchant-workbench) .admin-vscode-root {grid-template-rows:56px minmax(0,1fr)}
+  .admin-vscode-body .admin-main :is(.panel-title,.panel-heading h1),
+  .merchant-shell-body .merchant-workbench > section > .merchant-section-header h2,.merchant-dashboard-header h1 {font-size:24px}
+  .panel-heading p,.merchant-shell-body .merchant-workbench > section > .merchant-section-header p {font-size:13px; margin:4px 0 0}
+  .merchant-dashboard-header .ov-hero-copy {display:block}
+  .merchant-dashboard-header .merchant-header-actions {margin-top:14px; gap:6px}
+  .merchant-shell-body .merchant-workbench .merchant-header-actions .merchant-action-button {font-size:13px; padding-inline:8px}
+  .panel-top > div {width:100%; gap:8px}
+  .admin-main .panel-top .merchant-row-button {flex:1 1 0; padding:0 6px; width:auto; gap:5px; font-size:13px}
+  .admin-main .panel-stats {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .admin-main .panel-stats a {padding:14px; border-left:0; font-size:13px}
+  .admin-main .panel-stats a:nth-child(even) {border-left:1px solid var(--color-line)}
+  .admin-main .panel-stats a:nth-child(n+3) {border-top:1px solid var(--color-line)}
+  .admin-main .panel-stats strong {font-size:23px}
+  .merchant-shell-body .merchant-products-tabs {padding:12px 10px 0; gap:4px; scrollbar-width:thin}
+  .merchant-shell-body .merchant-products-tabs:has([data-products-tab="audit"]) {justify-content:safe space-between; gap:2px}
+  .merchant-shell-body .merchant-products-tabs [data-compact] {font-size:0!important}
+  .merchant-shell-body .merchant-products-tabs [data-compact]::before {content:attr(data-compact); font-size:13px}
+  .merchant-shell-body .merchant-products-panel .merchant-products-tabs [data-products-tab][aria-selected=false] span {display:none}
+  .merchant-shell-body .merchant-products-panel .merchant-products-tab {min-height:40px; gap:5px; padding:0 8px; font-size:13px}
+  .admin-vscode-body :is(.merchant-workbench,.admin-main) .admin-data-toolbar {padding:12px; gap:10px; flex-direction:row; justify-content:flex-start}
+  .admin-vscode-body :is(.merchant-workbench,.admin-main) input.admin-data-search,.panel-search {width:100%; max-width:none; flex:1 0 100%}
+  .payment-filter summary {min-width:0; gap:6px; font-size:13px}
+  .admin-vscode-body :is(.merchant-workbench,.admin-main) .admin-data-count {font-size:12px; width:auto; align-self:center}
+  .admin-vscode-body .admin-data-toolbar .admin-data-filter-form {flex-wrap:wrap}
+  .admin-vscode-body .admin-data-filter-form select[data-native-select] {min-width:0; max-width:100%; font-size:13px}
+  .admin-vscode-body .admin-data-filter-form button[type=submit] {padding-inline:12px; font-size:13px}
+  .payment-details,.admin-vscode-body .adm-wrap .admin-payment-detail {grid-template-columns:minmax(0,1fr); padding:0; gap:12px}
+  .admin-vscode-body .adm-wrap .admin-payment-detail-item {grid-column:auto}
+  .payment-url dd a:first-child {width:100%; white-space:normal}
+  .admin-vscode-body .admin-main .kewl-grid-pagination, .merchant-workbench .merchant-panel-pagination {display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px}
+  .payment-lines .checkout-country + small {padding-left:0}
+}
+@layer portal-grid {
+  @media(min-width:880px) and (max-width:1340px) {
+    .admin-vscode-body .adm-wrap > table > thead > tr > th,
+    .admin-vscode-body .adm-wrap > table > tbody > tr:not([hidden]) > td {padding-inline:8px!important}
+    #merchant-activity-payments-table th:nth-child(6) {width:105px}
+    #admin-payments-table th:nth-child(7) {width:138px}
+    .admin-vscode-body .merchant-status-pill {font-size:12px!important; padding-inline:6px!important}
+  }
+  @media(max-width:879px), (min-width:1024px) and (max-width:1150px) {
+    .admin-vscode-body .adm-wrap.kewl-grid {max-height:none!important; overflow:visible!important}
+    .admin-vscode-body .adm-wrap > table, .admin-vscode-body .adm-wrap > table > :is(tbody,thead) {
+      display:block!important; width:100%!important; min-width:0!important; max-width:100%!important; height:auto!important
+    }
+    .admin-vscode-body .adm-wrap > table > thead:not(:has(.admin-sort-button)) {position:absolute!important; width:1px!important; height:1px!important; overflow:hidden!important; clip-path:inset(50%)}
+    .admin-vscode-body .adm-wrap > table > thead:has(.admin-sort-button) > tr {display:flex!important; flex-wrap:wrap; overflow:auto; background:var(--color-surface-strong)!important; scrollbar-width:thin}
+    .admin-vscode-body .adm-wrap > table > thead:has(.admin-sort-button) > tr > th {position:static!important; flex:1 0 auto; display:flex!important; align-items:center; min-width:0!important; width:auto!important; padding:0 10px!important; font-size:12px!important}
+    .admin-vscode-body .adm-wrap > table > thead:has(.admin-sort-button) > tr > th:not(:has(button)),.kewl-grid-resize-handle {display:none!important}
+    .admin-vscode-body .adm-wrap > table > tbody > tr:not([hidden]) {
+      display:grid!important; grid-template-columns:minmax(0,1fr); align-items:center; gap:9px 12px; min-width:0;
+      padding:14px!important; border:0!important; border-top:1px solid var(--color-line)!important; background:white!important;
+    }
+    .admin-vscode-body .adm-wrap > table > tbody > tr:not([hidden]) > td {
+      display:block!important; position:static!important; min-width:0!important; width:auto!important; max-width:100%!important;
+      padding:0!important; height:auto!important; min-height:0!important; border:0!important;
+      white-space:normal!important; overflow-wrap:anywhere; background:transparent!important; text-align:left!important
+    }
+    .admin-vscode-body .adm-wrap > table > tbody > tr:is([data-admin-table-detail-for],[data-payment-detail]) {background:var(--color-surface)!important}
+    .admin-vscode-body .adm-wrap > table > tbody > tr[data-grid-selected=true] {background:var(--color-accent-soft)!important}
+    .admin-vscode-body .adm-wrap > table:not(#admin-payments-table,#merchant-activity-payments-table) > tbody > tr:not([hidden]) > td[data-label]:not([colspan]) {
+      display:grid!important; grid-template-columns:minmax(76px,30%) minmax(0,1fr); gap:2px 12px; font-size:13px!important;
+    }
+    .admin-vscode-body .adm-wrap > table:not(#admin-payments-table,#merchant-activity-payments-table) > tbody > tr > td[data-label]::before {
+      content:attr(data-label); color:var(--color-muted); font-size:12px; line-height:1.5
+    }
+    .admin-vscode-body .adm-wrap > table:not(#admin-payments-table,#merchant-activity-payments-table) > tbody > tr > td[data-label] > * {grid-column:2; min-width:0}
+    #merchant-activity-payments-table > tbody > tr[data-payment-key]:not([hidden]),
+    #admin-payments-table > tbody > tr[data-admin-table-row]:not([hidden]) {grid-template-columns:minmax(0,1fr) minmax(0,44%)!important; gap:9px 7px; align-items:start}
+    :is(#merchant-activity-payments-table,#admin-payments-table) > tbody > tr:not([hidden]) > td:nth-child(5) {grid-area:1/2!important; text-align:right!important; justify-items:end}
+    :is(#merchant-activity-payments-table,#admin-payments-table) > tbody > tr:not([hidden]) > td:nth-child(4) {grid-area:2/2!important; text-align:right!important}
+    :is(#merchant-activity-payments-table,#admin-payments-table) > tbody > tr:not([hidden]) > td:nth-child(3) {grid-area:2/1!important}
+    :is(#merchant-activity-payments-table,#admin-payments-table) > tbody > tr:not([hidden]) > td:nth-child(2) {grid-area:3/1!important}
+    :is(#merchant-activity-payments-table,#admin-payments-table) > tbody > tr:not([hidden]) > td:nth-child(6) {grid-area:3/2!important; text-align:right!important}
+    #admin-payments-table > thead > tr > th {flex-basis:33.33%!important; height:34px!important}
+    #admin-payments-table .admin-payment-session {gap:5px}
+    #admin-payments-table .admin-payment-session .admin-expand-button {width:21px!important; height:30px!important}
+    #admin-payments-table .admin-payment-state {justify-items:end!important}
+    #admin-payments-table td:nth-child(7) {grid-column:1/-1; justify-self:end}
+    #merchant-activity-payments-table > tbody > tr[data-payment-key]:not([hidden]) {position:relative; padding-right:42px!important}
+    #merchant-activity-payments-table > tbody > tr:not([hidden]) > td:nth-child(7) {position:absolute!important; top:calc(50% - 20px); right:3px}
+    #merchant-activity-payments-table .payment-disclosure {height:40px; width:36px}
+    .admin-vscode-body .payment-lines, .admin-vscode-body .admin-payment-asset > span {font-size:13px!important; gap:1px}
+    .admin-vscode-body .payment-lines :is(bdi,small),.admin-vscode-body .kewl-grid .admin-payment-session small {font-size:12px!important}
+    .admin-vscode-body .merchant-status-pill {font-size:11.5px!important; padding:3px 6px!important; white-space:normal!important}
+    .admin-vscode-body .payment-asset .payment-lines, .admin-vscode-body .admin-payment-asset > span {display:flex; flex-wrap:wrap; gap:4px; align-items:baseline}
+    .admin-vscode-body .payment-asset img, .admin-vscode-body .admin-payment-asset img {width:19px!important; height:19px!important}
+    .admin-vscode-body .adm-wrap > table > tbody > tr > td[colspan] {grid-column:1/-1!important}
+    .admin-vscode-body .adm-wrap > table > tbody > tr > td[colspan]:only-child:not(:has(*)) {text-align:center!important}
+  }
+}
+/* Merchant network visibility. A large group can use two columns on wide screens. */
+.merchant-settings-panel {container-type:inline-size}
+.merchant-settings-panel .merchant-chain-policy-bar {
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center;
+  gap:12px; padding:18px 20px; border:0;
+}
+.merchant-chain-policy-bar .panel-icon {width:40px; height:40px; padding:10px; border-radius:13px; background:var(--color-accent-soft); color:var(--color-accent-text)}
+.merchant-chain-policy-bar label {cursor:pointer}
+.merchant-settings-panel .merchant-chain-policy-bar > div {gap:3px; line-height:1.4}
+.merchant-settings-panel .merchant-chain-policy-bar > div strong {font-size:16px; font-weight:500}
+.merchant-settings-panel .merchant-chain-policy-bar > div span {font-size:13px}
+.merchant-chain-policy-bar .merchant-switch {min-height:44px; justify-content:end}
+.merchant-chain-policy-bar .merchant-switch > span {width:44px; height:26px; background:var(--panel-border-strong)}
+.merchant-chain-policy-bar .merchant-switch > span::after {width:20px; height:20px}
+.merchant-chain-policy-bar .merchant-switch input:checked + span::after {transform:translateX(18px)}
+.merchant-chain-policy-bar .merchant-switch input:focus-visible + span {outline:2px solid var(--color-accent-text); outline-offset:3px}
+.merchant-settings-panel .merchant-chain-board {padding:0 20px 20px; gap:14px; grid-template-columns:repeat(2,minmax(0,1fr))}
+.merchant-settings-panel .merchant-chain-zone {min-height:0; padding:12px; border-radius:16px; box-shadow:none}
+.merchant-settings-panel .merchant-chain-zone.is-drag-over {background:var(--color-accent-soft); box-shadow:inset 0 0 0 2px var(--color-accent)}
+.merchant-settings-panel .merchant-chain-zone header {margin:0 4px 12px; min-height:30px}
+.merchant-settings-panel .merchant-chain-zone header > span {gap:10px}
+.merchant-settings-panel .merchant-chain-zone header b {border:0; background:var(--color-accent-soft); color:var(--color-accent-text); font-size:13px; font-weight:500; padding:0 8px}
+.merchant-settings-panel .merchant-chain-zone.is-hidden header b {background:var(--color-line); color:var(--color-muted)}
+.merchant-settings-panel .merchant-chain-zone-list {gap:8px; grid-template-columns:minmax(0,1fr)}
+.merchant-shell-body .merchant-workbench .merchant-settings-panel .merchant-chain-card {
+  grid-template-columns:12px 30px minmax(0,1fr) auto; min-height:61px; gap:10px;
+  padding:8px 10px; border-radius:12px!important;
+}
+.merchant-settings-panel .merchant-chain-logo {height:30px; width:30px; border:2px solid white; box-shadow:0 0 0 1px var(--color-line); padding:0}
+.merchant-settings-panel [data-chain-testnet=true] .merchant-chain-copy small {color:#925409}
+.merchant-settings-panel .merchant-chain-copy {grid-column:3; line-height:1.4}
+.merchant-settings-panel .merchant-chain-copy strong {white-space:normal; overflow-wrap:anywhere}
+.merchant-settings-panel .merchant-chain-copy small {font-size:12px}
+.merchant-settings-panel .merchant-chain-card [data-chain-toggle] {min-height:34px; padding:0 12px; font-size:13px; border-color:transparent; background:var(--color-surface); color:var(--color-accent-text); border-radius:10px}
+.merchant-settings-panel .merchant-chain-card [data-chain-toggle]:disabled {color:var(--color-muted); opacity:1; background:var(--color-line)}
+.merchant-settings-panel .merchant-chain-card.is-policy-locked .merchant-chain-handle {visibility:hidden}
+.merchant-settings-panel .merchant-chain-zone:has([data-chain-empty]:not([hidden])) {display:flex; flex-direction:column}
+.merchant-settings-panel .merchant-chain-zone-list:has([data-chain-empty]:not([hidden])) {flex:1}
+.merchant-settings-panel .merchant-chain-empty {
+  gap:6px; align-content:center; padding:24px 16px; border-color:var(--panel-border-strong); border-radius:12px; font-size:13px;
+}
+.merchant-chain-empty strong {color:var(--color-ink); font-size:15px; font-weight:500}
+.merchant-chain-empty span {max-width:230px; line-height:1.5; text-wrap:balance}
+.merchant-chain-empty .panel-icon {width:44px; height:44px; color:var(--color-accent-text); background:var(--color-accent-soft); border-radius:50%; padding:11px; margin-bottom:4px}
+.chain-actions {display:flex; align-items:center; justify-content:flex-end; gap:12px; flex-wrap:wrap}
+.chain-actions [data-chain-revert] {min-height:42px; padding:0 8px; font-size:14px; font-weight:500; color:var(--color-accent-text)}
+.chain-actions [data-chain-revert]:hover {text-decoration:underline}
+.merchant-settings-panel .merchant-chain-form-footer > span {font-size:13px; line-height:1.45}
+.merchant-settings-panel [data-settings-dirty] .merchant-chain-form-footer > span {color:var(--color-accent-text)}
+@container (min-width:940px) {
+  .merchant-chain-board:has([data-chain-list="visible"] > article:nth-of-type(7)) {grid-template-columns:2fr 1fr}
+  .merchant-chain-board:has([data-chain-list="hidden"] > article:nth-of-type(7)) {grid-template-columns:1fr 2fr}
+  .merchant-chain-zone-list:has(> article:nth-of-type(7)) {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container (max-width:650px) {
+  .merchant-settings-panel .merchant-chain-policy-bar {padding:14px; gap:10px}
+  .merchant-settings-panel .merchant-chain-policy-bar > div strong {font-size:15px}
+  .merchant-settings-panel .merchant-chain-policy-bar > div span {font-size:12px}
+  .merchant-settings-panel .merchant-chain-board {grid-template-columns:minmax(0,1fr); gap:12px; padding:0 12px 12px}
+  .merchant-settings-panel .merchant-chain-zone {padding:10px}
+  .merchant-settings-panel .merchant-chain-form-footer {flex-direction:column; align-items:stretch; gap:12px; padding:14px}
+}
+@container (max-width:360px) {
+  .merchant-settings-panel .merchant-chain-policy-bar {grid-template-columns:minmax(0,1fr) auto}
+  .merchant-chain-policy-bar .panel-icon {display:none}
+}
+
+/* Merchant account security. */
+.security-layout {font-size:14px; line-height:1.5}
+.security-main {display:grid; grid-template-columns:minmax(0,1fr); gap:18px}
+.security-heading, .security-method {display:flex; align-items:center; gap:12px}
+.security-heading h3 {flex:1; font-size:18px; font-weight:600; line-height:1.3}
+.security-heading h3 span {white-space:nowrap}
+.security-layout h4 {font-size:16px; font-weight:500; margin:0}
+.security-heading > .panel-icon,.security-method > .panel-icon,.security-session header .panel-icon {
+  width:42px; height:42px; border-radius:13px; padding:10px; color:var(--color-accent-text); background:var(--color-accent-soft);
+}
+.security-session header .panel-icon {width:32px; height:32px; padding:7px; border-radius:50%}
+.security-state {display:inline-flex; align-items:center; gap:6px; color:var(--color-muted); background:var(--color-surface); border-radius:20px; padding:5px 10px; font-weight:500; font-size:13px}
+.security-state::before {content:""; width:7px; height:7px; border-radius:50%; background:currentColor}
+.security-state.is-enabled {color:#087748; background:#e2f8ee}
+.security-layout p {color:var(--color-muted); text-wrap:pretty}
+.security-layout :is(p a, summary, .security-copy) {font-weight:500; color:var(--color-accent-text); cursor:pointer}
+.security-method, .security-scan {border-radius:16px; background:var(--color-surface); padding:16px; gap:14px}
+.security-method .panel-icon {background:#fff; border:1px solid var(--color-line)}
+.security-method p,.security-scan p {font-size:13px; margin-top:4px}
+.security-login {justify-self:center; display:flex; align-items:center; min-height:36px; font-size:14px; font-weight:500; color:var(--color-accent-text)}
+.security-login:hover {text-decoration:underline}
+.security-layout .transfer-entry {padding:0}
+.security-layout .transfer-entry p {font-size:13px}
+.security-layout .transfer-entry input {font-size:16px}
+.security-layout #enable-otp {font-size:22px; text-align:center; letter-spacing:.32em; padding-left:calc(12px + .32em)}
+.security-scan {display:flex; align-items:center; flex-wrap:wrap}
+.security-scan > div {flex:1 1 200px; min-width:0}
+.security-scan > img {max-width:100%; margin:auto; border-radius:12px}
+.security-scan summary {margin-top:12px; font-size:13px}
+.security-layout code {display:block; color:var(--color-ink); font:400 14px/1.55 ui-monospace,Menlo,monospace; overflow-wrap:anywhere; word-break:break-all; text-wrap:balance; user-select:all}
+.security-scan code {margin-top:10px}
+.security-copy {display:inline-flex; justify-self:start; align-items:center; gap:7px; min-height:38px}
+.security-codes {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr)); list-style:none; padding:0; margin:0; gap:8px}
+.security-codes li {padding:10px; background:var(--color-surface); border-radius:10px; text-align:center}
+.security-codes code {font-size:13px}
+.security-layout .withdraw-actions a {display:flex; align-items:center; justify-content:center; background:var(--color-surface); color:var(--color-accent-text); border-radius:14px; font-size:15px; font-weight:500}
+.security-layout .withdraw-actions a:hover {background:var(--color-accent-soft)}
+.security-layout .withdraw-submit {text-decoration:none}
+.security-layout a.withdraw-submit:hover {background:var(--color-accent-pressed)}
+.security-disable summary {color:#b12138; padding-block:7px}
+.security-disable[open] summary {margin-bottom:8px}
+.security-disable .withdraw-step .withdraw-submit {background:#b12138}
+.security-disable .withdraw-step .withdraw-submit:hover {background:#92102a}
+.security-session dl > div {display:flex; align-items:baseline; justify-content:space-between; gap:8px 16px; flex-wrap:wrap; border-top:1px solid var(--color-line); padding-block:13px}
+.security-session dd {text-align:right}
+.security-session .withdraw-history {margin:0}
+@media (max-width:560px) {
+  .security-main {gap:14px; padding:15px}
+  .security-heading {gap:8px}
+  .security-heading h3 {font-size:16px}
+  .security-heading > .panel-icon {width:36px; height:36px; padding:7px}
+  .security-method,.security-scan {padding:12px; gap:10px}
+  .security-method {align-items:flex-start}
+  .security-layout .withdraw-actions {grid-template-columns:1fr 1.5fr}
+  .security-session dl > div {gap:4px 12px}
+}
+
+/* Integration lists and payment link configuration. */
+.integration-notice {display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:16px; padding:14px; border-radius:14px; background:var(--color-surface); color:var(--color-muted); font-size:14px}
+.integration-notice a {display:inline-flex; align-items:center; gap:4px; color:var(--color-accent-text); font-weight:500; margin-left:auto}
+.integration-page [data-products-panel] .merchant-empty-state::before {background-image:url("/assets/illustrations/payment-link.avif")}
+.integration-page .merchant-products-data-toolbar {overflow:visible}
+.integration-page .product-domain {display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; color:var(--color-muted); font-size:14px}
+.integration-page .product-value {font-size:15px; font-weight:500; font-variant-numeric:tabular-nums}
+.integration-page .merchant-product-table-main .merchant-product-avatar {border:0; border-radius:10px}
+.integration-page :is(.merchant-product-detail,.merchant-link-detail) dl {grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px 24px}
+.integration-page :is(.merchant-product-detail,.merchant-link-detail) dl > div {grid-template-columns:minmax(0,1fr); gap:4px}
+.integration-page :is(.merchant-product-detail,.merchant-link-detail) dt {font-size:12px; font-weight:500}
+.integration-page :is(.merchant-product-detail,.merchant-link-detail) dd {font-size:14px; white-space:normal; overflow-wrap:anywhere}
+.integration-page :is(.merchant-product-detail,.merchant-link-detail) code {white-space:normal; overflow-wrap:anywhere; font-size:13px}
+.integration-page .merchant-modal-form :is([data-notification-webhook],[data-notification-nats]):not([hidden]) {display:grid; gap:14px; min-width:0}
+.integration-page .merchant-modal-form:has([data-notification-webhook][hidden]) [data-generate-secret] {display:none}
+.integration-page .merchant-form-grid {align-items:start; gap:14px}
+.integration-page [data-payment-fixed-fields].hidden {display:none}
+.integration-page .merchant-modal-form .merchant-field-help {font-weight:400; line-height:1.45}
+.integration-page .merchant-wizard-steps {gap:6px; padding:5px; margin:0 18px 4px; border:0; border-radius:14px; background:var(--color-surface)}
+.integration-page .merchant-wizard-steps button {background:transparent; border:0; border-radius:10px; color:var(--color-muted); font-weight:500; min-height:40px; padding-inline:5px}
+.integration-page .merchant-wizard-steps button[aria-selected=true] {background:#fff; color:var(--color-accent-text); box-shadow:0 1px 5px rgb(16 43 80 / 10%)}
+.integration-page .merchant-wizard-steps button[aria-selected=true] span {background:var(--color-accent); color:white}
+.integration-page .merchant-wizard-panel {gap:14px}
+.integration-page .merchant-modal-form .merchant-x402-toggle {border:0; border-radius:14px; padding:14px}
+@media (max-width:760px) {
+  .integration-page :is(.merchant-product-detail,.merchant-link-detail) dl {grid-template-columns:minmax(0,1fr)}
+  .integration-page .merchant-wizard-steps {margin-inline:0; gap:3px}
+  .integration-page .merchant-section-actions {flex-flow:row wrap; gap:8px}
+  .merchant-workbench .integration-page .merchant-section-actions .merchant-action-button {width:auto; flex:1 1 auto; font-size:13px; padding:0 8px; gap:5px}
+  .integration-page .merchant-section-actions .merchant-action-button .panel-icon {width:16px}
+  .integration-page .merchant-row-actions {flex-flow:row wrap; justify-content:flex-start}
+}
+@media (max-width:388px) {
+  .integration-page .merchant-section-actions:has([data-open-dashboard-modal="invoice"]) .panel-icon {display:none}
+}
+
+/* Domain credentials remain collapsed and grouped with their own test result. */
+.merchant-domains-panel .merchant-domain-head {font-size:13px; color:var(--color-nav)}
+.merchant-domains-panel .merchant-domain-card .merchant-domain-summary {padding-block:16px}
+.merchant-domain-api-state strong {display:flex; align-items:center; gap:5px}
+.merchant-domain-api-state .panel-icon {width:16px; color:var(--color-accent-text)}
+.merchant-domains-panel .merchant-domain-avatar svg {width:20px; height:20px}
+.merchant-domains-panel .merchant-domain-channel span {font-weight:500}
+.merchant-domains-panel .merchant-domain-card > [id^="webhook-result-"]:not(.hidden) {margin:0 18px 14px; overflow-wrap:anywhere}
+.merchant-domains-panel .merchant-domain-disclosure {border-top:0}
+.merchant-domains-panel .merchant-domain-disclosure > summary {background:white; padding:0 20px 12px; color:var(--color-accent-text); gap:12px; grid-template-columns:minmax(0,auto) 14px; justify-content:start}
+.merchant-domains-panel .merchant-domain-disclosure > summary:focus-visible {outline:2px solid var(--color-accent); outline-offset:-3px}
+.merchant-domains-panel .merchant-domain-disclosure-body {padding:16px; gap:12px; grid-template-columns:minmax(0,1.8fr) minmax(226px,1fr)}
+.merchant-domains-panel .merchant-domain-disclosure-body > .merchant-domain-evidence {gap:12px}
+.merchant-domains-panel .merchant-domain-disclosure-body :is(.merchant-domain-credentials,.merchant-domain-sensitive-actions,.merchant-evidence-card,.merchant-evidence-code,.merchant-secret-result) {padding:16px; border:0; border-radius:14px; align-content:start; gap:8px; overflow-wrap:anywhere}
+.merchant-domains-panel .merchant-domain-sensitive-actions {grid-template-columns:minmax(0,1fr)}
+.merchant-domains-panel .merchant-domain-sensitive-actions > button {grid-area:auto; justify-self:start; margin-top:4px}
+.merchant-domains-panel .merchant-domain-credentials .merchant-credential-line {grid-template-columns:86px minmax(0,1fr) auto; gap:8px}
+.merchant-domains-panel .merchant-credential-line code {border:0; padding:8px 10px; border-radius:8px; line-height:1.45; color:var(--color-ink); white-space:normal; overflow-wrap:anywhere}
+.merchant-domains-panel :is(.merchant-evidence-card,.merchant-domain-sensitive-actions,.merchant-evidence-code,.merchant-credential-line) span {font-size:13px; font-weight:500; line-height:1.4}
+.merchant-domains-panel :is(.merchant-evidence-card,.merchant-domain-sensitive-actions) small {font-size:13px; line-height:1.45; overflow-wrap:anywhere}
+.merchant-domains-panel .merchant-evidence-card button {justify-self:start}
+.merchant-domains-panel .merchant-evidence-code pre {padding:14px; border:0; border-radius:10px; line-height:1.6}
+@container (max-width:824px) {
+  .merchant-domains-panel .merchant-domain-head {display:none}
+  .merchant-domains-panel .merchant-domain-summary {grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px}
+  .merchant-domains-panel .merchant-domain-actions {justify-content:start}
+  .merchant-domains-panel .merchant-domain-disclosure-body {grid-template-columns:minmax(0,1fr)}
+}
+@container (max-width:540px) {
+  .merchant-domains-panel .merchant-domain-card .merchant-domain-summary {grid-template-columns:minmax(0,1fr) auto; padding:16px 14px; gap:14px 8px}
+  .merchant-domains-panel .merchant-domain-api-state {grid-area:1/2; padding:0}
+  .merchant-domains-panel .merchant-domain-api-state small {display:none}
+  .merchant-domains-panel .merchant-domain-channel, .merchant-domains-panel .merchant-domain-actions {grid-column:1/-1}
+  .merchant-domains-panel .merchant-domain-actions .merchant-row-button {flex:1 1 0}
+  .merchant-domains-panel .merchant-domain-disclosure > summary {padding-inline:14px}
+  .merchant-domains-panel .merchant-domain-disclosure-body {padding:10px}
+  .merchant-domains-panel .merchant-domain-disclosure-body :is(.merchant-domain-credentials,.merchant-domain-sensitive-actions,.merchant-evidence-card,.merchant-evidence-code,.merchant-secret-result) {padding:12px}
+  .merchant-domains-panel .merchant-domain-credentials .merchant-credential-line {grid-template-columns:minmax(0,1fr) auto; border-bottom:1px solid var(--color-line); padding-bottom:8px}
+  .merchant-domains-panel .merchant-credential-line code {grid-column:1/-1; grid-row:2}
+  .merchant-domains-panel .merchant-credential-line button {grid-area:1/2}
 }

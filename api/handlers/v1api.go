@@ -56,6 +56,7 @@ type V1APIDeps struct {
 	PriceOracle                 pricing.PriceOracle
 	Notifier                    *webhooksvc.Notifier
 	PaymentHub                  *realtime.PaymentHub
+	CancelCheckoutWatch         func(models.PaymentSession)
 	IdempotencyRepo             *repositories.IdempotencyRepo
 	TxRescanService             func() *txrescan.Service
 }
@@ -827,6 +828,7 @@ func HandleV1PaymentCreate(deps V1APIDeps) fiber.Handler {
 		PriceOracle:                 deps.PriceOracle,
 		Notifier:                    deps.Notifier,
 		PaymentHub:                  deps.PaymentHub,
+		CancelCheckoutWatch:         deps.CancelCheckoutWatch,
 		IdempotencyRepo:             deps.IdempotencyRepo,
 		NetworkOperationalStateRepo: deps.NetworkOperationalStateRepo,
 		RequireSignature:            true,

@@ -7,7 +7,6 @@ This dashboard spec keeps production operations focused on low-cardinality money
 | Panel | PromQL | Purpose |
 | --- | --- | --- |
 | Chain state age | `max by (chain, chain_id) (gateway_chain_state_age_seconds)` | Historical. The former block scanner updated it. |
-| Deposit watch age | `max by (chain, chain_id) (gateway_deposit_watch_age_seconds)` | Detect chains where payments cannot be looked up. |
 | Provider lag | `max by (chain, chain_id) (gateway_provider_lag_blocks)` | Detect lagging or stale RPC providers. |
 | Provider health | `min by (chain, chain_id, status) (gateway_provider_health)` | Show healthy/degraded/unhealthy providers. |
 | Webhook backlog | `sum by (status) (gateway_webhook_delivery_backlog)` | Track partner callback queue health. |

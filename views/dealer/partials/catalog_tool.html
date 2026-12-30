@@ -22,7 +22,7 @@
       <p>{{if $tr}}Siparişinize ait ödeme sayfasını yeniden açın. Satıcının gönderdiği bağlantıyı veya 48 karakterlik takip kodunu kullanın.{{else}}Reopen the checkout for your order. Use the link sent by the merchant or the 48-character tracking code.{{end}}</p>
     {{else if $pricing}}
       <h2 id="catalog-tool-heading">{{if $tr}}Net tutarı hesaplayın{{else}}Calculate your net amount{{end}}</h2>
-      <p>{{if $tr}}Tutarı ve size bildirilen komisyon oranını girin. Bu örnek yalnızca girdiğiniz yüzdeyi düşer. Ağ ücretleri ve diğer kesintiler hariçtir.{{else}}Enter the amount and the commission rate you were quoted. This estimate deducts only that percentage. Network fees and other charges are excluded.{{end}}</p>
+      <p>{{if $tr}}Tutarı girin. Güncel ödeme komisyonu hazır gelir, isterseniz başka bir oranı deneyebilirsiniz.{{else}}Enter an amount. The current payment fee is filled in, and you can try another rate.{{end}}</p>
     {{else}}
       <h2 id="catalog-tool-heading">{{if $tr}}Yenileme hatırlatıcısı hazırlayın{{else}}Create a renewal reminder{{end}}</h2>
       <p>{{if $tr}}Dosyayı takviminize ekleyin. Seçtiğiniz gün yerel saatle 09.00 için tek bir hatırlatıcı oluşturur. Otomatik tahsilat yapmaz.{{else}}Import the file into your calendar for a one-time reminder at 9 am local time on the date you choose. It won’t charge your customer.{{end}}</p>
@@ -56,7 +56,7 @@
     {{else if $pricing}}
       <div class="tool-fields">
         <label>{{if $tr}}Brüt tutar{{else}}Gross amount{{end}}<input id="tool-amount" inputmode="decimal" required maxlength="59" dir="ltr"></label>
-        <label>{{if $tr}}Komisyon oranı (%){{else}}Commission rate (%){{end}}<input id="tool-rate" inputmode="decimal" required maxlength="22" dir="ltr"></label>
+        <label>{{if $tr}}Komisyon oranı (%){{else}}Commission rate (%){{end}}<input id="tool-rate" inputmode="decimal" required maxlength="22" dir="ltr" value="{{.PlatformFees.PaymentInput}}"></label>
       </div>
       <button type="submit">{{if $tr}}Hesapla{{else}}Calculate{{end}}</button>
       <dl id="tool-result" hidden>

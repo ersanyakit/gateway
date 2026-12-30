@@ -69,6 +69,7 @@ type Router struct {
 	RefundRepo                  *repositories.RefundRepo
 	ActivityLogRepo             *repositories.ActivityLogRepo
 	OutboundPolicyRepo          *repositories.OutboundPolicyRepo
+	PlatformFeeRepo             *repositories.PlatformFeeRepo
 	ProviderHealthRepo          *repositories.ProviderHealthRepo
 	NetworkOperationalStateRepo *repositories.NetworkOperationalStateRepo
 	WalletAddressLookupRepo     *repositories.WalletAddressLookupRepo
@@ -198,6 +199,8 @@ func NewRouter(db *gorm.DB) *Router {
 	r.RefundRepo = repositories.NewRefundRepo(r.db)
 	r.ActivityLogRepo = repositories.NewActivityLogRepo(r.db)
 	r.OutboundPolicyRepo = repositories.NewOutboundPolicyRepo(r.db)
+	r.PlatformFeeRepo = repositories.NewPlatformFeeRepo(r.db)
+	handlers.SetPlatformFeeRepo(r.PlatformFeeRepo)
 	r.ProviderHealthRepo = repositories.NewProviderHealthRepo(r.db)
 	r.WalletAddressLookupRepo = repositories.NewWalletAddressLookupRepo(r.db)
 	r.AdminRepo = repositories.NewAdminRepo(r.db)
@@ -282,6 +285,7 @@ func NewRouter(db *gorm.DB) *Router {
 		WorkerLeaseRepo:             r.WorkerLeaseRepo,
 		ActivityLogRepo:             r.ActivityLogRepo,
 		OutboundPolicyRepo:          r.OutboundPolicyRepo,
+		PlatformFeeRepo:             r.PlatformFeeRepo,
 		AdminRepo:                   r.AdminRepo,
 		ChainStateRepo:              r.ChainStateRepo,
 		ProviderHealthRepo:          r.ProviderHealthRepo,
@@ -292,16 +296,21 @@ func NewRouter(db *gorm.DB) *Router {
 		TxRescanService:             func() *txrescan.Service { return r.TxRescanService },
 		Notifier:                    webhooksvc.NewNotifier(),
 		PaymentHub:                  r.PaymentHub,
+		CancelCheckoutWatch:         r.CancelCheckoutWatch,
 		PriceOracle:                 priceOracle,
 	}
 	registerMerchantPortal := func(prefix string) {
 		r.fiber.Get(prefix+"/login", handlers.HandleDealerLogin())
-		r.fiber.Post(prefix+"/login", handlers.HandleDealerLoginSubmit(r.MerchantService, r.ActivityLogRepo))
+		r.fiber.Post(prefix+"/login", middleware.RateLimitMerchantLogin(), handlers.HandleDealerLoginSubmit(r.MerchantService, r.ActivityLogRepo))
+		r.fiber.Get(prefix+"/2fa/verify", handlers.HandleMerchantTOTPVerify(dealerDeps))
+		r.fiber.Post(prefix+"/2fa/verify", handlers.HandleMerchantTOTPVerify(dealerDeps))
 		r.fiber.Get(prefix+"/register", handlers.HandleDealerRegister())
 		r.fiber.Post(prefix+"/register", handlers.HandleDealerRegisterSubmit(dealerDeps))
 		r.fiber.Get(prefix, handlers.HandleDealerDashboard(dealerDeps))
 		r.fiber.Get(prefix+"/live", handlers.HandleDealerLive(dealerDeps))
 		r.fiber.Get(prefix+"/dashboard", handlers.HandleDealerDashboard(dealerDeps))
+		r.fiber.Get(prefix+"/dashboard/settings/security", handlers.HandleMerchantSecurity(dealerDeps))
+		r.fiber.Post(prefix+"/dashboard/settings/security", handlers.HandleMerchantSecurity(dealerDeps))
 		r.fiber.Get(prefix+"/dashboard/:section/:subsection", handlers.HandleDealerDashboard(dealerDeps))
 		r.fiber.Get(prefix+"/dashboard/:section", handlers.HandleDealerDashboard(dealerDeps))
 		r.fiber.Get(prefix+"/domains", handlers.HandleDealerDashboard(dealerDeps))
@@ -310,6 +319,7 @@ func NewRouter(db *gorm.DB) *Router {
 		r.fiber.Post(prefix+"/products/:id/update", handlers.HandleDealerProductUpdate(dealerDeps))
 		r.fiber.Post(prefix+"/invoices", handlers.HandleDealerInvoiceCreate(dealerDeps))
 		r.fiber.Post(prefix+"/withdrawals", handlers.HandleDealerWithdrawalCreate(dealerDeps))
+		r.fiber.Post(prefix+"/withdrawals/validate-address", handlers.HandleDealerWithdrawalAddress(dealerDeps))
 		r.fiber.Post(prefix+"/rescan", handlers.HandleDealerTxRescan(dealerDeps))
 		r.fiber.Post(prefix+"/wallets/:id/fill-address", handlers.HandleDealerFillWalletAddress(dealerDeps))
 		r.fiber.Post(prefix+"/domains/:id/test-webhook", handlers.HandleDealerWebhookTest(dealerDeps))
@@ -350,6 +360,7 @@ func NewRouter(db *gorm.DB) *Router {
 	r.fiber.Post("/admin/security/outbound-policy", handlers.HandleAdminOutboundPolicyUpdate(dealerDeps))
 	r.fiber.Post("/admin/security/outbound-whitelist", handlers.HandleAdminOutboundWhitelistCreate(dealerDeps))
 	r.fiber.Post("/admin/security/outbound-whitelist/:id/toggle", handlers.HandleAdminOutboundWhitelistToggle(dealerDeps))
+	r.fiber.Post("/admin/fees", handlers.HandleAdminPlatformFeeUpdate(dealerDeps))
 	r.fiber.Post("/admin/networks/state", handlers.HandleAdminNetworkOperationalStateUpdate(dealerDeps))
 	r.fiber.Post("/admin/withdrawals/:id/approve", handlers.HandleAdminWithdrawalApprove(dealerDeps))
 	r.fiber.Post("/admin/withdrawals/:id/reject", handlers.HandleAdminWithdrawalReject(dealerDeps))
@@ -390,6 +401,7 @@ func NewRouter(db *gorm.DB) *Router {
 		PriceOracle:                 priceOracle,
 		Notifier:                    webhooksvc.NewNotifier(),
 		PaymentHub:                  r.PaymentHub,
+		CancelCheckoutWatch:         r.CancelCheckoutWatch,
 		IdempotencyRepo:             r.IdempotencyRepo,
 		NetworkOperationalStateRepo: r.NetworkOperationalStateRepo,
 		RequireSignature:            true,
@@ -406,7 +418,7 @@ func NewRouter(db *gorm.DB) *Router {
 	r.fiber.Get("/checkout/:token/qr.png", handlers.HandleCheckoutQRCode(paymentDeps))
 	r.fiber.Get("/checkout/:token/qr.svg", handlers.HandleCheckoutQRCodeSVG(paymentDeps))
 	r.fiber.Get("/checkout/:token/status.json", handlers.HandleCheckoutStatus(paymentDeps))
-	r.fiber.Get("/checkout/:token/cancel", checkoutPostOnly)
+	r.fiber.Get("/checkout/:token/cancel", middleware.RateLimitCheckout(), handlers.HandleCheckoutCancelResult(paymentDeps))
 	r.fiber.Post("/checkout/:token/cancel", checkoutSameOrigin, middleware.RateLimitCheckout(), handlers.HandleCheckoutCancel(paymentDeps))
 	r.fiber.Get("/checkout/:token/return/success", handlers.HandleCheckoutSuccessReturn(paymentDeps))
 	r.fiber.Get("/invoice/:token", handlers.HandlePaymentInvoice(paymentDeps))
@@ -435,6 +447,7 @@ func NewRouter(db *gorm.DB) *Router {
 		PriceOracle:                 priceOracle,
 		Notifier:                    webhooksvc.NewNotifier(),
 		PaymentHub:                  r.PaymentHub,
+		CancelCheckoutWatch:         r.CancelCheckoutWatch,
 		IdempotencyRepo:             r.IdempotencyRepo,
 		TxRescanService:             func() *txrescan.Service { return r.TxRescanService },
 	}
@@ -460,13 +473,6 @@ func NewRouter(db *gorm.DB) *Router {
 		RefundRepo:              r.RefundRepo,
 		ReconciliationRepo:      r.ReconciliationRepo,
 		ChainStateRepo:          r.ChainStateRepo,
-		LastDepositChecks: func() map[constants.ChainID]time.Time {
-			checks := make(map[constants.ChainID]time.Time, len(r.CheckoutWatchers))
-			for id, watcher := range r.CheckoutWatchers {
-				checks[id] = watcher.LastBackgroundCheck()
-			}
-			return checks
-		},
 		ProviderHealthRepo:      r.ProviderHealthRepo,
 		WalletAddressLookupRepo: r.WalletAddressLookupRepo,
 		Blockchains:             r.blockchains,
@@ -515,6 +521,14 @@ func NewRouter(db *gorm.DB) *Router {
 
 	r.registerDocumentationRoutes()
 	return r
+}
+
+func (r *Router) CancelCheckoutWatch(p models.PaymentSession) {
+	if p.SelectedChainID != nil {
+		if watcher := r.CheckoutWatchers[*p.SelectedChainID]; watcher != nil {
+			watcher.Cancel(p)
+		}
+	}
 }
 
 func (r *Router) registerDocumentationRoutes() {

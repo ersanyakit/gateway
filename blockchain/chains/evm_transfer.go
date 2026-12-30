@@ -722,27 +722,28 @@ func evmBigIntBytes(value *big.Int) []byte {
 
 // evmPrefundGas sends minGas wei from reserveWallet to userAddress if the user's native balance is below threshold.
 // Returns true if a prefund transfer was actually sent.
-func evmPrefundGas(ctx context.Context, chainName string, chainID constants.ChainID, rpcs []string, reserveWallet blockchain.WalletDetails, userAddress string, threshold, prefundAmount *big.Int) (bool, error) {
+func evmPrefundGas(ctx context.Context, chainName string, chainID constants.ChainID, rpcs []string, reserveWallet blockchain.WalletDetails, userAddress string, threshold, prefundAmount *big.Int) (*blockchain.TransactionResult, error) {
 	prefundAmountText := ""
 	if prefundAmount != nil {
 		prefundAmountText = prefundAmount.String()
 	}
 	if err := authorizeWalletSigning(ctx, chainName, chainID, reserveWallet, "prefund.native", prefundAmountText, userAddress); err != nil {
-		return false, err
+		return nil, err
 	}
 
 	balance, err := evmNativeBalance(ctx, rpcs, userAddress)
 	if err != nil {
-		return false, fmt.Errorf("%s native balance check: %w", chainName, err)
+		return nil, fmt.Errorf("%s native balance check: %w", chainName, err)
 	}
 	if balance.Cmp(threshold) >= 0 {
-		return false, nil // already has enough gas
+		return nil, nil // already has enough gas
 	}
-	_, err = evmSendNative(ctx, chainName, chainID, rpcs, reserveWallet, prefundAmount, userAddress)
+	result, err := evmSendNative(ctx, chainName, chainID, rpcs, reserveWallet, prefundAmount, userAddress)
 	if err != nil {
-		return false, fmt.Errorf("%s gas prefund failed: %w", chainName, err)
+		return nil, fmt.Errorf("%s gas prefund failed: %w", chainName, err)
 	}
-	return true, nil
+	result.AmountRaw = prefundAmount.String()
+	return result, nil
 }
 
 func evmGasThreshold() *big.Int {

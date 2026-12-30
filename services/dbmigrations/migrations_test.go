@@ -16,8 +16,8 @@ func TestMigrationArtifactsUseGORMModels(t *testing.T) {
 	if err != nil {
 		t.Fatalf("latest id: %v", err)
 	}
-	if latest != "202612300019_checkout_pending_transfers" {
-		t.Fatalf("latest id = %q, want checkout pending transfers migration", latest)
+	if latest != "202612300021_merchant_totp" {
+		t.Fatalf("latest id = %q, want merchant TOTP migration", latest)
 	}
 
 	artifacts := Artifacts()
@@ -27,7 +27,9 @@ func TestMigrationArtifactsUseGORMModels(t *testing.T) {
 		"202612300016_transaction_locks":               {&models.TransactionLock{}},
 		"202612300017_support_inbox":                   {&models.SupportRequest{}},
 		"202612300018_payment_checkout_origin":         {&models.PaymentSession{}},
-		latest:                                         {&models.PaymentSession{}},
+		"202612300019_checkout_pending_transfers":      {&models.PaymentSession{}},
+		"202612300020_platform_fees":                   {&models.PlatformFeeSetting{}, &models.LedgerEntry{}},
+		latest:                                         {&models.Merchant{}},
 	} {
 		modelTypes := map[reflect.Type]bool{}
 		for _, artifact := range artifacts {

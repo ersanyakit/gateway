@@ -526,13 +526,89 @@ func TestDealerOIDCUnavailableKeepsPasswordLogin(t *testing.T) {
 					t.Fatalf("%s did not render a single usable recovery form", route.login)
 				}
 				assertNoDealerPublicAuthSecretLeak(t, route.login, body)
-				for _, unexpected := range []string{"OIDC_", "mock-secret", "provider-private-diagnostic", issuer.URL} {
+				for _, unexpected := range []string{"OIDC_", "mock-secret", "provider-private-diagnostic", issuer.URL, "/auth/oidc/login"} {
 					if strings.Contains(body, unexpected) {
 						t.Fatalf("%s exposed configuration or provider diagnostics", route.login)
 					}
 				}
 			}
 		})
+	}
+}
+
+func TestOIDCClientRejectionReturnsToPasswordForm(t *testing.T) {
+	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			base := "http://" + r.Host
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"issuer": base, "authorization_endpoint": base + "/authorize", "token_endpoint": base + "/token",
+			})
+		case "/token":
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"error":"invalid_client","error_description":"provider-private-diagnostic"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer issuer.Close()
+	t.Setenv("OIDC_AUTHORITY", issuer.URL)
+	t.Setenv("OIDC_CLIENT_ID", "mock-client")
+	t.Setenv("OIDC_CLIENT_SECRET", "mock-secret")
+	t.Setenv("OIDC_REDIRECT_URI", "http://localhost/auth/oidc/callback")
+	t.Setenv("DEALER_SESSION_SECRET", "mock-session-key")
+	app := fiber.New(fiber.Config{Views: fiberhtml.New("../../views", ".html")})
+	app.Get("/merchant/login", HandleDealerLogin())
+	app.Get("/admin/login", HandleAdminLogin())
+	app.Get("/auth/oidc/login", HandleOIDCLogin())
+	app.Get("/admin/auth/oidc/login", HandleAdminOIDCLogin())
+	app.Get("/auth/oidc/callback", HandleOIDCCallback(nil, nil))
+	get := func(path string, cookies []*http.Cookie) (*http.Response, string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		for _, cookie := range cookies {
+			if cookie.MaxAge >= 0 {
+				req.AddCookie(cookie)
+			}
+		}
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp, string(body)
+	}
+	for _, route := range []struct{ start, login string }{
+		{"/auth/oidc/login", "/merchant/login"}, {"/admin/auth/oidc/login", "/admin/login"},
+	} {
+		start, _ := get(route.start, nil)
+		auth, err := start.Location()
+		if err != nil || auth.Query().Get("state") == "" {
+			t.Fatalf("%s missing authorization redirect", route.start)
+		}
+		callback, _ := get("/auth/oidc/callback?code=test&state="+auth.Query().Get("state"), start.Cookies())
+		if callback.StatusCode != http.StatusSeeOther || callback.Header.Get("Location") != route.login {
+			t.Fatalf("rejected client did not return to %s", route.login)
+		}
+		for _, cookie := range callback.Cookies() {
+			if cookie.Name == dealerSessionCookie || cookie.Name == adminSessionCookie {
+				t.Fatal("rejected client received a session")
+			}
+		}
+		_, recovery := get(route.login, callback.Cookies())
+		if !strings.Contains(recovery, oidcUnavailableMessage) || !strings.Contains(recovery, `autocomplete="current-password"`) ||
+			strings.Contains(recovery, route.start) || strings.Contains(recovery, "provider-private-diagnostic") {
+			t.Fatalf("%s did not offer a clean password fallback", route.login)
+		}
+		_, fresh := get(route.login, nil)
+		if !strings.Contains(fresh, route.start) {
+			t.Fatalf("%s lost OIDC on a fresh visit", route.login)
+		}
 	}
 }
 
@@ -607,7 +683,7 @@ func TestDealerDomainSetupCredentialEvidenceContract(t *testing.T) {
 		`logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "domain.rotate_api_secret", "failed"`,
 		"dealerSigningExample(domain)",
 		"IdempotencyExample:",
-		"Secret active; raw value is not displayed after creation.",
+		"Gizli anahtar etkin. Oluşturulduktan sonra tekrar gösterilmez.",
 	} {
 		if !strings.Contains(source, token) {
 			t.Fatalf("dealer domain credential source missing %q", token)
@@ -637,15 +713,15 @@ func TestDealerDomainSetupCredentialEvidenceContract(t *testing.T) {
 		`class="merchant-section-header merchant-domains-toolbar"`,
 		`class="merchant-products-tabs merchant-domains-tabs"`,
 		`<details class="merchant-domain-disclosure">`,
-		"Kimlik bilgileri ve teknik kanıtlar",
-		"Credential state",
-		"Signing evidence",
+		"API bilgileri ve örnek istek",
+		"Erişim yetkileri",
+		"İstek imzası",
 		`message = METHOD + "\n" + path_and_query + "\n" + timestamp + "\n" + raw_body`,
-		"Idempotency evidence",
+		"Tekrarlanan istekler",
 		`data-rotate-api-secret="{{.ID}}"`,
 		`data-rotate-confirm="{{.RotateConfirm}}"`,
 		`pattern="[A-Za-z0-9]`,
-		"API secret raw değeri panelde saklanmaz",
+		"API gizli anahtarını yalnızca bir kez görebilirsiniz",
 	} {
 		if !strings.Contains(template, token) {
 			t.Fatalf("domain credential template missing %q", token)
@@ -681,7 +757,8 @@ func TestDealerDomainSetupCredentialEvidenceContract(t *testing.T) {
 		"/rotate-api-secret",
 		"confirm_rotate",
 		"X-Gateway-Rotate-Confirm",
-		"Yeni API secret bir kez gösteriliyor",
+		"Yeni API anahtarı",
+		"Bir daha gösterilmeyecek.",
 	} {
 		if !strings.Contains(js, token) {
 			t.Fatalf("dashboard JS missing rotate token %q", token)
@@ -781,7 +858,8 @@ func TestDealerWebhookSettingsEvidencePackContract(t *testing.T) {
 	for _, token := range []string{
 		"dealerLatestWebhookDeliveries(c.Context(), deps, merchant.ID, domains)",
 		"LatestByMerchantDomains(ctx, merchantID, domainIDs)",
-		`WebhookSigningMode:  "HMAC-SHA256 over timestamp + raw_body"`,
+		`WebhookSigningMode:  notificationSigningMode(domain)`,
+		`"HMAC-SHA256 (timestamp + raw_body)"`,
 		`WebhookCatalogURL:   "/docs/money-event-catalog.md"`,
 		`WebhookDocsURL:      "/docs/integration-guide.md#webhooks"`,
 		"WebhookLastStatus:",
@@ -798,13 +876,13 @@ func TestDealerWebhookSettingsEvidencePackContract(t *testing.T) {
 	}
 	template := string(templateBytes)
 	for _, token := range []string{
-		"Webhook evidence",
+		"Bildirim teslimatı",
 		"{{.WebhookSigningMode}}",
-		"Last delivery: {{.WebhookLastStatus}}",
+		"Son teslimat · {{.WebhookLastStatus}}",
 		`href="{{.WebhookCatalogURL}}"`,
-		"Event catalog",
+		"Olay kataloğu",
 		`href="{{.WebhookDocsURL}}"`,
-		"Webhook docs",
+		"Webhook belgeleri",
 		`data-test-webhook="{{.ID}}"`,
 	} {
 		if !strings.Contains(template, token) {
@@ -1097,11 +1175,11 @@ func TestAdminReadinessRouteSurfaceUsesV1ReadinessSemantics(t *testing.T) {
 	for _, token := range []string{
 		`href="{{.AdminReadinessURL}}"`,
 		`{{if eq .AdminPanel "readiness"}}`,
-		"Readiness gate checklist",
+		"Hazırlık kontrolleri",
 		"/api/v1/common/readiness",
 		"{{.BlockingLabel}}",
 		"{{if .Blocking}}",
-		"Last checked",
+		"Son kontrol · {{.AdminReadinessCheckedAt}}",
 	} {
 		if !strings.Contains(template, token) {
 			t.Fatalf("admin readiness template missing %q", token)
@@ -1232,7 +1310,7 @@ func TestAdminMetricsRouteSurfaceUsesOperationalMetrics(t *testing.T) {
 	for _, token := range []string{
 		`href="{{.AdminMetricsURL}}"`,
 		`{{if eq .AdminPanel "metrics"}}`,
-		"Operational metrics",
+		"İşletim durumu",
 		`{{range .AdminMetricTabs}}`,
 		"admin-metric-tabs",
 		"Aksiyon",
@@ -1285,12 +1363,12 @@ func TestAdminProviderHealthSurfaceUsesSnapshotSourceOfTruth(t *testing.T) {
 	for _, token := range []string{
 		`href="{{.AdminProviderHealthURL}}"`,
 		`{{if eq .AdminPanel "provider-health"}}`,
-		"Provider health",
+		"RPC bağlantıları",
 		"provider_hash {{.ProviderHash}}",
 		"{{.StaleIndicator}}",
 		"{{.FallbackPolicy}}",
-		"readiness evidence",
-		"Provider health snapshot yok.",
+		"Son blok, gecikme ve yedek sağlayıcı bilgileri.",
+		"Henüz sağlayıcı ölçümü yok.",
 	} {
 		if !strings.Contains(template, token) {
 			t.Fatalf("admin provider health template missing %q", token)
@@ -1522,7 +1600,8 @@ func TestMerchantUsersPanelHasSingleSearch(t *testing.T) {
 	for _, required := range []string{
 		".merchant-wallet-wrap {\n  overflow-x: hidden;",
 		".merchant-users-table {\n  width: 100%;\n  min-width: 0;\n  table-layout: fixed;",
-		".merchant-wallet-detail .admin-vault-detail-table {\n  width: 100%;\n  min-width: 0;\n  table-layout: fixed;",
+		".wallet-networks {display:flex; flex-wrap:wrap;",
+		".wallet-addresses code.merchant-wallet-address",
 	} {
 		if !strings.Contains(adminCSS, required) {
 			t.Fatalf("merchant users CSS must prevent horizontal table drift; missing %q", required)
@@ -1608,8 +1687,8 @@ func TestMerchantActivityPanelUsesServerPaginationInsteadOfClientDatatables(t *t
 		`{{range .AuditPage.PageURLs}}`,
 		`{{range .ActivityPaymentPage.PageURLs}}`,
 		`{{range .ActivityDepositPage.PageURLs}}`,
-		"Yeni kayıtlar önce",
-		"Yeni transferler önce",
+		"En yeni hareketler önce",
+		"En yeni transferler önce",
 		"<th>Ağ</th>",
 		`colspan="7"`,
 		`{{range .PaymentFilters}}`,
@@ -1686,16 +1765,16 @@ func TestMerchantDashboardPanelsUseSharedHeaders(t *testing.T) {
 		t.Fatal("merchant dashboard panels must use the shared section header/action classes")
 	}
 	for _, title := range []string{
-		"Biriken varlıklar",
+		`{{template "panel-icon" "wallet"}}Varlık bakiyeleri`,
 		"Hazine",
-		"Ağ kasaları",
+		`{{template "panel-icon" "bank"}}Ağ kasaları`,
 		"Kullanıcılar ve cüzdanlar",
-		"İşlemi yeniden işle",
+		"Transferi yeniden işle",
 		"Aktivite",
 		"İşlemler",
 		"Entegrasyonlar",
 		"Çekim talepleri",
-		"Ağ görünürlüğü",
+		"Ağ Ayarları",
 	} {
 		if !strings.Contains(html, "<h2>"+title+"</h2>") {
 			t.Fatalf("merchant dashboard missing panel title %q", title)
@@ -1723,7 +1802,7 @@ func TestMerchantDashboardOverviewMoneyStateEvidenceContract(t *testing.T) {
 		`{{template "dealer/partials/tree_header" .}}`,
 		`class="tree-branch"`,
 		`class="merchant-nav-sections"`,
-		`class="merchant-nav-group merchant-nav-group-utility"`,
+		`href="{{.SecurityPanelURL}}"`,
 		`class="merchant-dashboard-header"`,
 		`class="merchant-overview-links"`,
 		`href="{{.ActivityDepositsURL}}"`,
@@ -1734,7 +1813,7 @@ func TestMerchantDashboardOverviewMoneyStateEvidenceContract(t *testing.T) {
 		`{{.PaymentCount}}`,
 		`{{.WalletCount}}`,
 		`{{.DomainCount}}`,
-		"Ledger bakiyesi yok. Domain kurup test checkout veya static deposit oluşturduğunda ledger evidence burada görünür.",
+		"İlk transferiniz kesinleştiğinde varlık bakiyeniz burada görünecek.",
 		`merchant-activity-mono merchant-transaction-hash-link`,
 		`class="merchant-wallet-address"`,
 		`data-copy-value="{{.Hash}}"`,
@@ -1997,13 +2076,13 @@ func TestAdminReconciliationSurfaceContract(t *testing.T) {
 	for _, token := range []string{
 		`href="{{.AdminReconciliationURL}}"`,
 		`{{if eq .AdminPanel "reconciliation"}}`,
-		"Reconciliation jobs",
+		"Mutabakat kayıtları",
 		"Chain: {{.ChainEvidence}}",
 		"Ledger: {{.LedgerEvidence}}",
 		"Lifecycle: {{.LifecycleEvidence}}",
 		"Webhook: {{.WebhookEvidence}}",
 		"Broadcast: {{.BroadcastEvidence}}",
-		"Bu filtre için reconciliation job yok.",
+		"Bu filtreye uyan mutabakat kaydı yok.",
 	} {
 		if !strings.Contains(template, token) {
 			t.Fatalf("admin reconciliation template missing %q", token)
@@ -2197,13 +2276,13 @@ func TestAdminDashboardPaginatesStandaloneAdminLists(t *testing.T) {
 	}
 	template := string(templateBytes)
 	for _, required := range []string{
-		`{{.AdminPagination.Total}} session`,
+		`{{.AdminPagination.From}}–{{.AdminPagination.To}} / {{.AdminPagination.Total}} ödeme`,
 		`data-admin-table-search="admin-payments-table"`,
 		`data-admin-table-count="admin-payments-table"`,
 		`id="admin-payments-table" data-admin-table`,
 		`admin-payment-detail-row`,
 		`data-sort-value="{{.AmountSort}}"`,
-		`{{.AdminPagination.Total}} asset`,
+		`{{.AdminPagination.Total}} varlık`,
 		`data-admin-table-count="admin-vault-table"`,
 		`action="/admin/security/outbound-whitelist"`,
 		`data-admin-table-search="admin-activity-table"`,
@@ -2420,7 +2499,7 @@ func TestAdminRecoverPanelUsesChainFirstPositiveBalancePagination(t *testing.T) 
 		`function recoverableRawForBalance(balance)`,
 		`function smallerPositiveIntegerString(left, right)`,
 		`maxButton.setAttribute('data-max-raw', balance.lockedRaw)`,
-		`Locked bakiye transfer edilebilir`,
+		`Kilitli bakiye aktarılabilir`,
 		`subtractIntegerStrings(grossMaxRaw, feeRaw)`,
 		`payload.explorer_url`,
 	} {
@@ -2935,8 +3014,8 @@ func TestMerchantX402ToggleIsSelectableForFixedLinksAndExplainsDonationState(t *
 		`id="product_x402_enabled" name="x402_enabled" value="true" type="checkbox" aria-describedby="product_x402_help"`,
 		`id="product_edit_x402_enabled" name="x402_enabled" value="true" type="checkbox" aria-describedby="product_edit_x402_help"`,
 		`data-x402-help`,
-		`data-fixed-copy="Network ve asset checkout'ta seçilir; alıcı adresi ve tutar session'dan otomatik alınır."`,
-		`data-donation-copy="x402 yalnızca sabit tutarlı payment link'lerde kullanılabilir."`,
+		`data-fixed-copy="Müşteri ağı ve varlığı seçer. Ödeme ekranı adresi ve tutarı otomatik doldurur."`,
+		`data-donation-copy="x402 yalnızca sabit tutarlı ödeme linklerinde kullanılabilir."`,
 	} {
 		if !strings.Contains(html, token) {
 			t.Fatalf("merchant x402 toggle missing accessibility token %q", token)
@@ -2985,10 +3064,13 @@ func TestMerchantRescanFormShowsSubmitFeedback(t *testing.T) {
 		`data-rescan-submit`,
 		`data-rescan-feedback`,
 		`data-rescan-elapsed`,
-		`data-rich-select="chain"`,
+		`data-network-picker`,
+		`name="chain"`,
+		`name="tx_hash"`,
 		`{{range .RescanChains}}`,
-		`data-logo-url="{{.LogoURL}}"`,
-		`İstek gönderildi; blockchain RPC yanıtı bekleniyor.`,
+		`data-network="{{.Name}}"`,
+		`<img src="{{.LogoURL}}"`,
+		`Ağdan yanıt bekleniyor…`,
 	} {
 		if !strings.Contains(html, token) {
 			t.Fatalf("merchant rescan form missing feedback token %q", token)
@@ -3005,8 +3087,8 @@ func TestMerchantRescanFormShowsSubmitFeedback(t *testing.T) {
 		"renderRichAvatar",
 		"data-logo-url",
 		"form.setAttribute('aria-busy', 'true')",
-		"submit.textContent = 'İşleniyor...'",
-		"RPC yanıtı bekleniyor; işlem devam ediyor.",
+		"submit.textContent = 'İşleniyor…'",
+		"Ağ yanıtı gecikti. Kontrol sürüyor…",
 	} {
 		if !strings.Contains(js, token) {
 			t.Fatalf("dashboard.js missing rescan feedback token %q", token)
@@ -3027,8 +3109,8 @@ func TestMerchantRescanFormShowsSubmitFeedback(t *testing.T) {
 
 func TestDealerRescanChainOptionsIncludeLogos(t *testing.T) {
 	options := dealerRescanChainOptions()
-	if len(options) == 0 {
-		t.Fatal("dealerRescanChainOptions returned no chains")
+	if len(options) != len(constants.AllChainIDs()) {
+		t.Fatal("dealerRescanChainOptions should cover every supported chain")
 	}
 	for _, option := range options {
 		if option.Name == "" || option.Label == "" || option.ChainID == "" {
@@ -3225,8 +3307,8 @@ func TestAdminTestsCreatePaymentDonationLinksAndSessionDeposits(t *testing.T) {
 		`name="return_to" value="checkout"`,
 		`name="test_outcome" value="success"`,
 		`name="test_outcome" value="fail"`,
-		`Sanal bakiye + success`,
-		`Fail göster`,
+		`Test bakiyesi ekle`,
+		`Başarısız işaretle`,
 	} {
 		if !strings.Contains(template, token) {
 			t.Fatalf("admin test template missing token %q", token)
@@ -3327,8 +3409,8 @@ func TestAdminSweepUsesJobQueueInsteadOfManualRecoverTransfer(t *testing.T) {
 	html := string(dashboard)
 	for _, token := range []string{
 		`<form method="post" action="{{.AdminSweepURL}}"`,
-		"Finalized depositleri wallet bazlı task kuyruğuna",
-		"Sweep task queue",
+		"Kesinleşen transferler kaynak cüzdana göre sıraya alınır.",
+		"Aktarım görevleri",
 		"{{.AdminSweepEligibleCount}}",
 		"{{range .AdminSweepJobs}}",
 		"admin-sweep-jobs-table",
@@ -3461,8 +3543,8 @@ func (c *adminLiveBalanceTestChain) SweepTo(context.Context, blockchain.WalletDe
 func (c *adminLiveBalanceTestChain) SweepERC20To(context.Context, blockchain.WalletDetails, string, string) (*blockchain.TransactionResult, error) {
 	return nil, nil
 }
-func (c *adminLiveBalanceTestChain) PrefundGas(context.Context, blockchain.WalletDetails, string) (bool, error) {
-	return false, nil
+func (c *adminLiveBalanceTestChain) PrefundGas(context.Context, blockchain.WalletDetails, string) (*blockchain.TransactionResult, error) {
+	return nil, nil
 }
 func (c *adminLiveBalanceTestChain) ValidateAddress(string) bool { return true }
 func (c *adminLiveBalanceTestChain) AddWorker(blockchain.Worker) error {

@@ -32,6 +32,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -115,6 +116,7 @@ type DealerDeps struct {
 	WorkerLeaseRepo             *repositories.WorkerLeaseRepo
 	ActivityLogRepo             *repositories.ActivityLogRepo
 	OutboundPolicyRepo          *repositories.OutboundPolicyRepo
+	PlatformFeeRepo             *repositories.PlatformFeeRepo
 	AdminRepo                   *repositories.AdminRepo
 	ChainStateRepo              *repositories.ChainStateRepo
 	ProviderHealthRepo          *repositories.ProviderHealthRepo
@@ -125,6 +127,7 @@ type DealerDeps struct {
 	TxRescanService             func() *txrescan.Service
 	Notifier                    WebhookNotifier
 	PaymentHub                  *realtime.PaymentHub
+	CancelCheckoutWatch         func(models.PaymentSession)
 	PriceOracle                 pricing.PriceOracle
 }
 
@@ -170,6 +173,8 @@ type DealerPageData struct {
 	ProductsPanelURL      string
 	ProductsLinksURL      string
 	SettingsPanelURL      string
+	SecurityPanelURL      string
+	Security              MerchantSecurityView
 	Domains               []DealerDomainView
 	Wallets               []DealerWalletView
 	WithdrawalWallets     []DealerWalletView
@@ -183,6 +188,7 @@ type DealerPageData struct {
 	WithdrawalFilters     []DealerWithdrawalFilterView
 	Overview              *DealerOverviewView
 	WithdrawalPage        DealerPaginationView
+	WithdrawalHistory     bool
 	Products              []DealerProductView
 	PaymentAssets         []DealerAssetOption
 	Payments              []DealerPaymentView
@@ -255,16 +261,19 @@ type DealerPageData struct {
 	AdminTestDepositURL    string
 	WithdrawalCount        int
 
-	WalletSearch         string
-	PaymentStatusFilter  string
-	ProductsTab          string
-	ActivityTab          string
-	PaymentFilters       []paymentFilterView
-	PaymentProductName   string
-	CanceledPaymentCount int64
-	HideTestnets         bool
-	HiddenChains         string
-	RescanChains         []DealerRescanChainOption
+	WalletSearch          string
+	PaymentStatusFilter   string
+	ProductsTab           string
+	ActivityTab           string
+	PaymentFilters        []paymentFilterView
+	PaymentProductName    string
+	PaymentProductID      string
+	PaymentSearch         string
+	PaymentClearSearchURL string
+	CanceledPaymentCount  int64
+	HideTestnets          bool
+	HiddenChains          string
+	RescanChains          []DealerRescanChainOption
 
 	AdminPagination                 DealerPaginationView
 	AdminMerchantFilter             string
@@ -529,7 +538,8 @@ type DealerPaymentView struct {
 	TxHash             string
 	TxHashShort        string
 	CreatedAt          string
-	CreatedShort       string
+	CreatedDate        string
+	CreatedClock       string
 	CreatedSort        string
 	SearchText         string
 }
@@ -592,9 +602,33 @@ type DealerPaginationView struct {
 }
 
 type DealerAddressView struct {
-	Chain       string
-	Address     string
-	ExplorerURL string
+	ChainLogoURL string
+	Chain        string
+	Network      string
+	Testnet      bool
+	Address      string
+	ExplorerURL  string
+}
+
+type DealerWalletAddressGroup struct {
+	Address  string
+	Networks []DealerAddressView
+}
+
+// Preserve network order and compare addresses exactly. Some chains use case-sensitive encodings.
+func (wallet DealerWalletView) AddressGroups() []DealerWalletAddressGroup {
+	var groups []DealerWalletAddressGroup
+	indices := make(map[string]int, len(wallet.Addresses))
+	for _, network := range wallet.Addresses {
+		index, found := indices[network.Address]
+		if !found {
+			index = len(groups)
+			indices[network.Address] = index
+			groups = append(groups, DealerWalletAddressGroup{Address: network.Address})
+		}
+		groups[index].Networks = append(groups[index].Networks, network)
+	}
+	return groups
 }
 
 type DealerWithdrawalFilterView struct {
@@ -812,6 +846,7 @@ type DealerRecoverChainOption struct {
 type DealerWithdrawalAssetView struct {
 	Value            string
 	AssetKey         string
+	LogoURL          string
 	Label            string
 	Chain            string
 	ChainLabel       string
@@ -884,6 +919,9 @@ type DealerVaultAssetView struct {
 	SweepRaw          string
 	SweepDisplay      string
 	SweepSort         string
+	FeesRaw           string
+	FeesDisplay       string
+	FeesSort          string
 	LockedRaw         string
 	LockedDisplay     string
 	LockedSort        string
@@ -915,6 +953,9 @@ type DealerVaultBalanceView struct {
 	SweepRaw          string
 	SweepDisplay      string
 	SweepSort         string
+	FeesRaw           string
+	FeesDisplay       string
+	FeesSort          string
 	LockedRaw         string
 	LockedDisplay     string
 	LockedSort        string
@@ -1105,13 +1146,13 @@ func HandleDealerLogin() fiber.Handler {
 
 // HandleDealerLoginSubmit authenticates a merchant with email and password.
 // @Summary Merchant email login
-// @Description Authenticates a merchant with email and password, sets a merchant portal session cookie, and redirects to onboarding.
+// @Description Authenticates a merchant with email and password and requests a second factor when enabled.
 // @Tags Merchant Portal
 // @Accept x-www-form-urlencoded
 // @Produce html
 // @Param email formData string true "Merchant email"
 // @Param password formData string true "Password"
-// @Success 302 {string} string "Redirect to merchant onboarding"
+// @Success 303 {string} string "Redirect to second-factor verification or the merchant dashboard"
 // @Failure 400 {string} string "HTML login page with validation error"
 // @Failure 401 {string} string "HTML login page with authentication error"
 // @Router /merchant/login [post]
@@ -1140,9 +1181,7 @@ func HandleDealerLoginSubmit(service *services.MerchantService, activityRepo *re
 			return c.Status(fiber.StatusUnauthorized).Render("dealer/login", data, "dealer/layout")
 		}
 
-		logDealerActivity(c, activityRepo, &merchant.ID, "dealer", merchant.Email, "dealer.login", "success", "merchant", merchant.ID.String(), "Üye işyeri e-posta ile giriş yaptı.")
-		setDealerSessionCookie(c, merchant.ID.String())
-		return c.Redirect().To("/merchant/dashboard")
+		return continueMerchantLogin(c, merchant, DealerDeps{ActivityLogRepo: activityRepo}, merchantPasswordLogin)
 	}
 }
 
@@ -1212,12 +1251,12 @@ func HandleDealerRegisterSubmit(deps DealerDeps) fiber.Handler {
 
 		if err := provisionMerchantReserve(c.Context(), merchant.ID, deps); err != nil {
 			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "dealer.reserve_provision", "failed", "merchant", merchant.ID.String(), "Rezerv cüzdanı hazırlanamadı.")
-			setDealerSessionCookie(c, merchant.ID.String())
+			setMerchantSession(c, merchant, merchantPasswordLogin)
 			return redirectWithError(c, "/merchant/dashboard", "Hesap oluşturuldu ancak reserve cüzdanı hazırlanamadı. Lütfen tekrar deneyin.")
 		}
 
 		logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "dealer.register", "success", "merchant", merchant.ID.String(), "Üye işyeri hesabı self servis kayıt ile oluşturuldu.")
-		setDealerSessionCookie(c, merchant.ID.String())
+		setMerchantSession(c, merchant, merchantPasswordLogin)
 		return redirectWithSuccess(c, "/merchant/dashboard", "Üye işyeri hesabı oluşturuldu.")
 	}
 }
@@ -1276,11 +1315,18 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 				data.Error = "Alan adları yüklenemedi."
 				return c.Status(fiber.StatusInternalServerError).Render("dealer/dashboard", data, "dealer/layout")
 			}
+			// The internal reserve backs withdrawals. It is not a merchant integration.
+			if activePanel != "withdrawals" {
+				domains = slices.DeleteFunc(domains, func(domain models.Domain) bool {
+					return strings.TrimSpace(domain.DomainURL) == "_reserve_"
+				})
+			}
 		}
 		var withdrawals []models.WithdrawalRequest
 		var withdrawalCounts map[string]int64
 		var withdrawalPagination DealerPaginationView
 		withdrawalFilter := merchantWithdrawalFilterFor(c.Query("status"))
+		showWithdrawalHistory := c.Query("status") != "" || c.Query("page") != ""
 		if !isOverview && deps.WithdrawalRepo != nil {
 			// The navigation badge is visible on every panel. The overview
 			// already fetches this count as part of its summary.
@@ -1289,6 +1335,9 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 		if activePanel == "withdrawals" {
 			if err == nil {
 				limit := merchantDashboardPageLimit(c)
+				if !showWithdrawalHistory {
+					limit = 5
+				}
 				total := withdrawalFilter.count(withdrawalCounts)
 				page := min(max(1, parseQueryInt(c.Query("page"), 1)), max(1, totalPagesFor(total, limit)))
 				withdrawalPagination = dealerPaginationView(page, limit, total, withdrawalFilter.url())
@@ -1343,7 +1392,7 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 		}
 		showPayments := activePanel == "activity" && activityTab == "payments"
 		showLinks := activePanel == "products" && productsTab == "links"
-		var paymentStatus, paymentProductName string
+		var paymentStatus, paymentProductName, paymentSearch string
 		var paymentProductID uuid.UUID
 		paymentBase := merchantDashboardActivityPaymentsURL
 		paymentPage, paymentLimit := 1, 1
@@ -1353,6 +1402,8 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 			paymentLimit = merchantDashboardPageLimit(c)
 			if showLinks {
 				paymentBase = merchantDashboardLinksURL
+			} else {
+				paymentSearch = strings.TrimSpace(c.Query("q"))
 			}
 		} else if isOverview {
 			paymentLimit = merchantOverviewRecentPayments
@@ -1369,10 +1420,14 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 			paymentProductID = productID
 			paymentProductName = emptyDefault(strings.TrimSpace(product.Name), productID.String())
 		}
+		search := repositories.MerchantPaymentSearch{ProductID: paymentProductID, Query: paymentSearch, CountryCodes: paymentSearchCountries(paymentSearch)}
 		var payments []models.PaymentSession
 		var paymentTotal int64
 		if needsPayments && deps.PaymentRepo != nil {
 			list := func(page int) ([]models.PaymentSession, int64, error) {
+				if paymentSearch != "" {
+					return deps.PaymentRepo.SearchMerchantPaymentPage(c.Context(), merchant.ID, search, paymentStatus, page, paymentLimit)
+				}
 				if paymentProductID != uuid.Nil {
 					return deps.PaymentRepo.ListByMerchantProductPage(c.Context(), merchant.ID, paymentProductID, paymentStatus, page, paymentLimit)
 				}
@@ -1489,6 +1544,7 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 			data.Withdrawals = merchantWithdrawalViews(withdrawals, deps.Blockchains)
 			data.WithdrawalFilters = merchantWithdrawalFilterViews(withdrawalCounts, withdrawalFilter.key)
 			data.WithdrawalPage = withdrawalPagination
+			data.WithdrawalHistory = showWithdrawalHistory
 			data.WithdrawalWallets, err = dealerWithdrawalWalletViews(c.Context(), deps, merchant, reserveWallets, domains)
 			if err != nil {
 				data.Error = "Çekim bakiyeleri yüklenemedi."
@@ -1503,7 +1559,7 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 			data.Balances = dealerAllBalanceViews(deps.AssetRegistry, data.Balances)
 			data.ChainVaults = dealerChainVaultViews(data.Balances)
 		}
-		if activePanel == "settings" {
+		if activePanel == "settings" || activePanel == "withdrawals" {
 			data.SettingsVisibleChains, data.SettingsHiddenChains = dealerSettingsNetworkViews(merchant.HideTestnets, merchant.HiddenChains)
 		}
 		if loadsTransactionRows {
@@ -1520,7 +1576,7 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 			usersBaseURL += "?q=" + walletSearch
 		}
 		data.WalletPage = dealerPaginationView(walletPage, walletPageSize, walletTotal, usersBaseURL)
-		data.PaymentPage = dealerPaginationView(paymentPage, paymentLimit, paymentTotal, paymentHistoryURL(paymentBase, paymentStatus, paymentProductID))
+		data.PaymentPage = dealerPaginationView(paymentPage, paymentLimit, paymentTotal, merchantPaymentURL(paymentBase, paymentStatus, paymentProductID, paymentSearch))
 		data.TransactionPage = dealerPaginationView(depositPage, depositLimit, depositTotal, transactionPaginationBase)
 		data.AuditPage = dealerPaginationView(auditPage, auditLimit, auditTotal, merchantDashboardActivityAuditURL)
 		data.ActivityPaymentPage = data.PaymentPage
@@ -1533,6 +1589,11 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 		data.WithdrawalCount = int(withdrawalCounts[models.WithdrawalStatusPending])
 		data.PaymentStatusFilter = paymentStatus
 		data.PaymentProductName = paymentProductName
+		if paymentProductID != uuid.Nil {
+			data.PaymentProductID = paymentProductID.String()
+		}
+		data.PaymentSearch = paymentSearch
+		data.PaymentClearSearchURL = paymentHistoryURL(paymentBase, paymentStatus, paymentProductID)
 		data.ProductsTab = productsTab
 		data.ActivityTab = activityTab
 		data.DepositCount = int(depositTotal)
@@ -1546,13 +1607,15 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 				}
 				data.CanceledPaymentCount = stats[models.PaymentStatusCanceled]
 			}
-			if paymentProductID != uuid.Nil {
+			if paymentSearch != "" {
+				stats, statsErr = deps.PaymentRepo.SearchMerchantPaymentStats(c.Context(), merchant.ID, search)
+			} else if paymentProductID != uuid.Nil {
 				stats, statsErr = deps.PaymentRepo.StatsByMerchantProduct(c.Context(), merchant.ID, paymentProductID)
 			}
 			if statsErr != nil {
 				log.Printf("merchant dashboard payment stats merchant_id=%s error=%v", merchant.ID, statsErr)
 			}
-			data.PaymentFilters = paymentHistoryFilters(paymentBase, paymentStatus, paymentProductID, stats)
+			data.PaymentFilters = paymentHistoryFilters(paymentBase, paymentStatus, paymentProductID, paymentSearch, stats)
 		}
 		data.HideTestnets = merchant.HideTestnets
 		data.HiddenChains = merchant.HiddenChains
@@ -1564,12 +1627,6 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 			data.WithdrawalAssets = dealerWithdrawalAssetViews(data.Balances, deps.AssetRegistry)
 		}
 		if isOverview {
-			// The system reserve domain is provisioned for every merchant, not added by them.
-			for _, domain := range domains {
-				if strings.TrimSpace(domain.DomainURL) == "_reserve_" {
-					data.DomainCount--
-				}
-			}
 			overview, err := loadMerchantOverview(c.Context(), deps, merchant.ID, time.Now())
 			if err != nil {
 				log.Printf("merchant overview merchant_id=%s error=%v", merchant.ID, err)
@@ -1842,7 +1899,7 @@ func parseDealerProductForm(c fiber.Ctx, deps DealerDeps, merchant *models.Merch
 	}
 	if models.IsDonationLinkType(form.linkType) {
 		if form.x402Enabled {
-			return form, errors.New("x402 yalnızca sabit tutarlı payment link'lerde kullanılabilir.")
+			return form, errors.New("x402 yalnızca sabit tutarlı ödeme linklerinde kullanılabilir.")
 		}
 		form.amount = "0"
 		form.currency = ""
@@ -2165,6 +2222,23 @@ func dealerWithdrawalDomain(ctx context.Context, deps DealerDeps, wallet *models
 	return domain.ID, nil
 }
 
+// Check the address without reserving funds or creating an approval request.
+// The actual submission repeats this validation using the selected asset.
+func HandleDealerWithdrawalAddress(deps DealerDeps) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		if _, ok := requireDealerMerchant(c, deps.MerchantService); !ok {
+			return c.SendStatus(fiber.StatusUnauthorized)
+		}
+		selected, err := parseAdminAssetSelection(deps.AssetRegistry, strings.TrimSpace(c.FormValue("asset")))
+		if err != nil {
+			return c.SendStatus(fiber.StatusBadRequest)
+		}
+		address := strings.TrimSpace(c.FormValue("to_address"))
+		valid := len(address) <= 128 && validWithdrawalDestination(constants.ChainName(selected.GetChainID()), address)
+		return c.JSON(fiber.Map{"valid": valid})
+	}
+}
+
 func HandleDealerWithdrawalCreate(deps DealerDeps) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		merchant, ok := requireDealerMerchant(c, deps.MerchantService)
@@ -2279,6 +2353,9 @@ func HandleDealerWithdrawalCreate(deps DealerDeps) fiber.Handler {
 		}
 		if err := deps.WithdrawalRepo.CreateWithHold(c.Context(), request, deps.LedgerRepo, withdrawalVelocityGuard(deps.OutboundPolicyRepo != nil, false)); err != nil {
 			message := transferErrorMessage(err, "Çekim talebi oluşturulamadı.")
+			if errors.Is(err, repositories.ErrInsufficientAvailableBalance) {
+				message = "Kullanılabilir bakiye, tutar ile komisyonun toplamını karşılamıyor."
+			}
 			logDealerActivity(c, deps.ActivityLogRepo, &merchant.ID, "dealer", merchant.Email, "withdrawal.create", "failed", "withdrawal", walletIDRaw, message)
 			return redirectWithError(c, "/merchant/dashboard/withdrawals", message)
 		}
@@ -2316,6 +2393,7 @@ func HandleDealerLogout(service *services.MerchantService, activityRepo *reposit
 			logDealerActivity(c, activityRepo, &merchant.ID, "dealer", merchant.Email, "dealer.logout", "success", "merchant", merchant.ID.String(), "Üye işyeri oturumu kapattı.")
 		}
 		clearDealerSessionCookie(c)
+		clearMerchantPendingTOTP(c)
 		return redirectWithSuccess(c, "/merchant/login", "Oturum kapatıldı.")
 	}
 }
@@ -2581,6 +2659,9 @@ func HandleDealerSettingsUpdate(deps DealerDeps) fiber.Handler {
 // provisionMerchantReserve creates the system reserve domain + HD-index-0 wallet for a merchant.
 // Called at registration and first OIDC login. Idempotent.
 func provisionMerchantReserve(ctx context.Context, merchantID uuid.UUID, deps DealerDeps) error {
+	if deps.DomainService == nil || deps.WalletRepo == nil {
+		return errors.New("reserve wallet services are not ready")
+	}
 	domain, err := deps.DomainService.CreateReserve(ctx, merchantID)
 	if err != nil {
 		return fmt.Errorf("reserve domain: %w", err)
@@ -4654,7 +4735,7 @@ func handleAdminTestPaymentFailure(c fiber.Ctx, deps DealerDeps, adminEmail stri
 	if session == nil || session.ID == uuid.Nil || session.Status != models.PaymentStatusFailed {
 		return redirectWithError(c, "/admin/test-deposit", "Bu checkout fail testi için uygun değil.")
 	}
-	deps.PaymentHub.Broadcast(session.SessionToken, CheckoutUpdate(session))
+	deps.publishCheckoutUpdate(session)
 	deps.PaymentHub.NotifyMerchant(session.MerchantID)
 
 	var enqueueErrors []string
@@ -4985,6 +5066,9 @@ func startOIDCLogin(c fiber.Ctx, portal string) error {
 
 	oauthConfig, _, err := oidcOAuthConfig(ctx)
 	if err != nil {
+		if portal == oidcPortalSecurity {
+			return redirectWithError(c, merchantSecurityURL, oidcReauthUnavailable)
+		}
 		loginPath := "/merchant/login"
 		if portal == oidcPortalAdmin {
 			loginPath = "/admin/login"
@@ -4993,25 +5077,30 @@ func startOIDCLogin(c fiber.Ctx, portal string) error {
 	}
 	state := uuid.NewString()
 	nonce := uuid.NewString()
+	if portal == oidcPortalSecurity {
+		state = merchantReauthState(c, state, time.Now())
+	}
 	setOIDCCookie(c, oidcStateCookie, state)
 	setOIDCCookie(c, oidcNonceCookie, nonce)
 	setOIDCCookie(c, oidcPortalCookie, signedDealerSessionValue(portal))
 
 	options := []oauth2.AuthCodeOption{oidc.Nonce(nonce)}
-	if prompt := strings.TrimSpace(os.Getenv("OIDC_PROMPT")); prompt != "" {
+	if portal == oidcPortalSecurity {
+		options = append(options, oauth2.SetAuthURLParam("prompt", "login"), oauth2.SetAuthURLParam("max_age", "0"))
+	} else if prompt := strings.TrimSpace(os.Getenv("OIDC_PROMPT")); prompt != "" {
 		options = append(options, oauth2.SetAuthURLParam("prompt", prompt))
 	}
 	return c.Redirect().To(oauthConfig.AuthCodeURL(state, options...))
 }
 
-// HandleOIDCCallback completes the OIDC authorization-code flow and opens a merchant portal session.
+// HandleOIDCCallback completes the OIDC authorization-code flow.
 // @Summary Complete merchant OIDC login
-// @Description Exchanges the OIDC authorization code for tokens, fetches userinfo, and signs the merchant in.
+// @Description Exchanges the OIDC authorization code for tokens, checks the identity and requests a second factor when enabled.
 // @Tags Merchant Portal
 // @Produce html
 // @Param code query string true "Authorization code"
 // @Param state query string true "OIDC state"
-// @Success 302 {string} string "Redirect to merchant dashboard"
+// @Success 303 {string} string "Redirect to second-factor verification or the dashboard"
 // @Failure 400 {string} string "Redirect to merchant login with error"
 // @Router /auth/oidc/callback [get]
 func HandleOIDCCallback(service *services.MerchantService, activityRepo *repositories.ActivityLogRepo, deps ...DealerDeps) fiber.Handler {
@@ -5020,12 +5109,19 @@ func HandleOIDCCallback(service *services.MerchantService, activityRepo *reposit
 		loginPath := "/merchant/login"
 		actorKind := "dealer"
 		callbackEvent := "dealer.oidc_callback"
+		if portal == oidcPortalSecurity {
+			loginPath = merchantSecurityURL
+			callbackEvent = "dealer.oidc_reauth"
+		}
 		if portal == oidcPortalAdmin {
 			loginPath = "/admin/login"
 			actorKind = "admin"
 			callbackEvent = "admin.oidc_callback"
 		}
 		fail := func(email string, message string) error {
+			if portal == oidcPortalSecurity && message == oidcUnavailableMessage {
+				message = oidcReauthUnavailable
+			}
 			logDealerActivity(c, activityRepo, nil, actorKind, email, callbackEvent, "failed", "auth", "", message)
 			return redirectWithError(c, loginPath, message)
 		}
@@ -5042,6 +5138,10 @@ func HandleOIDCCallback(service *services.MerchantService, activityRepo *reposit
 		}
 		if expectedNonce == "" {
 			return fail("", "OIDC nonce doğrulaması başarısız.")
+		}
+		// A setup callback must never fall back to normal sign-in or registration.
+		if strings.HasPrefix(state, merchantReauthPrefix) != (portal == oidcPortalSecurity) {
+			return fail("", "Kurulum oturumu doğrulanamadı. Lütfen tekrar deneyin.")
 		}
 
 		ctx, cancel := context.WithTimeout(c.Context(), 20*time.Second)
@@ -5089,6 +5189,9 @@ func HandleOIDCCallback(service *services.MerchantService, activityRepo *reposit
 		if email == "" {
 			return fail("", "OIDC email bilgisi dönmedi.")
 		}
+		if portal == oidcPortalSecurity {
+			return completeMerchantReauth(c, service, activityRepo, state, idToken, email)
+		}
 
 		if portal == oidcPortalAdmin {
 			if len(deps) == 0 || deps[0].AdminRepo == nil {
@@ -5114,16 +5217,12 @@ func HandleOIDCCallback(service *services.MerchantService, activityRepo *reposit
 			logDealerActivity(c, activityRepo, nil, "dealer", email, "dealer.oidc_callback", "failed", "auth", "", "Üye işyeri hesabı açılamadı.")
 			return redirectWithError(c, "/merchant/login", "Üye işyeri hesabı açılamadı.")
 		}
+		var loginDeps DealerDeps
 		if len(deps) > 0 {
-			if err := provisionMerchantReserve(c.Context(), merchant.ID, deps[0]); err != nil {
-				logDealerActivity(c, activityRepo, &merchant.ID, "dealer", merchant.Email, "dealer.reserve_provision", "failed", "merchant", merchant.ID.String(), "Rezerv cüzdanı hazırlanamadı.")
-				setDealerSessionCookie(c, merchant.ID.String())
-				return redirectWithError(c, "/merchant/dashboard", "Giriş tamamlandı ancak reserve cüzdanı hazırlanamadı. Lütfen tekrar deneyin.")
-			}
+			loginDeps = deps[0]
 		}
-		logDealerActivity(c, activityRepo, &merchant.ID, "dealer", merchant.Email, "dealer.oidc_login", "success", "merchant", merchant.ID.String(), "Üye işyeri OIDC ile giriş yaptı.")
-		setDealerSessionCookie(c, merchant.ID.String())
-		return redirectWithSuccess(c, "/merchant/dashboard", "OIDC ile giriş yapıldı.")
+		loginDeps.ActivityLogRepo = activityRepo
+		return continueMerchantLogin(c, merchant, loginDeps, merchantOIDCLogin(idToken))
 	}
 }
 
@@ -5162,7 +5261,7 @@ func oidcPortalFromCookie(c fiber.Ctx) string {
 		return oidcPortalMerchant
 	}
 	switch portal {
-	case oidcPortalAdmin, oidcPortalMerchant:
+	case oidcPortalAdmin, oidcPortalMerchant, oidcPortalSecurity:
 		return portal
 	default:
 		return oidcPortalMerchant
@@ -5185,6 +5284,10 @@ func applyFlash(c fiber.Ctx, data *DealerPageData) {
 	}
 	data.Success = flashCookieValue(c.Cookies(flashSuccessCookie))
 	data.Error = flashCookieValue(c.Cookies(flashErrorCookie))
+	// Keep the failed provider out of this response only. A fresh visit can retry.
+	if data.Error == oidcUnavailableMessage {
+		data.OIDCLoginURL = ""
+	}
 	clearFlashCookie(c, flashSuccessCookie)
 	clearFlashCookie(c, flashErrorCookie)
 	clearFlashCookie(c, flashDebugCookie)
@@ -5302,6 +5405,9 @@ func oidcUserFromToken(ctx context.Context, provider *oidc.Provider, token *oaut
 	if provider != nil && token != nil && token.AccessToken != "" {
 		userInfo, err := provider.UserInfo(ctx, oauth2.StaticTokenSource(token))
 		if err == nil {
+			if idToken != nil && userInfo.Subject != idToken.Subject {
+				return nil, errors.New("OIDC userinfo kimliği eşleşmedi")
+			}
 			if claims.Sub == "" {
 				claims.Sub = userInfo.Subject
 			}
@@ -5495,31 +5601,6 @@ func findOrCreateOIDCMerchant(c fiber.Ctx, service *services.MerchantService, us
 		return merchant, nil
 	}
 	return service.FindByEmail(params)
-}
-
-func setDealerSessionCookie(c fiber.Ctx, merchantID string) {
-	c.Cookie(&fiber.Cookie{
-		Name:     dealerSessionCookie,
-		Value:    signedDealerSessionValue(merchantID),
-		Path:     "/",
-		HTTPOnly: true,
-		SameSite: "Lax",
-		MaxAge:   int((12 * time.Hour).Seconds()),
-		Expires:  time.Now().Add(12 * time.Hour),
-		Secure:   strings.EqualFold(c.Protocol(), "https") || strings.EqualFold(c.Get("X-Forwarded-Proto"), "https"),
-	})
-}
-
-func clearDealerSessionCookie(c fiber.Ctx) {
-	c.Cookie(&fiber.Cookie{
-		Name:     dealerSessionCookie,
-		Value:    "",
-		Path:     "/",
-		HTTPOnly: true,
-		SameSite: "Lax",
-		MaxAge:   -1,
-		Expires:  time.Now().Add(-time.Hour),
-	})
 }
 
 func setAdminSessionCookie(c fiber.Ctx, email string, rememberMe bool) {
@@ -5742,36 +5823,6 @@ func parseAdminTempSessionPayload(value string) (uuid.UUID, bool, error) {
 	return id, payload.RememberMe, nil
 }
 
-func requireDealerSession(c fiber.Ctx) (string, bool) {
-	merchantID, err := verifyDealerSessionValue(c.Cookies(dealerSessionCookie))
-	if err != nil || strings.TrimSpace(merchantID) == "" {
-		return "", false
-	}
-	return merchantID, true
-}
-
-func requireDealerMerchant(c fiber.Ctx, service *services.MerchantService) (*models.Merchant, bool) {
-	merchantID, err := verifyDealerSessionValue(c.Cookies(dealerSessionCookie))
-	if err != nil {
-		clearDealerSessionCookie(c)
-		return nil, false
-	}
-	id, err := uuid.Parse(merchantID)
-	if err != nil {
-		clearDealerSessionCookie(c)
-		return nil, false
-	}
-	merchant, err := service.FindByID(types.MerchantParams{
-		Context: c.Context(),
-		ID:      &id,
-	})
-	if err != nil {
-		clearDealerSessionCookie(c)
-		return nil, false
-	}
-	return merchant, true
-}
-
 func redirectDealerLogin(c fiber.Ctx) error {
 	return redirectWithError(c, "/merchant/login", "Devam etmek için giriş yapmalısın.")
 }
@@ -5823,6 +5874,7 @@ func dealerPageData(title string, active string) DealerPageData {
 		ProductsPanelURL:    merchantDashboardProductsURL,
 		ProductsLinksURL:    merchantDashboardLinksURL,
 		SettingsPanelURL:    "/merchant/dashboard/settings",
+		SecurityPanelURL:    merchantSecurityURL,
 		DomainsURL:          "/merchant/domains",
 		LogoutURL:           "/merchant/logout",
 		ActivePanel:         "overview",
@@ -7555,6 +7607,14 @@ func deliverAdminTransactionWebhook(ctx context.Context, deps DealerDeps, domain
 	return err
 }
 
+func (deps DealerDeps) publishCheckoutUpdate(session *models.PaymentSession) {
+	event := CheckoutUpdate(session)
+	if event.Terminal && deps.CancelCheckoutWatch != nil {
+		deps.CancelCheckoutWatch(*session)
+	}
+	deps.PaymentHub.Broadcast(session.SessionToken, event)
+}
+
 func deliverAdminPaymentWebhookIfMatched(ctx context.Context, deps DealerDeps, txModel models.Transaction) (bool, error) {
 	if deps.PaymentRepo == nil {
 		return false, nil
@@ -7565,7 +7625,7 @@ func deliverAdminPaymentWebhookIfMatched(ctx context.Context, deps DealerDeps, t
 	}
 	session := matchResult.Session
 	if matchResult.Changed {
-		deps.PaymentHub.Broadcast(session.SessionToken, CheckoutUpdate(session))
+		deps.publishCheckoutUpdate(session)
 	}
 	if deps.WebhookDeliveryRepo == nil {
 		return false, nil
@@ -8039,19 +8099,19 @@ func dealerDomainViewsWithDeliveries(domains []models.Domain, latest map[uuid.UU
 		if scopes == "" {
 			scopes = models.DefaultDomainAPIScopesCSV()
 		}
-		secretStatus := "Secret active; raw value is not displayed after creation."
-		rotatedAt := "Never rotated"
+		secretStatus := "Gizli anahtar etkin. Oluşturulduktan sonra tekrar gösterilmez."
+		rotatedAt := "Henüz yenilenmedi"
 		if domain.APISecretLastRotatedAt != nil {
 			rotatedAt = formatPanelTime(*domain.APISecretLastRotatedAt)
-			secretStatus = "Rotated; previous secret revoked immediately."
+			secretStatus = "Gizli anahtar yenilendi. Önceki anahtar geçersiz."
 		}
 		webhookStatus := "no_delivery"
-		webhookEvent := "Test webhook veya ilk para olayı bekleniyor"
+		webhookEvent := "İlk bildirim bekleniyor"
 		webhookAt := "Henüz yok"
 		var webhookAttempts uint
 		if deliveryEvidenceUnavailable {
 			webhookStatus = "evidence_unavailable"
-			webhookEvent = "Delivery evidence okunamadı"
+			webhookEvent = "Teslimat bilgileri alınamadı"
 		} else if latest != nil {
 			if row, ok := latest[domain.ID]; ok {
 				webhookStatus = emptyDefault(row.Status, "unknown")
@@ -8067,7 +8127,7 @@ func dealerDomainViewsWithDeliveries(domains []models.Domain, latest map[uuid.UU
 			WebhookURL:          domain.WebhookURL,
 			NATSURL:             domain.NATSURL,
 			NATSSubject:         domain.EffectiveNATSSubject(),
-			WebhookSigningMode:  "HMAC-SHA256 over timestamp + raw_body",
+			WebhookSigningMode:  notificationSigningMode(domain),
 			WebhookCatalogURL:   "/docs/money-event-catalog.md",
 			WebhookDocsURL:      "/docs/integration-guide.md#webhooks",
 			WebhookLastStatus:   webhookStatus,
@@ -8085,18 +8145,15 @@ func dealerDomainViewsWithDeliveries(domains []models.Domain, latest map[uuid.UU
 			HDAccountID:         domain.HDAccountID,
 			CreatedAt:           formatPanelTime(domain.CreatedAt),
 		})
-		if domain.UsesNATS() {
-			views[len(views)-1].WebhookSigningMode = notificationSigningMode(domain)
-		}
 	}
 	return views
 }
 
 func notificationSigningMode(domain models.Domain) string {
 	if domain.UsesNATS() {
-		return "NATS JSON publish"
+		return "NATS üzerinden JSON"
 	}
-	return "HMAC-SHA256 over timestamp + raw_body"
+	return "HMAC-SHA256 (timestamp + raw_body)"
 }
 
 func dealerLatestWebhookDeliveries(ctx context.Context, deps DealerDeps, merchantID uuid.UUID, domains []models.Domain) (map[uuid.UUID]models.WebhookDelivery, error) {
@@ -8278,6 +8335,8 @@ func dealerPaymentViews(c fiber.Ctx, payments []models.PaymentSession) []DealerP
 			checkoutURL,
 			invoiceURL,
 		}, " ")
+		created := payment.CreatedAt.UTC()
+		months := [...]string{"Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"}
 		views = append(views, DealerPaymentView{
 			checkoutOriginView: origin,
 			ID:                 payment.ID.String(),
@@ -8308,7 +8367,8 @@ func dealerPaymentViews(c fiber.Ctx, payments []models.PaymentSession) []DealerP
 			TxHash:             txHash,
 			TxHashShort:        txHashShort,
 			CreatedAt:          formatPanelTime(payment.CreatedAt),
-			CreatedShort:       payment.CreatedAt.UTC().Format("02.01.2006 15:04"),
+			CreatedDate:        fmt.Sprintf("%02d %s %d", created.Day(), months[created.Month()-1], created.Year()),
+			CreatedClock:       created.Format("15:04:05"),
 			CreatedSort:        strconv.FormatInt(payment.CreatedAt.Unix(), 10),
 			SearchText:         searchText,
 		})
@@ -8439,9 +8499,9 @@ func dealerWalletViews(wallets []models.Wallet) []DealerWalletView {
 			domainLabel = shortText(wallet.DomainID.String(), 8, 6)
 		}
 		addresses := walletAddressViews(wallet)
-		walletKind := "Kullanıcı wallet"
+		walletKind := "Kullanıcı cüzdanı"
 		if wallet.HDAddressId == 0 || domainLabel == "_reserve_" {
-			walletKind = "Reserve wallet"
+			walletKind = "Rezerv cüzdanı"
 		}
 		ownerRef := walletOwnerRef(wallet)
 		views = append(views, DealerWalletView{
@@ -8534,6 +8594,9 @@ func dealerWalletBalanceRows(rows []repositories.LedgerBalanceRow, registry *ass
 	lockedTotals := make(map[uuid.UUID]map[string]string)
 	order := make(map[uuid.UUID][]string)
 	for _, r := range rows {
+		if r.Account == models.LedgerAccountPlatformFees {
+			continue
+		}
 		if r.WalletID == nil {
 			continue
 		}
@@ -8692,7 +8755,27 @@ func dealerWithdrawalWalletViews(ctx context.Context, deps DealerDeps, merchant 
 		if merchant.HideTestnets || merchant.HiddenChains != "" {
 			balances = filterBalancesBySettings(balances, merchant.HideTestnets, merchant.HiddenChains)
 		}
-		byDomain[id] = dealerWithdrawalBalanceRows(balances, deps.AssetRegistry)
+		options := dealerWithdrawalBalanceRows(balances, deps.AssetRegistry)
+		// A withdrawal hold is already deducted from the available account.
+		// Report it separately, scoped to this domain and exact contract.
+		locked := make(map[string]string)
+		for _, row := range rows {
+			if row.Account != models.LedgerAccountWithdrawalTransit && row.Account != models.LedgerAccountRefundTransit {
+				continue
+			}
+			token := ""
+			if row.Token != nil {
+				token = *row.Token
+			}
+			key := balanceKey(constants.ChainName(constants.ChainID(row.ChainID)), row.Symbol, token)
+			locked[key] = addTokenAmountRaw(locked[key], row.BalanceRaw)
+		}
+		for i := range options {
+			item := &options[i]
+			item.LockedRaw = zeroTokenAmountRaw(locked[balanceKey(item.Chain, item.Symbol, item.Token)])
+			item.Locked = formatTokenAmount(item.LockedRaw, item.Decimals)
+		}
+		byDomain[id] = options
 	}
 
 	var views []DealerWalletView
@@ -8773,9 +8856,6 @@ func dealerWithdrawalAssetViews(balances []DealerBalanceView, registry *asset.Re
 	views := make([]DealerWithdrawalAssetView, 0, len(balances))
 	seen := make(map[string]struct{})
 	for _, balance := range balances {
-		if !positiveTokenAmountRaw(balance.AmountRaw) {
-			continue
-		}
 		chainID := chainSlugToID(balance.Chain)
 		if !constants.IsSupportedChainID(chainID) {
 			continue
@@ -8798,6 +8878,7 @@ func dealerWithdrawalAssetViews(balances []DealerBalanceView, registry *asset.Re
 		available := formatTokenAmount(balance.AmountRaw, selected.GetDecimals())
 		chainLabelValue := chainLabel(selected.GetChainID())
 		views = append(views, DealerWithdrawalAssetView{
+			LogoURL:          registryLogoURL(registry, selected.GetSymbol()),
 			Value:            fmt.Sprintf("%d|%s", selected.GetChainID(), selected.GetIdentifier()),
 			AssetKey:         key,
 			Label:            fmt.Sprintf("%s / %s / %s available", chainLabelValue, selected.GetSymbol(), available),
@@ -8993,13 +9074,17 @@ func walletChainDefs(wallet models.Wallet) []walletChainDef {
 }
 
 func walletAddressViews(wallet models.Wallet) []DealerAddressView {
-	filtered := make([]DealerAddressView, 0, 11)
+	filtered := make([]DealerAddressView, 0, len(constants.AllChainIDs()))
 	for _, def := range walletChainDefs(wallet) {
 		if strings.TrimSpace(def.address) != "" {
+			chainID := chainSlugToID(def.chainName)
 			filtered = append(filtered, DealerAddressView{
-				Chain:       def.label,
-				Address:     def.address,
-				ExplorerURL: addressExplorerURL(nil, chainSlugToID(def.chainName), def.address),
+				Chain:        def.label,
+				Network:      strings.TrimSuffix(chainLabel(chainID), " Testnet"),
+				Testnet:      constants.IsTestnet(chainID),
+				ChainLogoURL: asset.ChainLogoURL(chainID),
+				Address:      def.address,
+				ExplorerURL:  addressExplorerURL(nil, chainID, def.address),
 			})
 		}
 	}
@@ -9026,13 +9111,13 @@ func walletOwnerRef(wallet models.Wallet) string {
 	userID := strings.TrimSpace(wallet.UserID)
 	switch {
 	case productID != "" && userID != "":
-		return "User " + userID + " · Product " + productID
+		return "Kullanıcı " + userID + " · Ürün " + productID
 	case userID != "":
-		return "User " + userID
+		return "Kullanıcı " + userID
 	case productID != "":
-		return "Product " + productID
+		return "Ürün " + productID
 	default:
-		return "Reserve / sistem"
+		return "Sistem rezervi"
 	}
 }
 
@@ -9191,6 +9276,8 @@ func dealerVaultNetworkBalanceViews(rows []repositories.LedgerBalanceRow, regist
 			view.RefundRaw = addTokenAmountRaw(view.RefundRaw, row.BalanceRaw)
 		case models.LedgerAccountSweepTransit:
 			view.SweepRaw = addTokenAmountRaw(view.SweepRaw, row.BalanceRaw)
+		case models.LedgerAccountPlatformFees:
+			view.FeesRaw = addTokenAmountRaw(view.FeesRaw, row.BalanceRaw)
 		}
 	}
 
@@ -9202,6 +9289,9 @@ func dealerVaultNetworkBalanceViews(rows []repositories.LedgerBalanceRow, regist
 		view.WithdrawalRaw = zeroTokenAmountRaw(view.WithdrawalRaw)
 		view.RefundRaw = zeroTokenAmountRaw(view.RefundRaw)
 		view.SweepRaw = zeroTokenAmountRaw(view.SweepRaw)
+		view.FeesRaw = zeroTokenAmountRaw(view.FeesRaw)
+		view.FeesDisplay = formatTokenAmount(view.FeesRaw, view.Decimals)
+		view.FeesSort = tokenAmountSortValue(view.FeesRaw, view.Decimals)
 		view.LockedRaw = addTokenAmountRaw(addTokenAmountRaw(view.WithdrawalRaw, view.RefundRaw), view.SweepRaw)
 		view.VaultRaw = addTokenAmountRaw(addTokenAmountRaw(view.AvailableRaw, view.PendingRaw), view.LockedRaw)
 		view.AvailableDisplay = formatTokenAmount(view.AvailableRaw, view.Decimals)
@@ -9250,6 +9340,7 @@ func dealerVaultAssetGroups(details []DealerVaultBalanceView, registry *asset.Re
 		group.WithdrawalRaw = addNormalizedTokenAmountRaw(group.WithdrawalRaw, detail.WithdrawalRaw, detail.Decimals)
 		group.RefundRaw = addNormalizedTokenAmountRaw(group.RefundRaw, detail.RefundRaw, detail.Decimals)
 		group.SweepRaw = addNormalizedTokenAmountRaw(group.SweepRaw, detail.SweepRaw, detail.Decimals)
+		group.FeesRaw = addNormalizedTokenAmountRaw(group.FeesRaw, detail.FeesRaw, detail.Decimals)
 	}
 
 	groups := make([]DealerVaultAssetView, 0, len(order))
@@ -9269,6 +9360,9 @@ func dealerVaultAssetGroups(details []DealerVaultBalanceView, registry *asset.Re
 		group.WithdrawalRaw = zeroTokenAmountRaw(group.WithdrawalRaw)
 		group.RefundRaw = zeroTokenAmountRaw(group.RefundRaw)
 		group.SweepRaw = zeroTokenAmountRaw(group.SweepRaw)
+		group.FeesRaw = zeroTokenAmountRaw(group.FeesRaw)
+		group.FeesDisplay = formatTokenAmount(group.FeesRaw, tokenAmountSortScale)
+		group.FeesSort = group.FeesRaw
 		group.LockedRaw = addTokenAmountRaw(addTokenAmountRaw(group.WithdrawalRaw, group.RefundRaw), group.SweepRaw)
 		group.VaultRaw = addTokenAmountRaw(addTokenAmountRaw(group.AvailableRaw, group.PendingRaw), group.LockedRaw)
 		group.AvailableDisplay = formatTokenAmount(group.AvailableRaw, tokenAmountSortScale)
@@ -9457,20 +9551,7 @@ func dealerChainVaultViews(balances []DealerBalanceView) []DealerChainVaultView 
 }
 
 func dealerRescanChainOptions() []DealerRescanChainOption {
-	chainIDs := []constants.ChainID{
-		constants.Bitcoin,
-		constants.Ethereum,
-		constants.Binance,
-		constants.Base,
-		constants.Arbitrum,
-		constants.Avalanche,
-		constants.Unichain,
-		constants.Solana,
-		constants.TRON,
-		constants.Chiliz,
-		constants.ChilizSpicy,
-	}
-
+	chainIDs := constants.AllChainIDs()
 	options := make([]DealerRescanChainOption, 0, len(chainIDs))
 	for _, chainID := range chainIDs {
 		meta := "Mainnet"
@@ -9885,9 +9966,13 @@ func (f merchantWithdrawalFilter) url() string {
 func merchantWithdrawalFilterViews(counts map[string]int64, active string) []DealerWithdrawalFilterView {
 	views := make([]DealerWithdrawalFilterView, 0, len(merchantWithdrawalFilters))
 	for _, filter := range merchantWithdrawalFilters {
+		url := filter.url()
+		if filter.key == "" {
+			url += "?status=all"
+		}
 		views = append(views, DealerWithdrawalFilterView{
 			Label:  filter.label,
-			URL:    filter.url(),
+			URL:    url,
 			Tone:   filter.tone,
 			Count:  filter.count(counts),
 			Active: filter.key == active,

@@ -334,11 +334,148 @@ func TestDealerViewsRender(t *testing.T) {
 		}
 		if view == "dealer/admin_dashboard" {
 			output := buf.String()
-			for _, expected := range []string{"Refunds", "Rescan", "/admin/refunds", "/admin/rescan", "Transaction rescan"} {
+			for _, expected := range []string{"Refunds", "Rescan", "/admin/refunds", "/admin/rescan", "Transferi yeniden işle", `action="/admin/rescan"`, "data-rescan-form"} {
 				if !strings.Contains(output, expected) {
 					t.Fatalf("%s output missing %q", view, expected)
 				}
 			}
+		}
+	}
+}
+
+func TestMerchantWalletGroupsKeepExactAddressesAndNetworks(t *testing.T) {
+	data := handlers.DealerPageData{
+		ActivePanel: "users",
+		Wallets: []handlers.DealerWalletView{
+			{ID: "one", Addresses: []handlers.DealerAddressView{
+				{Chain: "ETH", Address: "0xAbC", ExplorerURL: "https://example.test/eth/0xAbC"},
+				{Chain: "BASE", Address: "0xabc"},
+				{Chain: "CHZ-Spicy", Network: "Chiliz Spicy", Address: "0xAbC", Testnet: true, ExplorerURL: "https://example.test/spicy/0xAbC"},
+			}},
+			{ID: "empty"},
+		},
+	}
+	var buf bytes.Buffer
+	if err := html.New("./views", ".html").Render(&buf, "dealer/dashboard", data); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"2 adres", "3 ağ", "Bu cüzdanın henüz bir adresi yok.",
+		`data-copy-value="0xAbC"`, `data-copy-value="0xabc"`, ">0xAbC</code>", ">0xabc</code>",
+		`href="https://example.test/eth/0xAbC"`, `href="https://example.test/spicy/0xAbC"`,
+		"Chiliz Spicy<small>Test ağı</small>", "ETH, CHZ-Spicy adresini kopyala",
+	} {
+		if strings.Count(buf.String(), want) != 1 {
+			t.Errorf("expected one occurrence of %q", want)
+		}
+	}
+}
+
+func TestMerchantTransferScreens(t *testing.T) {
+	engine := html.New("./views", ".html")
+	const recipient = "0x1111111111111111111111111111111111111111"
+	for _, tc := range []struct {
+		panel string
+		want  []string
+	}{
+		{"withdrawals", []string{`action="/merchant/withdrawals"`, `type="hidden" name="asset"`, `data-value="1|0xAbCd"`, `data-withdraw-asset`, `data-token="0xAbCd"`, `<input type="text" id="withdraw-address" name="to_address"`, `<input type="text" id="withdraw-amount" name="amount" inputmode="decimal"`, `id="withdraw-amount-status"`, "Alıcı cüzdan adresi", `data-review-address`, `data-copy-value="` + recipient + `"`, ">" + recipient + "</code>"}},
+		{"rescan", []string{`action="/merchant/rescan"`, `name="chain"`, `name="tx_hash"`, "data-rescan-feedback", `data-network="tron-testnet"`}},
+	} {
+		t.Run(tc.panel, func(t *testing.T) {
+			data := handlers.DealerPageData{
+				ActivePanel: tc.panel, Success: "İşlem alındı",
+				WithdrawalWallets:     []handlers.DealerWalletView{{ID: "wallet"}},
+				SettingsVisibleChains: []handlers.DealerSettingsNetworkView{{Chain: "Ethereum", Key: "ethereum"}},
+				WithdrawalAssets:      []handlers.DealerWithdrawalAssetView{{Value: "1|0xAbCd", Token: "0xAbCd", Chain: "ethereum", Symbol: "USDT"}},
+				Withdrawals:           []handlers.DealerWithdrawalView{{ToAddress: recipient}},
+				RescanChains:          []handlers.DealerRescanChainOption{{Name: "tron-testnet", Label: "TRON Nile", Meta: "Testnet"}},
+			}
+			var buf bytes.Buffer
+			if err := engine.Render(&buf, "dealer/dashboard", data); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range append(tc.want, "İşlem alındı", "data-network-picker", `aria-pressed="false"`) {
+				if !strings.Contains(buf.String(), want) {
+					t.Errorf("missing %s", want)
+				}
+			}
+			if strings.Contains(buf.String(), `<select name="asset"`) {
+				t.Error("asset choices should use the visible picker")
+			}
+		})
+	}
+}
+
+func TestDashboardTreeOpensOnlyCurrentBranch(t *testing.T) {
+	engine := html.New("./views", ".html")
+	for _, tc := range []struct {
+		panel, admin string
+		nested       bool
+	}{
+		{"overview", "", false},
+		{"withdrawals", "", true},
+		{"activity", "", true},
+		{"domains", "", true},
+		{"settings", "", true},
+		{"security", "", true},
+		{"", "overview", false},
+		{"", "payments", true},
+		{"", "rescan", true},
+	} {
+		view := "dealer/dashboard"
+		if tc.admin != "" {
+			view = "dealer/admin_dashboard"
+		}
+		var buf bytes.Buffer
+		data := handlers.DealerPageData{ActivePanel: tc.panel, AdminPanel: tc.admin}
+		if err := engine.Render(&buf, view, data); err != nil {
+			t.Fatal(err)
+		}
+		menu, _, _ := strings.Cut(buf.String(), "</nav>")
+		const open = `<details class="tree-branch" open>`
+		const current = `aria-current="page"`
+		_, after, expanded := strings.Cut(menu, open)
+		branch, _, _ := strings.Cut(after, "</details>")
+		if strings.Count(menu, current) != 1 || expanded != tc.nested ||
+			(expanded && (!strings.Contains(branch, current) || strings.Contains(after, open))) {
+			t.Errorf("%s %s should expand only the branch containing the current page", view, tc.panel+tc.admin)
+		}
+	}
+}
+
+func TestDashboardPaymentRows(t *testing.T) {
+	engine := html.New("./views", ".html")
+	payment := handlers.DealerPaymentView{
+		ID: "p-42", OrderID: "Order 42", Amount: "120.00", Currency: "USD", AmountDisplay: "120.00 USD",
+		Status: "canceled", StatusLabel: "İptal", CreatedDate: "30 Ara 2026", CreatedClock: "10:15:12",
+	}
+	payment.CheckoutIP = "192.0.2.20"
+	payment.CheckoutCountry = "Türkiye"
+	for _, tc := range []struct {
+		view, panel, detailID string
+	}{
+		{"dealer/dashboard", "", "activity-p-42"},
+		{"dealer/admin_dashboard", "payments", "payment-p-42-details"},
+	} {
+		data := handlers.DealerPageData{
+			ActivePanel: "activity", ActivityTab: "payments", AdminPanel: tc.panel,
+			Payments: []handlers.DealerPaymentView{payment},
+		}
+		var buf bytes.Buffer
+		if err := engine.Render(&buf, tc.view, data); err != nil {
+			t.Fatal(err)
+		}
+		body := buf.String()
+		for _, want := range []string{
+			`aria-controls="` + tc.detailID + `"`, `id="` + tc.detailID + `"`,
+			"Order 42", "İptal", "192.0.2.20", "Türkiye", "30 Ara 2026", "10:15:12",
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s payment missing %q", tc.view, want)
+			}
+		}
+		if strings.Count(body, "USD") != 1 || !strings.Contains(body, "120.00") {
+			t.Errorf("%s should display the amount with one currency label", tc.view)
 		}
 	}
 }
@@ -401,7 +538,31 @@ func TestGatewayViewsRenderCriticalStates(t *testing.T) {
 				"Assets":         []handlers.CheckoutAssetOption{},
 				"ExpiresAtUnix":  time.Now().Add(time.Hour).UnixMilli(),
 			},
-			expected: []string{"Gateway pricing", "PEPPER", "1 network", `data-symbol="PEPPER"`},
+			expected: []string{
+				"Gateway pricing", "Choose coin", "Select network", "PEPPER", "1 network",
+				`data-symbol="PEPPER"`, `data-token-search`, `data-clear-token`, `data-network-panel`,
+				`data-copy-value="ORDER-1001"`, `data-countdown-unix=`,
+			},
+		},
+		{
+			name: "Turkish open amount picker with native and wrapped tokens",
+			view: "gateway/checkout",
+			data: map[string]any{
+				"Session":        session,
+				"Locale":         handlers.CheckoutMenu("tr", "/checkout/checkout-token", "AVAX"),
+				"ProductName":    "Atölye",
+				"IsDonation":     true,
+				"SelectedSymbol": "AVAX",
+				"AssetGroups":    []handlers.CheckoutAssetGroup{{Symbol: "AVAX", Name: "Avalanche", ChainCount: 1}},
+				"Assets": []handlers.CheckoutAssetOption{
+					{Symbol: "AVAX", GroupSymbol: "AVAX", ChainName: "Avalanche", Available: true, Native: true},
+					{Symbol: "WAVAX", GroupSymbol: "AVAX", ChainName: "Avalanche", Available: true},
+				},
+			},
+			expected: []string{
+				"Atölye", "Siz belirlersiniz", "Süresiz", "Varlık seçin", "Ağ seçin", "1 ağ",
+				`data-selected-symbol="AVAX"`, `name="symbol" value="AVAX"`, `name="symbol" value="WAVAX"`,
+			},
 		},
 		{
 			name: "checkout selected asset with no usable networks",
@@ -437,7 +598,14 @@ func TestGatewayViewsRenderCriticalStates(t *testing.T) {
 				"StatusTitle": "Waiting for payment",
 				"StatusBody":  "Send the exact amount to the address below.",
 			},
-			expected: []string{"Send exactly", "Payment QR", "Copy address"},
+			expected: []string{
+				"Send exactly", "Payment QR", "Copy address",
+				`data-copy-value="ORDER-1001"`, `id="amountDue" data-amount-display>25 USDT`,
+				`data-copy-target="amountDue"`, `id="depositAddress">` + session.DepositAddress,
+				`class="crypto-send-asset" dir="ltr">USDT`, `class="crypto-network-name" dir="ltr">ethereum`,
+				`aria-expanded="false" aria-controls="paymentURISection"`,
+				`id="paymentURISection" hidden`, `data-copy-target="paymentURI"`,
+			},
 		},
 		{
 			name: "payment result page",
@@ -463,6 +631,9 @@ func TestGatewayViewsRenderCriticalStates(t *testing.T) {
 			output := buf.String()
 			if strings.TrimSpace(output) == "" {
 				t.Fatalf("%s rendered empty output", tt.view)
+			}
+			if tt.view == "gateway/pay" && strings.Count(output, `data-copy-target="depositAddress"`) != 1 {
+				t.Fatal("payment instructions must have one address copy action")
 			}
 			for _, expected := range tt.expected {
 				if !strings.Contains(output, expected) {

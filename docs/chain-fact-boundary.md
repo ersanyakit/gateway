@@ -2,23 +2,13 @@
 
 ## When a wallet is watched
 
-Gateway starts a `CheckoutWatcher` for each registered chain. It checks an address every five seconds while the hosted pay page is open with a selected network, deposit address and asset, and less often in the background when no page is open. The checkout WebSocket subscribes to the open page's selection. Tabs on the same server share a watch for the same session and selection. If the socket is unavailable, a pay-page request to `/checkout/:token/status.json` with `X-Checkout-Watch: 1` requests one check. An ordinary status request only reads the payment state and can process expiry.
+Gateway registers a `CheckoutWatcher` for each chain. It checks only the selected address and asset while the hosted pay page is open. The normal interval is five seconds and increases on provider errors. The pay page binds the WebSocket, QR and status requests to its rendered selection using the selection query parameter. A stale selection returns HTTP 409 so the page can reload before showing a different address. Tabs on the same server share a watch for the same session and selection. If the socket is unavailable, a pay-page request to `/checkout/:token/status.json` with the matching selection and `X-Checkout-Watch: 1` requests one check. An ordinary status request only reads the payment state and can process expiry.
 
 The watcher reloads the stored session before a check. The last socket disconnecting ends the subscription. A changed selection, cancellation or final outcome also stops that watch. Discovery ends at the original payment deadline. Reopening an eligible checkout returns it to the five-second interval. An invoice without a selected network and asset has no address to check.
 
-### Background checks
+Closed checkouts, static addresses and standalone wallets receive no automatic address checks. To verify a known transfer to one of these addresses, request [recovery by transaction hash](#recovery-by-transaction-hash). Processing of recorded deposits and confirmation of outbound transactions run independently.
 
-The background part of the watcher needs no browser. Every ten seconds it checks up to 20 overdue addresses per chain, two at a time:
-
-| Address | Checked for | Effect of a verified transfer |
-| --- | --- | --- |
-| Payable checkout with a selected asset | Up to 7 days after its last update | Settles the payment under the same rules as an open page |
-| Expired or canceled checkout | 24 hours after it closed | Records the deposit. The payment stays closed and needs a manual decision |
-| Static address | As long as it is among the newest 2,000 of its chain | Records the deposit and emits the transaction events |
-
-The interval depends on the age of the address: 30 seconds in the first hour, 5 minutes in the first day, then 15 minutes. With many addresses or a slow provider the real interval is longer. Checks run in this process only, so a stopped gateway checks nothing. After a long outage, reconcile by transaction hash. Wallets created through the wallet-provider API are not checked in the background.
-
-There is no global block scanner. Checkout discovery maintains no persistent cursor and inserts no rows into `blocks` or `chain_states`. Deposits at closed checkouts and static addresses go through the transaction rescan path, which can record canonical block evidence. It can read a provider's head and check the block or slot containing a candidate transaction. A verified receipt retains its block number and hash. Existing historical data and independent recovery paths are preserved.
+There is no global block scanner. Checkout discovery maintains no persistent cursor and inserts no rows into `blocks` or `chain_states`. Verification can read a provider's head and check the block or slot containing a candidate transaction. A verified receipt retains its block number and hash.
 
 ## Provider requests
 
@@ -42,7 +32,7 @@ Index responses and balance changes cannot authorize credit. The verifier fetche
 
 When the verifier sees an included transfer with at least one confirmation before expiry, it can reserve the transaction hash, log index, raw amount and required confirmation count on the payment session. Pending transactions in the mempool do not qualify. The page indicates that confirmation is in progress and disables cancellation and asset changes. This step creates no deposit or credit. Single payments reserve one transfer. Aggregate sessions can reserve up to ten transfers and continue discovery until the original deadline.
 
-For up to 24 hours after that deadline, an open checkout can recheck only those reserved transfers. The verifier fetches each transaction directly, checks its inclusion time against the original payment window and verifies the transfer again. These checks continue in the background when the page closes. Neither deadline is extended. If a transfer disappears or remains unconfirmed beyond the grace period, normal expiry applies. Reconcile any missing funds by hash.
+For up to 24 hours after that deadline, an open checkout can recheck only those reserved transfers. The verifier fetches each transaction directly, checks its inclusion time against the original payment window and verifies the transfer again. Closing the last tab stops these checks. Reopening the page during the grace period resumes verification without extending either deadline. If a transfer disappears or remains unconfirmed beyond the grace period, normal expiry applies. Reconcile any missing funds by hash.
 
 The deposit service rechecks the payment and its selection under lock. The inbox, verified `chain_facts` receipt, transaction, deposit, ledger entries, matching payment outcome and applicable outbox events commit together. Settlement notifications follow the commit. For aggregate payments, each finalized installment reduces the amount due. When the payment URI supports amounts, the QR code uses the remainder while the session is still payable.
 

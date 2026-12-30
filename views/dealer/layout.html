@@ -18,14 +18,15 @@
   {{end}}
   <link rel="stylesheet" href="/assets/theme.css">
   <link rel="stylesheet" href="/assets/tailwind.css">
-  {{if or (eq .Active "home") (eq .Active "login") (eq .Active "register")}}<link rel="stylesheet" href="/assets/home.css">{{end}}
+  {{$merchantAuth := or (eq .Active "login") (eq .Active "register") (eq .Active "merchant-2fa-verify")}}
+  {{if or (eq .Active "home") $merchantAuth}}<link rel="stylesheet" href="/assets/home.css">{{end}}
   {{if or .AdminPanel (and .HasSession (ne .Active "home"))}}<link rel="stylesheet" href="/assets/admin.css">{{end}}
   <script src="/assets/dashboard.js" defer></script>
   <link rel="stylesheet" href="/assets/press.css">
   <script src="/assets/press.js" defer></script>
 </head>
-<body class="min-h-screen text-ink antialiased {{if .AdminPanel}}admin-vscode-body{{else if eq .Active "home"}}home-public-body{{else if .HasSession}}admin-vscode-body merchant-shell-body{{else if or (eq .Active "login") (eq .Active "register")}}merchant-public-body{{else}}portal-auth{{end}}">
-  {{if or (eq .Active "login") (eq .Active "register")}}
+<body class="min-h-screen text-ink antialiased {{if .AdminPanel}}admin-vscode-body{{else if eq .Active "home"}}home-public-body{{else if .HasSession}}admin-vscode-body merchant-shell-body{{else if $merchantAuth}}merchant-public-body{{else}}portal-auth{{end}}">
+  {{if $merchantAuth}}
   <main class="auth-shell">
     <div class="auth-sheet">
       <header class="auth-bar">

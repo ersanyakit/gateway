@@ -239,7 +239,7 @@ Idempotency conflict example: reusing the same key with a different payload retu
 
 If a selected asset requires conversion and no usable price is available, the create request returns HTTP 503 before opening a payment session. Retry later with the same payload and idempotency key, using a fresh timestamp and signature. On hosted checkout, a failed quote leaves the asset selection unchanged.
 
-Redirect the customer to `checkout_url`. The open pay page is checked every five seconds for the selected recipient, network and asset. After it closes, the gateway keeps checking a payable session in the background at longer intervals. A session has no address to check until the network and asset are selected.
+Redirect the customer to `checkout_url` and ask them to keep the page open until payment is confirmed. The gateway checks only the selected recipient, network and asset, normally every five seconds. Closing the last tab stops automatic address checks. Changing the selection, canceling the payment or reaching a final outcome also ends the watch. A session has no address to check until the network and asset are selected.
 
 If the gateway verified a transfer with at least one network confirmation before the deadline, the hosted page can show `confirming` for up to 24 hours after expiry. New transfers cannot enter the session during that period. The customer can reopen the page to resume verification of the existing transaction. Wait for `paid` before fulfillment. For aggregate sessions, use the outstanding amount after each finalized partial payment. Address-only QR codes still require manual amount entry.
 
@@ -335,7 +335,7 @@ Response:
 
 Static addresses are deterministic inside the authenticated domain/product/user/asset scope. The asset scope is `chain_id`, `symbol`, and optional `token`; repeated calls for the same domain/product/user/asset return the existing address. Unsupported chains or assets return the V1 error envelope before wallet creation.
 
-Static addresses are checked in the background: every 30 seconds in the first hour, every 5 minutes in the first day, then every 15 minutes. Each chain covers its newest 2,000 static addresses. If a transfer is missing, submit its hash and network through signed `POST /api/v1/transaction/rescan` and verify the resulting transaction and ledger status. Issuing a static address alone does not trigger a webhook.
+Static addresses receive no automatic checks. For each deposit, submit the transaction hash and network through signed `POST /api/v1/transaction/rescan` and verify the resulting transaction and ledger status. Issuing a static address alone does not trigger a webhook.
 
 ## Create Wallet Provider Wallet
 
@@ -441,11 +441,13 @@ Use `format=csv` to download **one page**. Read `X-Total-Count`, `X-Page` and `X
 
 ### Checkout polling
 
-Checkout polling uses:
+Read the current payment status with
 
 ```http
 GET /checkout/{token}/status.json
 ```
+
+An ordinary status request does not start an address watch. If its WebSocket disconnects, the open pay page includes its `selection` query parameter and `X-Checkout-Watch: 1` to request one check. A stale selection returns HTTP 409 and the page reloads.
 
 Example checkout status response:
 
@@ -917,7 +919,7 @@ Event examples:
 
 1. Merchant backend creates/reuses address with `POST /api/v1/payment/static-address`.
 2. Merchant shows the address to the customer.
-3. Gateway finds the transfer in a background check. For a missing transfer, the merchant submits the network and hash to `POST /api/v1/transaction/rescan`.
+3. Merchant obtains the network and transaction hash for each deposit and submits them to `POST /api/v1/transaction/rescan`.
 4. Gateway verifies eligible transfers and emits applicable transaction events for the configured callback.
 5. Merchant verifies the signature and final status, then uses `event_id` to prevent duplicate credits.
 

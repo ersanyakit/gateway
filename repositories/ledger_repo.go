@@ -189,6 +189,10 @@ func (r *LedgerRepo) PostDepositAvailable(ctx context.Context, session models.Pa
 		},
 	}
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		entries, err := r.withPaymentFee(ctx, tx, entries)
+		if err != nil {
+			return err
+		}
 		return r.appendLedgerEntries(ctx, tx, entries)
 	})
 }
@@ -254,6 +258,10 @@ func (r *LedgerRepo) PostStandaloneDepositAvailable(ctx context.Context, txModel
 				CreatedAt:             now,
 				UpdatedAt:             now,
 			},
+		}
+		entries, err = r.withPaymentFee(ctx, dbtx, entries)
+		if err != nil {
+			return err
 		}
 		return r.appendLedgerEntries(ctx, dbtx, entries)
 	})
@@ -372,21 +380,30 @@ func (r *LedgerRepo) PostManualDeposit(ctx context.Context, txModel models.Trans
 				UpdatedAt:             now,
 			},
 		}
+		entries, err := r.withPaymentFee(ctx, dbtx, entries)
+		if err != nil {
+			return err
+		}
 		return r.appendLedgerEntries(ctx, dbtx, entries)
 	})
 }
 
 func (r *LedgerRepo) CreateWithdrawalHold(ctx context.Context, request models.WithdrawalRequest) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return r.createWithdrawalHold(ctx, tx, request)
+		return r.createWithdrawalHold(ctx, tx, request, true)
 	})
 }
 
 func (r *LedgerRepo) CreateWithdrawalHoldWithDB(ctx context.Context, tx *gorm.DB, request models.WithdrawalRequest) error {
-	return r.createWithdrawalHold(ctx, tx, request)
+	return r.createWithdrawalHold(ctx, tx, request, true)
 }
 
-func (r *LedgerRepo) createWithdrawalHold(ctx context.Context, tx *gorm.DB, request models.WithdrawalRequest) error {
+// An operator recovery moves funds between custody addresses at no charge.
+func (r *LedgerRepo) createRecoverHoldWithDB(ctx context.Context, tx *gorm.DB, request models.WithdrawalRequest) error {
+	return r.createWithdrawalHold(ctx, tx, request, false)
+}
+
+func (r *LedgerRepo) createWithdrawalHold(ctx context.Context, tx *gorm.DB, request models.WithdrawalRequest, charge bool) error {
 	key := withdrawalHoldKey(request.ID)
 	exists, err := r.existsWithDB(ctx, tx, key)
 	if err != nil || exists {
@@ -409,7 +426,13 @@ func (r *LedgerRepo) createWithdrawalHold(ctx context.Context, tx *gorm.DB, requ
 	if err := r.lockLedgerAsset(ctx, tx, request.MerchantID, request.DomainID, chainID, request.Token); err != nil {
 		return err
 	}
-	if err := r.ensureAvailableBalance(ctx, tx, request.MerchantID, request.DomainID, chainID, request.Token, request.AmountRaw); err != nil {
+	fee := new(big.Int)
+	if charge {
+		if fee, err = r.platformFee(ctx, tx, models.PlatformFeeWithdrawal, request.AmountRaw); err != nil {
+			return err
+		}
+	}
+	if err := r.ensureAvailableBalance(ctx, tx, request.MerchantID, request.DomainID, chainID, request.Token, request.AmountRaw, fee); err != nil {
 		return err
 	}
 	entries := []models.LedgerEntry{
@@ -456,6 +479,7 @@ func (r *LedgerRepo) createWithdrawalHold(ctx context.Context, tx *gorm.DB, requ
 			UpdatedAt:      now,
 		},
 	}
+	entries = append(entries, platformFeeEntries(entries[0], models.PlatformFeeWithdrawal, fee)...)
 	return r.appendLedgerEntries(ctx, tx, entries)
 }
 
@@ -555,7 +579,7 @@ func (r *LedgerRepo) VoidWithdrawalHoldWithDB(ctx context.Context, tx *gorm.DB, 
 }
 
 func (r *LedgerRepo) voidWithdrawalHold(ctx context.Context, tx *gorm.DB, withdrawalID uuid.UUID) error {
-	return r.releaseHeldEntries(ctx, tx, ledgerHoldReleaseRequest{
+	if err := r.releaseHeldEntries(ctx, tx, ledgerHoldReleaseRequest{
 		idColumn:       "withdrawal_id",
 		id:             withdrawalID,
 		holdType:       models.LedgerEntryTypeWithdrawalHold,
@@ -566,7 +590,10 @@ func (r *LedgerRepo) voidWithdrawalHold(ctx context.Context, tx *gorm.DB, withdr
 			withdrawalDebitKey(withdrawalID),
 		},
 		description: "Withdrawal hold release for ledger entry",
-	})
+	}); err != nil {
+		return err
+	}
+	return r.refundPlatformFee(ctx, tx, "withdrawal_id", withdrawalID, withdrawalDebitKey(withdrawalID))
 }
 
 func (r *LedgerRepo) RequireWithdrawalHoldWithDB(ctx context.Context, tx *gorm.DB, withdrawalID uuid.UUID) error {
@@ -665,6 +692,13 @@ func (r *LedgerRepo) RequireSweepHoldForJobTransactionWithDB(ctx context.Context
 	if txModel.MerchantID == nil || txModel.WalletID == nil {
 		return ErrLedgerReservationRequired
 	}
+	if tx == nil {
+		return ErrLedgerReservationRequired
+	}
+	amountRaw, err := r.sweepLedgerAmount(ctx, tx, txModel)
+	if err != nil {
+		return err
+	}
 	return requireLedgerHold(ctx, tx, ledgerHoldRequirement{
 		idColumn:       "sweep_job_id",
 		id:             job.ID,
@@ -678,7 +712,7 @@ func (r *LedgerRepo) RequireSweepHoldForJobTransactionWithDB(ctx context.Context
 		walletID:       txModel.WalletID,
 		chainID:        txModel.ChainID,
 		token:          txModel.Token,
-		amountRaw:      txModel.Amount,
+		amountRaw:      amountRaw,
 	})
 }
 
@@ -950,7 +984,7 @@ func ledgerPlatformAccounts() []string {
 	return []string{
 		models.LedgerAccountMerchantPending, models.LedgerAccountMerchantAvailable,
 		models.LedgerAccountWithdrawalTransit, models.LedgerAccountRefundTransit,
-		models.LedgerAccountSweepTransit,
+		models.LedgerAccountSweepTransit, models.LedgerAccountPlatformFees,
 	}
 }
 
@@ -1611,10 +1645,13 @@ func (r *LedgerRepo) lockLedgerAsset(ctx context.Context, tx *gorm.DB, merchantI
 	return lockTransactionKey(ctx, tx, lockKey)
 }
 
-func (r *LedgerRepo) ensureAvailableBalance(ctx context.Context, tx *gorm.DB, merchantID uuid.UUID, domainID *uuid.UUID, chainID constants.ChainID, token *string, amountRaw string) error {
+func (r *LedgerRepo) ensureAvailableBalance(ctx context.Context, tx *gorm.DB, merchantID uuid.UUID, domainID *uuid.UUID, chainID constants.ChainID, token *string, amountRaw string, fees ...*big.Int) error {
 	requested, ok := new(big.Int).SetString(amountRaw, 10)
 	if !ok || requested.Sign() <= 0 {
 		return errors.New("withdrawal amount must be positive")
+	}
+	for _, fee := range fees {
+		requested.Add(requested, fee)
 	}
 
 	query := activeLedgerEntries(tx.WithContext(ctx)).
@@ -1754,7 +1791,11 @@ func (r *LedgerRepo) createRefundHold(ctx context.Context, tx *gorm.DB, refund m
 	if err := r.lockLedgerAsset(ctx, tx, refund.MerchantID, &domainID, chainID, session.SelectedToken); err != nil {
 		return err
 	}
-	if err := r.ensureAvailableBalance(ctx, tx, refund.MerchantID, &domainID, chainID, session.SelectedToken, refund.AmountRaw); err != nil {
+	fee, err := r.platformFee(ctx, tx, models.PlatformFeeRefund, refund.AmountRaw)
+	if err != nil {
+		return err
+	}
+	if err := r.ensureAvailableBalance(ctx, tx, refund.MerchantID, &domainID, chainID, session.SelectedToken, refund.AmountRaw, fee); err != nil {
 		return err
 	}
 	now := time.Now()
@@ -1804,6 +1845,7 @@ func (r *LedgerRepo) createRefundHold(ctx context.Context, tx *gorm.DB, refund m
 			UpdatedAt:      now,
 		},
 	}
+	entries = append(entries, platformFeeEntries(entries[0], models.PlatformFeeRefund, fee)...)
 	return r.appendLedgerEntries(ctx, tx, entries)
 }
 
@@ -1895,7 +1937,7 @@ func (r *LedgerRepo) VoidRefundHoldWithDB(ctx context.Context, tx *gorm.DB, refu
 }
 
 func (r *LedgerRepo) voidRefundHold(ctx context.Context, tx *gorm.DB, refundID uuid.UUID) error {
-	return r.releaseHeldEntries(ctx, tx, ledgerHoldReleaseRequest{
+	if err := r.releaseHeldEntries(ctx, tx, ledgerHoldReleaseRequest{
 		idColumn:       "refund_id",
 		id:             refundID,
 		holdType:       models.LedgerEntryTypeRefundHold,
@@ -1906,7 +1948,10 @@ func (r *LedgerRepo) voidRefundHold(ctx context.Context, tx *gorm.DB, refundID u
 			refundDebitKey(refundID),
 		},
 		description: "Refund hold release for ledger entry",
-	})
+	}); err != nil {
+		return err
+	}
+	return r.refundPlatformFee(ctx, tx, "refund_id", refundID, refundDebitKey(refundID))
 }
 
 func (r *LedgerRepo) CreateSweepHold(ctx context.Context, job models.SweepJob, txModel models.Transaction) error {
@@ -1941,7 +1986,11 @@ func (r *LedgerRepo) createSweepHold(ctx context.Context, tx *gorm.DB, job model
 	if err != nil || active {
 		return err
 	}
-	if err := r.ensureAvailableBalance(ctx, tx, *txModel.MerchantID, txModel.DomainID, chainID, txModel.Token, txModel.Amount); err != nil {
+	amountRaw, err := r.sweepLedgerAmount(ctx, tx, txModel)
+	if err != nil {
+		return err
+	}
+	if err := r.ensureAvailableBalance(ctx, tx, *txModel.MerchantID, txModel.DomainID, chainID, txModel.Token, amountRaw); err != nil {
 		return err
 	}
 	now := time.Now()
@@ -1963,7 +2012,7 @@ func (r *LedgerRepo) createSweepHold(ctx context.Context, tx *gorm.DB, job model
 			Account:               models.LedgerAccountMerchantAvailable,
 			Direction:             models.LedgerDirectionDebit,
 			Status:                models.LedgerStatusPending,
-			AmountRaw:             txModel.Amount,
+			AmountRaw:             amountRaw,
 			IdempotencyKey:        key,
 			Reference:             job.ID.String(),
 			PostedAt:              &now,
@@ -1986,7 +2035,7 @@ func (r *LedgerRepo) createSweepHold(ctx context.Context, tx *gorm.DB, job model
 			Account:               models.LedgerAccountSweepTransit,
 			Direction:             models.LedgerDirectionCredit,
 			Status:                models.LedgerStatusPending,
-			AmountRaw:             txModel.Amount,
+			AmountRaw:             amountRaw,
 			IdempotencyKey:        key,
 			Reference:             job.ID.String(),
 			PostedAt:              &now,
@@ -2049,9 +2098,13 @@ func (r *LedgerRepo) nextSweepHoldGenerationKey(ctx context.Context, tx *gorm.DB
 	if err := validateHoldReleaseRows(latest, models.LedgerAccountSweepTransit); err != nil {
 		return "", false, err
 	}
+	amountRaw, err := r.sweepLedgerAmount(ctx, tx, txModel)
+	if err != nil {
+		return "", false, err
+	}
 	requirement := ledgerHoldRequirement{
 		strict: true, merchantID: *txModel.MerchantID, domainID: txModel.DomainID, walletID: txModel.WalletID,
-		chainID: txModel.ChainID, token: txModel.Token, amountRaw: txModel.Amount,
+		chainID: txModel.ChainID, token: txModel.Token, amountRaw: amountRaw,
 		transitAccount: models.LedgerAccountSweepTransit,
 	}
 	for _, row := range latest {
@@ -2217,6 +2270,10 @@ func (r *LedgerRepo) PostSweepReleaseWithDB(ctx context.Context, tx *gorm.DB, jo
 	if err := r.RequireSweepHoldForJobTransactionWithDB(ctx, tx, job, txModel); err != nil {
 		return err
 	}
+	amountRaw, err := r.sweepLedgerAmount(ctx, tx, txModel)
+	if err != nil {
+		return err
+	}
 	symbol := strings.ToUpper(strings.TrimSpace(txModel.Symbol))
 	if symbol == "" {
 		symbol = strings.ToUpper(constants.ChainName(chainID))
@@ -2240,7 +2297,7 @@ func (r *LedgerRepo) PostSweepReleaseWithDB(ctx context.Context, tx *gorm.DB, jo
 			Account:               models.LedgerAccountMerchantAvailable,
 			Direction:             models.LedgerDirectionCredit,
 			Status:                models.LedgerStatusPosted,
-			AmountRaw:             txModel.Amount,
+			AmountRaw:             amountRaw,
 			IdempotencyKey:        key,
 			Reference:             job.ID.String(),
 			PostedAt:              &now,
@@ -2263,7 +2320,7 @@ func (r *LedgerRepo) PostSweepReleaseWithDB(ctx context.Context, tx *gorm.DB, jo
 			Account:               models.LedgerAccountSweepTransit,
 			Direction:             models.LedgerDirectionDebit,
 			Status:                models.LedgerStatusPosted,
-			AmountRaw:             txModel.Amount,
+			AmountRaw:             amountRaw,
 			IdempotencyKey:        key,
 			Reference:             job.ID.String(),
 			PostedAt:              &now,

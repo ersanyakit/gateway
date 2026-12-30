@@ -10,118 +10,105 @@
   <link rel="stylesheet" href="/assets/press.css">
   <script src="/assets/press.js" defer></script>
 </head>
-<body class="crypto-page crypto-payment-flow crypto-payment-result-page crypto-flow-select crypto-result-{{.ResultKind}}">
+<body class="crypto-page crypto-payment-flow crypto-payment-result-page crypto-flow-select crypto-result-{{.ResultKind}}{{if or .Session .OrderID}} crypto-document{{end}}">
   <main class="crypto-container">
     {{template "gateway/header" .}}
+    <section class="crypto-card crypto-result-card" aria-labelledby="paymentResultTitle">
+      {{if or .Session .OrderID}}
+      <aside class="crypto-order-panel">
+        {{template "gateway/documentProduct" .}}
+        {{if .AmountDisplay}}
+        <div class="crypto-order-total crypto-result-amount-panel">
+          <p>{{.Locale.Text.paidAmount}}</p>
+          <strong class="crypto-price"><bdi dir="ltr">{{.AmountDisplay}}</bdi></strong>
+        </div>
+        {{else if and .Amount (not .IsDonation)}}
+        <div class="crypto-order-total">
+          <p>{{.Locale.Text.total}}</p>
+          <strong class="crypto-price"><bdi dir="ltr">{{.Amount}} {{.Currency}}</bdi></strong>
+        </div>
+        {{end}}
+        {{if .SelectedSymbol}}
+        <div class="crypto-document-method">
+          {{if .SelectedAssetLogoURL}}<span class="crypto-result-asset-mark"><img src="{{.SelectedAssetLogoURL}}" alt=""></span>{{end}}
+          <div>
+            <span>{{.Locale.Text.asset}}</span>
+            <strong dir="ltr">{{.SelectedSymbol}}</strong>
+          </div>
+          {{if .ChainName}}
+          <div>
+            <span>{{.Locale.Text.network}}</span>
+            <strong dir="ltr">{{.ChainName}}</strong>
+          </div>
+          {{end}}
+        </div>
+        {{end}}
+        {{template "gateway/secure" .}}
+      </aside>
+      {{end}}
 
-    <section class="crypto-card crypto-result-card">
-      <div class="crypto-result-wrap visible">
-        <section class="crypto-section crypto-result-panel" aria-labelledby="paymentResultTitle">
-          {{if or .ProductLogoURL .ProductName}}
-          <div class="crypto-product-strip compact crypto-result-product-strip">
-            {{if .ProductLogoURL}}
-              <img class="crypto-product-logo compact" src="{{.ProductLogoURL}}" alt="{{.ProductName}}">
+      <section class="crypto-result-panel">
+        <div class="crypto-document-title">
+          <span class="crypto-document-icon {{.ResultKind}}" aria-hidden="true">
+            {{if eq .ResultKind "success"}}
+            <svg viewBox="0 0 24 24"><path class="crypto-checkmark-path" d="m5 12 4.5 4.5L19 7"></path></svg>
+            {{else if eq .ResultKind "canceled"}}
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"></circle><path d="m9 9 6 6m0-6-6 6"></path></svg>
             {{else}}
-              <div class="crypto-product-avatar compact">{{printf "%.1s" .ProductName}}</div>
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"></circle><path d="M12 7v6m0 3v.1"></path></svg>
             {{end}}
-            <div class="crypto-product-copy">
-              <strong class="crypto-product-title">{{if .ProductName}}{{.ProductName}}{{else}}Gateway Pay{{end}}</strong>
-              <span class="crypto-product-description">{{.Locale.Text.secure}}</span>
-            </div>
+          </span>
+          <div>
+            <h1 id="paymentResultTitle">{{.Title}}</h1>
+            <p>{{.Message}}</p>
+          </div>
+        </div>
+
+        {{if or .Session .OrderID}}
+        <dl class="crypto-result-meta-grid">
+          <div><dt>{{.Locale.Text.paymentStatus}}</dt><dd><span class="crypto-result-state-pill {{.ResultKind}}">{{.StatusLabel}}</span></dd></div>
+          {{if .OrderID}}
+          <div class="crypto-document-reference">
+            <dt>{{.Locale.Text.order}}</dt>
+            <dd class="crypto-document-order">
+              <bdi id="receiptOrderID">{{.OrderID}}</bdi>
+              <button type="button" class="crypto-copy-btn" data-copy-target="receiptOrderID" aria-label="{{.Locale.Text.copy}} · {{.Locale.Text.orderID}}">
+                {{template "gateway/copyIcon"}}
+              </button>
+            </dd>
           </div>
           {{end}}
-          <div class="crypto-result-status-row">
-            <div class="crypto-success-icon {{.ResultKind}}">
-              <span class="crypto-success-ring one"></span>
-              <span class="crypto-success-ring two"></span>
-              <span class="crypto-success-circle">
-                {{if eq .ResultKind "success"}}
-                <svg class="crypto-checkmark" viewBox="0 0 24 24" aria-hidden="true"><circle class="crypto-checkmark-ring" cx="12" cy="12" r="9"></circle><path class="crypto-checkmark-path" d="M7.5 12.2l3 3 6.3-6.4"></path></svg>
-                {{else if eq .ResultKind "canceled"}}
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18"></path><path d="M6 6l12 12"></path></svg>
-                {{else}}
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9v4"></path><path d="M12 17h.01"></path><circle cx="12" cy="12" r="10"></circle></svg>
-                {{end}}
-              </span>
-            </div>
-            <div class="crypto-result-copy">
-              <div class="crypto-result-titlebar">
-                <p class="crypto-result-kicker">{{.Locale.Text.paymentStatus}}</p>
-                <span class="crypto-result-state-pill {{.ResultKind}}">
-                  {{if eq .ResultKind "success"}}
-                    {{.Locale.Text.completed}}
-                  {{else if eq .ResultKind "canceled"}}
-                    {{.Locale.Text.canceled}}
-                  {{else}}
-                    {{.Locale.Text.actionRequired}}
-                  {{end}}
-                </span>
-              </div>
-              <h1 class="crypto-success-title" id="paymentResultTitle">{{.Title}}</h1>
-              <p class="crypto-success-sub">{{.Message}}</p>
-            </div>
-          </div>
-          {{if .AmountDisplay}}
-          <div class="crypto-result-amount-panel">
-            <div class="crypto-result-asset-mark">
-              {{if .SelectedAssetLogoURL}}<img src="{{.SelectedAssetLogoURL}}" alt="{{.SelectedSymbol}}">{{else if .SelectedSymbol}}<span>{{.SelectedSymbol}}</span>{{end}}
-            </div>
-            <div class="crypto-result-amount-copy">
-              <span>{{.Locale.Text.paidAmount}}</span>
-              <strong>{{.AmountDisplay}}</strong>
-              {{if .SelectedSymbol}}<small>{{.Locale.Text.settledWith}} {{.SelectedSymbol}}{{if .ChainName}} · {{.ChainName}}{{end}}</small>{{end}}
-            </div>
-          </div>
-          {{end}}
-        </section>
-
-        <section class="crypto-section crypto-result-summary">
-          <div class="crypto-result-section-head">
-            <p class="crypto-label">{{.Locale.Text.details}}</p>
-          </div>
-          <div class="crypto-result-meta-grid">
-            <div class="crypto-result-meta-item"><span>{{.Locale.Text.status}}</span><strong>{{.StatusLabel}}</strong></div>
-            {{if .OrderID}}<div class="crypto-result-meta-item"><span>{{.Locale.Text.order}}</span><strong>{{.OrderID}}</strong></div>{{end}}
-            {{if .SelectedSymbol}}<div class="crypto-result-meta-item"><span>{{.Locale.Text.asset}}</span><strong>{{.SelectedSymbol}}</strong></div>{{end}}
-            {{if .ChainName}}<div class="crypto-result-meta-item"><span>{{.Locale.Text.network}}</span><strong>{{.ChainName}}</strong></div>{{end}}
-            <div class="crypto-result-meta-item"><span>Gateway</span><strong>Gateway Pay</strong></div>
-          </div>
-        </section>
-
+        </dl>
+        {{end}}
         {{if .ReceiptRefs}}
-        <details class="crypto-section crypto-receipt-card" aria-labelledby="receiptReferencesTitle">
-          <summary class="crypto-receipt-summary">
-            <span class="crypto-label" id="receiptReferencesTitle">{{.Locale.Text.references}}</span>
-            <span>{{.Locale.Text.show}}</span>
-          </summary>
-          <div class="crypto-summary-body">
-            {{range .ReceiptRefs}}
-            <div class="crypto-summary-row crypto-receipt-row">
-              <span>{{.Label}}</span>
-              <strong id="{{.ID}}" dir="ltr">{{.Value}}</strong>
-              <button class="crypto-copy-btn" type="button" data-copy-target="{{.ID}}">{{$.Locale.Text.copy}}</button>
-            </div>
-            {{end}}
+        <section class="crypto-receipt-card" aria-labelledby="receiptReferencesTitle">
+          <h2 id="receiptReferencesTitle">{{.Locale.Text.references}}</h2>
+          {{range .ReceiptRefs}}{{if ne .ID "receiptOrderID"}}
+          <div class="crypto-receipt-row">
+            <label for="{{.ID}}">{{.Label}}</label>
+            <output id="{{.ID}}" dir="ltr">{{.Value}}</output>
+            <button class="crypto-copy-btn" type="button" data-copy-target="{{.ID}}" aria-label="{{$.Locale.Text.copy}} · {{.Label}}">{{template "gateway/copyIcon"}}{{$.Locale.Text.copy}}</button>
           </div>
-        </details>
+          {{end}}{{end}}
+        </section>
         {{end}}
 
         <div class="crypto-actions crypto-result-actions">
-          <button class="crypto-ghost-btn crypto-print-btn" type="button" data-print-receipt>{{.Locale.Text.printReceipt}}</button>
+          {{if or .Session .OrderID}}
+          <button class="crypto-ghost-btn" type="button" data-print-receipt>{{template "gateway/printIcon"}}{{if and (eq .Locale.Code "tr") (ne .ResultKind "success")}}Yazdır / PDF{{else}}{{.Locale.Text.printReceipt}}{{end}}</button>
+          {{end}}
+          {{if .Session}}
+          <a class="crypto-primary-btn" href="/invoice/{{.Session.SessionToken}}">{{template "gateway/documentIcon"}}{{if and (eq .Locale.Code "tr") (eq .ResultKind "canceled")}}Faturayı görüntüle{{else}}{{.Locale.Text.details}}{{end}}</a>
+          {{else}}
           <a class="crypto-primary-btn" href="{{.CheckoutURL}}">{{.Locale.Text.back}}</a>
+          {{end}}
         </div>
-      </div>
+      </section>
     </section>
   </main>
   <script>
-    document.querySelectorAll("[data-print-receipt]").forEach(function (button) {
-      button.addEventListener("click", function () {
-        document.querySelectorAll(".crypto-receipt-card").forEach(function (receipt) {
-          receipt.open = true;
-        });
-        window.print();
-      });
-    });
+    var printButton = document.querySelector("[data-print-receipt]");
+    if (printButton) printButton.addEventListener("click", function () { window.print(); });
   </script>
 </body>
 </html>

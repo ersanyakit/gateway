@@ -4,18 +4,19 @@
     <span class="admin-titlebar-mark">G</span>
     <span class="admin-titlebar-name">Gateway</span>
   </a>
-  <div class="admin-titlebar-command" aria-label="Admin command center">
-    <span class="admin-titlebar-path">admin / {{.AdminPanel}}</span>
-  </div>
-  <nav class="admin-titlebar-actions" aria-label="Admin actions">
-    <span class="admin-titlebar-user">{{.MerchantEmail}}</span>
-    <a class="admin-titlebar-link" href="{{.LogoutURL}}">Çıkış</a>
+  <nav class="admin-titlebar-actions" aria-label="Yönetici hesabı">
+    <span class="merchant-titlebar-account">
+      <span class="merchant-user-avatar" aria-hidden="true">{{printf "%.1s" .MerchantEmail}}</span>
+      <span class="merchant-account-copy"><strong>Yönetici</strong><span class="merchant-account-label">{{.MerchantEmail}}</span></span>
+    </span>
+    <a class="admin-titlebar-link" href="{{.LogoutURL}}">{{template "panel-icon" "logout"}}Çıkış</a>
   </nav>
 </header>
 {{else if and .HasSession (ne .Active "home")}}
 <header class="admin-titlebar merchant-titlebar" role="banner">
   <a class="merchant-titlebar-brand" href="{{.DashboardURL}}" aria-label="Gateway işletme paneli">
-    <img src="/assets/illustrations/gateway.avif" width="600" height="200" alt="Gateway">
+    <span class="admin-titlebar-mark">G</span>
+    <span class="admin-titlebar-name">Gateway</span>
   </a>
   <nav class="admin-titlebar-actions" aria-label="Hesap ve yardım">
     <a class="admin-titlebar-link" href="/swagger/index.html">API belgeleri</a>
@@ -28,7 +29,7 @@
       </span>
     </span>
     {{end}}
-    <a class="admin-titlebar-link" href="{{.LogoutURL}}">Çıkış</a>
+    <a class="admin-titlebar-link" href="{{.LogoutURL}}">{{template "panel-icon" "logout"}}Çıkış</a>
   </nav>
 </header>
 {{else if eq .Active "home"}}

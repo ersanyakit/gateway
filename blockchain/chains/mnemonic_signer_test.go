@@ -33,7 +33,7 @@ const (
 
 // signerFixture runs the real signer behind its HTTP API and points a
 // production-mode gateway at it.
-func signerFixture(t *testing.T, limits map[constants.ChainID]*big.Int) *int {
+func signerFixture(t *testing.T, limits SignerLimits) *int {
 	t.Helper()
 	if walletcore.IsFallbackBuild() {
 		t.Skip("Trust Wallet Core is required")
@@ -82,7 +82,7 @@ func signerWallet(t *testing.T, chain blockchain.Chain) blockchain.WalletDetails
 }
 
 func TestSignerEVM(t *testing.T) {
-	rejected := signerFixture(t, map[constants.ChainID]*big.Int{constants.Base: big.NewInt(999)})
+	rejected := signerFixture(t, SignerLimits{PerTransaction: map[string]*big.Int{signerAssetKey(constants.Base, ""): big.NewInt(999)}})
 	to, contract := common.HexToAddress("0x71C7656EC7ab88b098defB751B7401B5f6d8976F").Hex(), "0xdAC17F958D2ee523a2206206994597C13D831ec7"
 	price, value := big.NewInt(7), big.NewInt(1000)
 	for _, chain := range []blockchain.Chain{
@@ -148,7 +148,7 @@ func TestSignerEVM(t *testing.T) {
 }
 
 func TestSignerTRON(t *testing.T) {
-	rejected := signerFixture(t, nil)
+	rejected := signerFixture(t, SignerLimits{})
 	const to, other, contract = "TJRabPrwbZy45sbavfcjinPJC18kjpRTv8", "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 	for _, chain := range []*TronChain{NewTronChain(), NewTronTestnetChain()} {
 		w := signerWallet(t, chain)
@@ -178,7 +178,7 @@ func TestSignerTRON(t *testing.T) {
 }
 
 func TestSignerBitcoin(t *testing.T) {
-	rejected := signerFixture(t, map[constants.ChainID]*big.Int{constants.Bitcoin: big.NewInt(50_000)})
+	rejected := signerFixture(t, SignerLimits{PerTransaction: map[string]*big.Int{signerAssetKey(constants.Bitcoin, ""): big.NewInt(50_000)}})
 	chain := NewBitcoinChain()
 	w := signerWallet(t, chain)
 	const to = "bc1qpjult34k9spjfym8hss2jrwjgf0xjf40ze0pp8"
@@ -199,7 +199,7 @@ func TestSignerBitcoin(t *testing.T) {
 }
 
 func TestSignerSolana(t *testing.T) {
-	rejected := signerFixture(t, nil)
+	rejected := signerFixture(t, SignerLimits{})
 	chain := NewSolanaChain()
 	w := signerWallet(t, chain)
 	from, to, other, mint := solana.MustPublicKeyFromBase58(w.Address), solana.NewWallet().PublicKey(), solana.NewWallet().PublicKey(), solana.NewWallet().PublicKey()
@@ -256,11 +256,11 @@ func (r signerSolanaRPC) CallForInto(ctx context.Context, out any, method string
 }
 
 func TestSignerSettings(t *testing.T) {
-	limits, err := ParseSignerLimits("1=1000, 0=5")
-	if err != nil || limits[constants.Ethereum].Int64() != 1000 || limits[constants.Bitcoin].Int64() != 5 {
+	limits, err := ParseSignerLimits("1=1000, 0=5,1:0xdAC17F958D2ee523a2206206994597C13D831ec7=7")
+	if err != nil || limits["1"].Int64() != 1000 || limits["0"].Int64() != 5 || limits["1:0xdac17f958d2ee523a2206206994597c13d831ec7"].Int64() != 7 {
 		t.Fatalf("limits = %v, %v", limits, err)
 	}
-	for _, value := range []string{"1", "1=-5", "x=1", "424242=1", "1=1.5"} {
+	for _, value := range []string{"1", "1=-5", "x=1", "424242=1", "1=1.5", "1:=5", "1:token=5", "0:abc=5", "1=5,1=6"} {
 		if _, err := ParseSignerLimits(value); err == nil {
 			t.Errorf("accepted %q", value)
 		}
@@ -268,10 +268,10 @@ func TestSignerSettings(t *testing.T) {
 	if walletcore.IsFallbackBuild() {
 		return
 	}
-	if _, err := NewMnemonicSigner("not a mnemonic", "first-party", nil, nil); err == nil {
+	if _, err := NewMnemonicSigner("not a mnemonic", "first-party", nil, SignerLimits{}); err == nil {
 		t.Error("accepted an invalid mnemonic")
 	}
-	keys, err := NewMnemonicSigner(signerTestMnemonic, "first-party", []constants.ChainID{constants.Bitcoin}, nil)
+	keys, err := NewMnemonicSigner(signerTestMnemonic, "first-party", []constants.ChainID{constants.Bitcoin}, SignerLimits{})
 	if err != nil {
 		t.Fatal(err)
 	}

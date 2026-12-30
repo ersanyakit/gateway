@@ -166,6 +166,13 @@ func (r *SweepJobRepo) FinalizeSweep(ctx context.Context, snapshot models.SweepJ
 		}
 		outbound := NewOutboundTransactionRepo(tx)
 		if proof.Status == models.TransactionStatusFailed {
+			if proof.NetworkFee != nil && strings.TrimSpace(ptrString(source.Token)) == "" {
+				feeSource := *out
+				feeSource.DomainID = source.DomainID
+				if err := NewLedgerRepo(tx).PostNetworkFeeWithDB(ctx, tx, feeSource, *proof.NetworkFee); err != nil {
+					return err
+				}
+			}
 			failure := errors.New("sweep transaction failed on chain")
 			if err := outbound.MarkNeedsOperatorAction(ctx, out.ID, "sweep_execution_failed", failure.Error()); err != nil {
 				return err
@@ -186,6 +193,18 @@ func (r *SweepJobRepo) FinalizeSweep(ctx context.Context, snapshot models.SweepJ
 			}
 			if err := NewLedgerRepo(tx).PostSweepReleaseWithDB(ctx, tx, job, source, proof.Hash); err != nil {
 				return err
+			}
+			// The reserve received the deposit less its fee budget. Token gas is
+			// paid from a prefund, which is recorded as its own transfer.
+			if strings.TrimSpace(ptrString(source.Token)) == "" {
+				gross, _ := new(big.Int).SetString(source.Amount, 10)
+				net, _ := new(big.Int).SetString(proof.Amount, 10)
+				fee := models.NetworkFee{AmountRaw: gross.Sub(gross, net).String(), Symbol: source.Symbol, Decimals: source.Decimals}
+				feeSource := *out
+				feeSource.DomainID = source.DomainID
+				if err := NewLedgerRepo(tx).PostNetworkFeeWithDB(ctx, tx, feeSource, fee); err != nil {
+					return err
+				}
 			}
 			if err := recordSweepLifecycleOccurrenceWithDB(ctx, tx, constants.WebhookEventSweepSucceededV1, job, &source, ""); err != nil {
 				return err

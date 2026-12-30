@@ -189,7 +189,7 @@ func TestCheckoutMutationRoutesArePostOnlyAndSameOrigin(t *testing.T) {
 		`r.fiber.Post("/checkout/:token/select", checkoutSameOrigin, middleware.RateLimitCheckout(), handlers.HandleCheckoutSelectAsset(paymentDeps))`,
 		`r.fiber.Get("/checkout/:token/change", checkoutPostOnly)`,
 		`r.fiber.Post("/checkout/:token/change", checkoutSameOrigin, middleware.RateLimitCheckout(), handlers.HandleCheckoutChangeAsset(paymentDeps))`,
-		`r.fiber.Get("/checkout/:token/cancel", checkoutPostOnly)`,
+		`r.fiber.Get("/checkout/:token/cancel", middleware.RateLimitCheckout(), handlers.HandleCheckoutCancelResult(paymentDeps))`,
 		`r.fiber.Post("/checkout/:token/cancel", checkoutSameOrigin, middleware.RateLimitCheckout(), handlers.HandleCheckoutCancel(paymentDeps))`,
 	} {
 		if !strings.Contains(source, want) {

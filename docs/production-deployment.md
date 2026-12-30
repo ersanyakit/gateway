@@ -8,7 +8,8 @@ One Linux server runs PostgreSQL, the gateway, the signer and Caddy. The gateway
 
 Limits of this protection:
 
-- Someone who controls the gateway can still request valid transfers. `SIGNER_MAX_NATIVE_AMOUNTS` caps native amounts per transaction. Token amounts and the number of transactions have no cap in the signer, so keep only operating funds in these wallets.
+- Someone who controls the gateway can still request valid transfers. `SIGNER_MAX_NATIVE_AMOUNTS` and `SIGNER_MAX_TOKEN_AMOUNTS` cap each transaction, and `SIGNER_DAILY_AMOUNTS` caps the total per asset over 24 hours. With `SIGNER_REQUIRE_LIMITS=true` an asset without a limit is refused. The limits bound a loss but do not prevent one, so keep only operating funds in these wallets.
+- Sweeps and gas prefunds count toward the daily total. The signer stores totals in `/var/lib/gateway-signer/state.json` and will not sign if it cannot write them. If a legitimate payout is refused, raise the limit and restart the signer.
 - For sweeps with the amount `max`, the signer uses the amount in the transaction.
 - A captured request can be replayed for 30 seconds and yields a signature for the same transaction.
 - The seed is a file on the server. A hardware module or a custody provider that speaks the same protocol gives stronger protection.
@@ -55,11 +56,11 @@ Run Prometheus with `deploy/prometheus/prometheus.yaml` and `gateway-alerts.yaml
 
 Before opening a network to merchants, do these with a small amount on that network and record the transaction hashes:
 
-1. Pay an invoice, close the pay page right after sending and wait for the payment to complete.
-2. Send to a static address.
+1. Pay an invoice and keep the pay page open until the transfer reaches the required confirmations and the payment shows `paid`. Closing the last tab stops automatic address checks. Reopen a payable checkout to resume them.
+2. Send to a static address. Submit the network and transaction hash through signed `POST /api/v1/transaction/rescan` and verify the credit. Static addresses receive no automatic checks.
 3. Confirm that the merchant server received both webhooks and accepted the signature.
 4. Withdraw to an outside address and wait for the final status.
 5. Refund part of the payment.
-6. Compare the merchant balance with the chain. The treasury pays network fees, so it needs a small reserve of the native coin.
+6. Compare the merchant balance with the chain. The treasury pays network fees, so it needs a small reserve of the native coin. **Admin > Vault** shows commissions less network fees per asset. A negative native amount is the top-up the treasuries need. A merchant cannot claim a transfer to its treasury as a deposit. An operator rescan does credit it, so never rescan a top-up.
 
 Then open with a few merchants, one or two networks and low withdrawal limits, and reconcile every day. See [launch readiness](controlled-launch-readiness.md).

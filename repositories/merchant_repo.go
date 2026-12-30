@@ -3,12 +3,9 @@ package repositories
 import (
 	"context"
 	"core/blockchain"
-	helpers "core/helpers"
 	"core/models"
 	"core/types"
 	"errors"
-	"fmt"
-	"log"
 	"strings"
 
 	"github.com/google/uuid"
@@ -275,62 +272,6 @@ func (r *MerchantRepo) SetActive(ctx context.Context, id uuid.UUID, active bool)
 	return r.db.WithContext(ctx).Model(&models.Merchant{}).
 		Where(eq("id", id)).
 		Update("is_active", active).Error
-}
-
-func (r *MerchantRepo) CreateDomain() (*models.Domain, error) {
-
-	env := "live" //test
-	domainURL := "coolvibes.io"
-	webhookURL := "https://coolvibes.io/api/webhook"
-
-	merchantID, err := uuid.NewV7()
-	if err != nil {
-		log.Printf("merchant create domain merchant UUID generation failed: %v", err)
-		return nil, fmt.Errorf("generate merchant UUID: %w", err)
-	}
-
-	keyID, apiKey, err := helpers.GenerateAPIKey(env)
-	if err != nil {
-		return nil, err
-	}
-
-	secret, err := helpers.GenerateSecret()
-	if err != nil {
-		return nil, err
-	}
-
-	apiKeyHash := helpers.HashSHA256(apiKey)
-
-	encryptedSecret, err := helpers.EncryptSecret(secret)
-	if err != nil {
-		return nil, err
-	}
-
-	domainID, err := uuid.NewV7()
-	if err != nil {
-		log.Printf("merchant create domain UUID generation failed: %v", err)
-		return nil, fmt.Errorf("generate domain UUID: %w", err)
-	}
-
-	domain := &models.Domain{
-		ID:         domainID,
-		MerchantID: merchantID,
-		DomainURL:  domainURL,
-
-		KeyID:     keyID,
-		APIKey:    apiKeyHash,
-		APISecret: encryptedSecret,
-		IsEnabled: true,
-
-		WebhookURL: webhookURL,
-	}
-
-	if err := r.db.Create(domain).Error; err != nil {
-		return nil, err
-	}
-
-	return domain, nil
-
 }
 
 func (r *MerchantRepo) UpdateSettings(ctx context.Context, merchantID uuid.UUID, hideTestnets bool, hiddenChains string) error {

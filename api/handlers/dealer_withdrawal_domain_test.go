@@ -76,6 +76,7 @@ func TestDealerWithdrawalReserveUsesSelectedDomainBalance(t *testing.T) {
 	app := fiber.New(fiber.Config{Views: fiberhtml.New("../../views", ".html")})
 	app.Get("/merchant/dashboard/:section", HandleDealerDashboard(deps))
 	app.Post("/merchant/withdrawals", HandleDealerWithdrawalCreate(deps))
+	app.Post("/merchant/withdrawals/validate-address", HandleDealerWithdrawalAddress(deps))
 	request := func(req *http.Request) *http.Response {
 		t.Helper()
 		req.AddCookie(&http.Cookie{Name: dealerSessionCookie, Value: signedDealerSessionValue(merchant.String())})
@@ -102,6 +103,28 @@ func TestDealerWithdrawalReserveUsesSelectedDomainBalance(t *testing.T) {
 	}
 
 	native, _ := deps.AssetRegistry.GetNative(constants.Ethereum)
+	validate := func(address string) *http.Request {
+		form := url.Values{
+			"asset": {fmt.Sprintf("%d|%s", constants.Ethereum, native.GetIdentifier())}, "to_address": {address},
+		}
+		req := httptest.NewRequest(http.MethodPost, "/merchant/withdrawals/validate-address", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		return req
+	}
+	unauthenticated, err := app.Test(validate("invalid"))
+	check(err)
+	unauthenticated.Body.Close()
+	if unauthenticated.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("anonymous address check returned %d", unauthenticated.StatusCode)
+	}
+	for address, valid := range map[string]bool{"invalid": false, "0x1111111111111111111111111111111111111111": true} {
+		result := request(validate(address))
+		payload, err := io.ReadAll(result.Body)
+		check(err)
+		if result.StatusCode != http.StatusOK || string(payload) != fmt.Sprintf(`{"valid":%t}`, valid) {
+			t.Fatalf("address check returned %d, %s", result.StatusCode, payload)
+		}
+	}
 	post := func(key, amount, wantFlash string) string {
 		t.Helper()
 		form := url.Values{
@@ -132,6 +155,13 @@ func TestDealerWithdrawalReserveUsesSelectedDomainBalance(t *testing.T) {
 	}
 	post(reserveKey, "1.1", flashErrorCookie)
 	post(shopKey, "1.5", flashSuccessCookie)
+	updated, err := io.ReadAll(request(httptest.NewRequest(http.MethodGet, merchantDashboardWithdrawalsURL, nil)).Body)
+	check(err)
+	_, rest, _ := strings.Cut(string(updated), `data-wallet-id="`+shopKey+`"`)
+	row, _, _ := strings.Cut(rest, ">")
+	if !strings.Contains(row, `data-locked="1.5"`) || !strings.Contains(row, `data-available-raw="500000000000000000"`) {
+		t.Fatalf("withdrawal form lost the scoped hold: %s", row)
+	}
 
 	var payouts []models.WithdrawalRequest
 	check(db.Find(&payouts).Error)

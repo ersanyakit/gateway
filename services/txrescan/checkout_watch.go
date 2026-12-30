@@ -19,27 +19,24 @@ import (
 	"github.com/google/uuid"
 )
 
-// A checkout watcher follows open pay pages closely and checks every other
-// address that can still receive money at a slower pace in the background.
-// The session, not a browser-supplied address or asset, selects the RPC target.
+// CheckoutWatcher is idle until a pay page subscribes or requests one check.
+// The stored session selects the address and asset for every lookup.
 type CheckoutWatcher struct {
 	parent   context.Context
 	chainID  constants.ChainID
 	fetch    func(context.Context, uuid.UUID) (*models.PaymentSession, error)
 	check    func(context.Context, models.PaymentSession) error
 	interval time.Duration
-	targets  func(context.Context, time.Time) ([]backgroundTarget, error)
 	mu       sync.Mutex
 	ctx      context.Context
 	stop     context.CancelFunc
-	lastOK   time.Time // guarded by mu, see LastBackgroundCheck
 	active   map[watchKey]*addressWatch
 	slots    chan struct{}
 }
 
 type watchKey struct {
-	id                     uuid.UUID
-	address, token, symbol string
+	id                             uuid.UUID
+	address, token, symbol, amount string
 }
 type addressWatch struct {
 	refs   int
@@ -50,8 +47,7 @@ func NewCheckoutWatcher(parent context.Context, chain blockchain.Chain, svc *Ser
 	return &CheckoutWatcher{
 		parent: parent, chainID: chain.ChainID(), interval: 5 * time.Second,
 		active: make(map[watchKey]*addressWatch), slots: make(chan struct{}, 6),
-		fetch:   svc.PaymentRepo.FindByID,
-		targets: svc.backgroundTargets(chain),
+		fetch: svc.PaymentRepo.FindByID,
 		check: func(ctx context.Context, p models.PaymentSession) error {
 			return svc.checkCheckout(ctx, chain, p)
 		},
@@ -65,10 +61,6 @@ func (w *CheckoutWatcher) Start() error {
 		return errors.New("checkout watcher already running")
 	}
 	w.ctx, w.stop = context.WithCancel(w.parent)
-	w.lastOK = time.Now()
-	if ctx := w.ctx; w.targets != nil {
-		helpers.GoSafelyRestarting("checkout.background."+constants.ChainName(w.chainID), ctx.Done(), time.Second, func() { w.runBackground(ctx) })
-	}
 	return nil
 }
 
@@ -87,7 +79,10 @@ func (w *CheckoutWatcher) Stop() error {
 func (*CheckoutWatcher) Events() <-chan interface{} { return nil }
 
 func checkoutKey(p models.PaymentSession) watchKey {
-	return watchKey{id: p.ID, address: p.DepositAddress, token: txRescanPtrString(p.SelectedToken), symbol: p.SelectedSymbol}
+	return watchKey{
+		id: p.ID, address: p.DepositAddress, token: txRescanPtrString(p.SelectedToken),
+		symbol: p.SelectedSymbol, amount: p.ExpectedAmountRaw,
+	}
 }
 func checkoutOpen(p models.PaymentSession, chainID constants.ChainID) bool {
 	if p.ID == uuid.Nil || p.SelectedChainID == nil || *p.SelectedChainID != chainID || strings.TrimSpace(p.DepositAddress) == "" || p.SelectedSymbol == "" || p.PaidAt != nil || p.TxUniqueHash != nil || txRescanPtrString(p.TxHash) != "" {
@@ -101,7 +96,7 @@ func checkoutOpen(p models.PaymentSession, chainID constants.ChainID) bool {
 	if p.Status == models.PaymentStatusPartialPaid && p.PaymentOutcome == models.PaymentOutcomePartialAggregating {
 		return p.ConfirmedAt == nil || p.SettlementPolicy == models.PaymentSettlementPolicyAggregate
 	}
-	return p.Status == models.PaymentStatusAwaitingPayment && p.ConfirmedAt == nil
+	return p.HasAwaitingPaymentStatus() && p.ConfirmedAt == nil
 }
 
 // Watch joins an existing subscription across tabs. A disconnected browser's
@@ -137,6 +132,21 @@ func (w *CheckoutWatcher) Watch(p models.PaymentSession, once bool) func() {
 			job.cancel()
 		}
 	})
+}
+
+// Cancel ends every tab's lookup for the previous selection after it is
+// cleared or the payment becomes terminal. A new selection has its own key.
+func (w *CheckoutWatcher) Cancel(p models.PaymentSession) {
+	if p.SelectedChainID == nil || *p.SelectedChainID != w.chainID {
+		return
+	}
+	key := checkoutKey(p)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if job := w.active[key]; job != nil {
+		delete(w.active, key)
+		job.cancel()
+	}
 }
 
 func (w *CheckoutWatcher) run(ctx context.Context, key watchKey, job *addressWatch) {

@@ -2,6 +2,7 @@ package realtime
 
 import (
 	"log"
+	"net"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +17,7 @@ type PaymentEvent struct {
 	Paid         bool   `json:"paid"`
 	SessionToken string `json:"session_token"`
 	PaymentID    string `json:"payment_id"`
+	Selection    string `json:"selection,omitempty"`
 	TxHash       string `json:"tx_hash,omitempty"`
 	SuccessPath  string `json:"success_path,omitempty"`
 	ResultPath   string `json:"result_path,omitempty"`
@@ -38,6 +40,20 @@ const allMerchantsRoom = merchantRoomPrefix + "all"
 type paymentClient struct {
 	conn    *websocket.Conn
 	updates chan any
+	done    chan struct{}
+	stop    sync.Once
+}
+
+func (c *paymentClient) close() {
+	c.stop.Do(func() {
+		close(c.done)
+		// fasthttp can defer Close until the hijack callback returns. Wake a
+		// blocked ReadMessage now so the handler can release its address watch.
+		_ = c.conn.NetConn().SetDeadline(time.Now())
+		if err := c.conn.Close(); err != nil {
+			log.Printf("payment realtime connection close error=%v", err)
+		}
+	})
 }
 
 type PaymentHub struct {
@@ -114,28 +130,39 @@ func (h *PaymentHub) NotifyMerchant(merchantID uuid.UUID) {
 }
 
 func (h *PaymentHub) serve(room string, conn *websocket.Conn, initial any) {
-	client := &paymentClient{conn: conn, updates: make(chan any, 1)}
+	client := &paymentClient{conn: conn, updates: make(chan any, 1), done: make(chan struct{})}
 	h.add(room, client)
 	defer h.remove(room, client)
+	var writer sync.WaitGroup
 	defer func() {
-		if err := conn.Close(); err != nil {
-			log.Printf("payment realtime connection close error=%v", err)
-		}
+		client.close()
+		// The hijacked connection and write buffer are pooled after we return.
+		writer.Wait()
 	}()
 
 	if err := client.write(initial); err != nil {
 		log.Printf("payment realtime initial write error=%v", err)
 		return
 	}
+	snapshot, _ := initial.(PaymentEvent)
+	if snapshot.Terminal {
+		return
+	}
 
 	// One writer per socket keeps snapshots and updates in order. Neither a
 	// blocked socket nor an unresponsive browser can stall the deposit worker.
-	done := make(chan struct{})
-	defer close(done)
-	go client.writeUpdates(done)
+	writer.Go(func() { client.writeUpdates(snapshot.Selection) })
 
 	conn.SetReadLimit(1024)
-	extend := func(string) error { return conn.SetReadDeadline(time.Now().Add(75 * time.Second)) }
+	extend := func(string) error {
+		err := conn.SetReadDeadline(time.Now().Add(75 * time.Second))
+		select {
+		case <-client.done:
+			return net.ErrClosed
+		default:
+			return err
+		}
+	}
 	conn.SetPongHandler(extend)
 	if err := extend(""); err != nil {
 		return
@@ -163,26 +190,31 @@ func (h *PaymentHub) Broadcast(token string, event PaymentEvent) {
 		default:
 			// Never discard a terminal result behind a queued partial payment.
 			// The client reconnects and receives the latest durable state.
-			_ = client.conn.Close()
+			client.close()
 		}
 	}
 }
 
-func (c *paymentClient) writeUpdates(done <-chan struct{}) {
+func (c *paymentClient) writeUpdates(selection string) {
 	ticker := time.NewTicker(25 * time.Second)
 	defer ticker.Stop()
 	for {
 		var err error
 		select {
-		case <-done:
+		case <-c.done:
 			return
 		case update := <-c.updates:
 			err = c.write(update)
+			// Release the old subscription even when the tab cannot respond.
+			if event, ok := update.(PaymentEvent); ok && (event.Terminal || event.Selection != selection) {
+				c.close()
+				return
+			}
 		case <-ticker.C:
 			err = c.conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second))
 		}
 		if err != nil {
-			_ = c.conn.Close()
+			c.close()
 			return
 		}
 	}

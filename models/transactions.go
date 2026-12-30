@@ -56,4 +56,7 @@ type Transaction struct {
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+
+	// NetworkFee is set only on a verified outbound transfer.
+	NetworkFee *NetworkFee `gorm:"-" json:"-"`
 }

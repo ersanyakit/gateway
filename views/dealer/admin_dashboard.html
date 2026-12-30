@@ -1,116 +1,93 @@
 <section class="admin-vscode-page grid gap-4" data-admin-user="{{.MerchantEmail}}">
 
-  {{/* ── Header ── */}}
-  <header class="admin-workbench-header overflow-hidden rounded-[28px] border border-line bg-white/90 p-3 shadow-soft sm:p-4">
-    <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-      <div>
-        <span class="inline-flex rounded-full border border-line bg-accentSoft px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-[0.08em] text-accentHover">Admin Panel</span>
-        <h1 class="m-0 mt-2 text-[26px] font-black leading-tight text-ink sm:text-[30px]">Platform yönetimi</h1>
-        <p class="m-0 mt-1 text-[13px] font-semibold text-muted">{{.MerchantEmail}}</p>
-      </div>
-      <div class="flex shrink-0 flex-wrap gap-2" data-admin-live-stats>
-        <div class="rounded-2xl border border-line bg-wash px-3 py-2 text-center"><span class="block text-[10px] font-bold uppercase tracking-[0.08em] text-muted">Üye işyeri</span><strong class="block text-[22px] font-black leading-none text-ink">{{.MerchantCount}}</strong></div>
-        <div class="rounded-2xl border border-line bg-wash px-3 py-2 text-center"><span class="block text-[10px] font-bold uppercase tracking-[0.08em] text-muted">Checkout</span><strong class="block text-[22px] font-black leading-none text-ink">{{.PaymentCount}}</strong></div>
-        <div class="rounded-2xl border border-line bg-wash px-3 py-2 text-center"><span class="block text-[10px] font-bold uppercase tracking-[0.08em] text-muted">Deposit</span><strong class="block text-[22px] font-black leading-none text-ink">{{.DepositCount}}</strong></div>
-        <div class="rounded-2xl border border-line bg-wash px-3 py-2 text-center"><span class="block text-[10px] font-bold uppercase tracking-[0.08em] text-muted">Wallet</span><strong class="block text-[22px] font-black leading-none text-ink">{{.WalletCountAll}}</strong></div>
-        <a class="inline-flex min-h-9 items-center justify-center rounded-full border border-line bg-white px-3.5 text-[13px] font-extrabold text-ink hover:bg-wash" href="{{.LogoutURL}}">Çıkış</a>
-      </div>
-    </div>
-    {{if .Success}}<div class="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-700">{{.Success}}</div>{{end}}
-    {{if .Error}}<div class="mt-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-bold text-red-700">{{.Error}}</div>{{end}}
-  </header>
-
   <div class="admin-shell">
-    <div class="admin-activitybar" aria-hidden="true">
-      <span class="admin-activity-dot is-active"></span>
-      <span class="admin-activity-dot"></span>
-      <span class="admin-activity-dot"></span>
-      <span class="admin-activity-dot"></span>
-      <span class="admin-activity-spacer"></span>
-      <span class="admin-activity-dot"></span>
-    </div>
+    {{block "admin-tree-menu" .}}
     <aside class="panel-tree admin-tree" aria-label="Yönetim menüsü">
       {{template "dealer/partials/tree_header" .}}
       <nav class="tree-body" id="panel-tree-links" aria-label="Yönetim bölümleri">
-        <a class="tree-item" href="{{.AdminOverviewURL}}" {{if eq .AdminPanel "overview"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/get-started.avif"><span>Genel Bakış</span></a>
+        <a class="tree-item" data-tree-home href="{{.AdminOverviewURL}}" {{if eq .AdminPanel "overview"}} aria-current="page"{{end}}>{{template "tree-overview" .}}<span>Genel Bakış</span></a>
         <details class="tree-branch"{{if or (or (eq .AdminPanel "merchants") (eq .AdminPanel "merchant-detail")) (eq .AdminPanel "payments") (eq .AdminPanel "links")}} open{{end}}>
-          <summary><img width="30" height="30" alt="" src="/assets/illustrations/payment-link.avif">İşletmeler</summary>
+          <summary>{{template "tree-business-cover" "business"}}İşletmeler</summary>
           <div class="tree-children">
-            <a class="tree-item" href="{{.AdminMerchantsURL}}" {{if or (eq .AdminPanel "merchants") (eq .AdminPanel "merchant-detail")}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/merchant-login.avif"><span>Üye işyerleri</span></a>
-            <a class="tree-item" href="{{.AdminPaymentsURL}}" {{if eq .AdminPanel "payments"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/scan.avif"><span>Payments</span></a>
-            <a class="tree-item" href="{{.AdminLinksURL}}" {{if eq .AdminPanel "links"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/payment-link.avif"><span>Pay Links</span></a>
+            <a class="tree-item" href="{{.AdminMerchantsURL}}" {{if or (eq .AdminPanel "merchants") (eq .AdminPanel "merchant-detail")}} aria-current="page"{{end}}>{{template "tree-business-cover" "users"}}<span>Üye işyerleri</span></a>
+            <a class="tree-item" href="{{.AdminPaymentsURL}}" {{if eq .AdminPanel "payments"}} aria-current="page"{{end}}>{{template "tree-finance-cover" "bank"}}<span>Ödemeler</span></a>
+            <a class="tree-item" href="{{.AdminLinksURL}}" {{if eq .AdminPanel "links"}} aria-current="page"{{end}}>{{template "tree-tools-cover" "web"}}<span>Ödeme linkleri</span></a>
           </div>
         </details>
         <details class="tree-branch"{{if or (eq .AdminPanel "vault") (eq .AdminPanel "assets") (eq .AdminPanel "deposits") (eq .AdminPanel "withdrawals") (eq .AdminPanel "refunds") (eq .AdminPanel "sweep") (eq .AdminPanel "recover")}} open{{end}}>
-          <summary><img width="30" height="30" alt="" src="/assets/illustrations/wallet.avif">Para Akışı</summary>
+          <summary>{{template "tree-finance-cover" "finance"}}Para Akışı</summary>
           <div class="tree-children">
-            <a class="tree-item" href="{{.AdminVaultURL}}" {{if eq .AdminPanel "vault"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/vault.avif"><span>Vault</span></a>
-            <a class="tree-item" href="{{.AdminAssetsURL}}" {{if eq .AdminPanel "assets"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/networks.avif"><span>Assets</span></a>
-            <a class="tree-item" href="{{.AdminDepositsURL}}" {{if eq .AdminPanel "deposits"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/wallet.avif"><span>Deposits</span></a>
-            <a class="tree-item" href="{{.AdminWithdrawalsURL}}" {{if eq .AdminPanel "withdrawals"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/payment-link.avif"><span>Withdrawals</span></a>
-            <a class="tree-item" href="{{.AdminRefundsURL}}" {{if eq .AdminPanel "refunds"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/confirmations.avif"><span>Refunds</span></a>
-            <a class="tree-item" href="{{.AdminSweepURL}}" {{if eq .AdminPanel "sweep"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/scan.avif"><span>Sweep</span></a>
-            <a class="tree-item" href="{{.AdminRecoverURL}}" {{if eq .AdminPanel "recover"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/vault.avif"><span>Recover Funds</span></a>
+            <a class="tree-item" href="{{.AdminVaultURL}}" {{if eq .AdminPanel "vault"}} aria-current="page"{{end}}>{{template "tree-tools-cover" "vault"}}<span title="Vault">Hazine</span></a>
+            <a class="tree-item" href="{{.AdminAssetsURL}}" {{if eq .AdminPanel "assets"}} aria-current="page"{{end}}>{{template "tree-finance-cover" "assets"}}<span title="Assets">Varlıklar</span></a>
+            <a class="tree-item" href="{{.AdminDepositsURL}}" {{if eq .AdminPanel "deposits"}} aria-current="page"{{end}}>{{template "tree-finance-cover" "receipt"}}<span title="Deposits">Gelen transferler</span></a>
+            <a class="tree-item" href="{{.AdminWithdrawalsURL}}" {{if eq .AdminPanel "withdrawals"}} aria-current="page"{{end}}>{{template "tree-finance-cover" "withdraw"}}<span title="Withdrawals">Çekimler</span></a>
+            <a class="tree-item" href="{{.AdminRefundsURL}}" {{if eq .AdminPanel "refunds"}} aria-current="page"{{end}}>{{template "tree-tools-cover" "refund"}}<span title="Refunds">İadeler</span></a>
+            <a class="tree-item" href="{{.AdminSweepURL}}" {{if eq .AdminPanel "sweep"}} aria-current="page"{{end}}>{{template "tree-finance-cover" "accounting"}}<span title="Sweep">Bakiye toplama</span></a>
+            <a class="tree-item" href="{{.AdminRecoverURL}}" {{if eq .AdminPanel "recover"}} aria-current="page"{{end}}>{{template "tree-developer-tools-cover" "inspect"}}<span title="Recover Funds">Fon kurtarma</span></a>
           </div>
         </details>
         <details class="tree-branch"{{if or (eq .AdminPanel "tests") (eq .AdminPanel "test-deposit")}} open{{end}}>
-          <summary><img width="30" height="30" alt="" src="/assets/illustrations/scan.avif">Testler</summary>
+          <summary>{{template "tree-developer-tools-cover" "tests"}}Testler</summary>
           <div class="tree-children">
-            <a class="tree-item" href="{{.AdminTestsURL}}" {{if eq .AdminPanel "tests"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/get-started.avif"><span>Test Menüsü</span></a>
-            <a class="tree-item" href="{{.AdminTestDepositURL}}" {{if eq .AdminPanel "test-deposit"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/scan.avif"><span>Test Deposit</span></a>
+            <a class="tree-item" href="{{.AdminTestsURL}}" {{if eq .AdminPanel "tests"}} aria-current="page"{{end}}>{{template "tree-developer-tools-cover" "toolbox"}}<span>Test Menüsü</span></a>
+            <a class="tree-item" href="{{.AdminTestDepositURL}}" {{if eq .AdminPanel "test-deposit"}} aria-current="page"{{end}}>{{template "tree-developer-tools-cover" "debug"}}<span>Transfer simülasyonu</span></a>
           </div>
         </details>
         <details class="tree-branch"{{if or (eq .AdminPanel "wallets") (eq .AdminPanel "activity") (eq .AdminPanel "webhooks") (eq .AdminPanel "reconciliation") (eq .AdminPanel "readiness") (eq .AdminPanel "metrics") (eq .AdminPanel "provider-health") (eq .AdminPanel "networks") (eq .AdminPanel "rescan")}} open{{end}}>
-          <summary><img width="30" height="30" alt="" src="/assets/illustrations/webhook.avif">Sistem</summary>
+          <summary>{{template "tree-infrastructure-cover" "server"}}Sistem</summary>
           <div class="tree-children">
-            <a class="tree-item" href="{{.AdminWalletsURL}}" {{if eq .AdminPanel "wallets"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/wallet.avif"><span>Wallets</span></a>
-            <a class="tree-item" href="{{.AdminActivityURL}}" {{if eq .AdminPanel "activity"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/confirmations.avif"><span>Activity</span></a>
-            <a class="tree-item" href="{{.AdminWebhooksURL}}" {{if eq .AdminPanel "webhooks"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/webhook.avif"><span>Webhooks</span></a>
-            <a class="tree-item" href="{{.AdminReconciliationURL}}" {{if eq .AdminPanel "reconciliation"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/vault.avif"><span>Reconciliation</span></a>
-            <a class="tree-item" href="{{.AdminReadinessURL}}" {{if eq .AdminPanel "readiness"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/get-started.avif"><span>Readiness</span></a>
-            <a class="tree-item" href="{{.AdminMetricsURL}}" {{if eq .AdminPanel "metrics"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/confirmations.avif"><span>Metrics</span></a>
-            <a class="tree-item" href="{{.AdminProviderHealthURL}}" {{if eq .AdminPanel "provider-health"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/webhook.avif"><span>Provider Health</span></a>
-            <a class="tree-item" href="{{.AdminNetworksURL}}" {{if eq .AdminPanel "networks"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/networks.avif"><span>Network Modları</span></a>
-            <a class="tree-item" href="{{.AdminRescanURL}}" {{if eq .AdminPanel "rescan"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/scan.avif"><span>Rescan</span></a>
+            <a class="tree-item" href="{{.AdminWalletsURL}}" {{if eq .AdminPanel "wallets"}} aria-current="page"{{end}}>{{template "tree-finance-cover" "wallet"}}<span title="Wallets">Cüzdanlar</span></a>
+            <a class="tree-item" href="{{.AdminActivityURL}}" {{if eq .AdminPanel "activity"}} aria-current="page"{{end}}>{{template "tree-business-cover" "calendar"}}<span title="Activity">Aktivite</span></a>
+            <a class="tree-item" href="{{.AdminWebhooksURL}}" {{if eq .AdminPanel "webhooks"}} aria-current="page"{{end}}>{{template "tree-developer-tools-cover" "plug"}}<span title="Webhooks">Webhook bildirimleri</span></a>
+            <a class="tree-item" href="{{.AdminReconciliationURL}}" {{if eq .AdminPanel "reconciliation"}} aria-current="page"{{end}}>{{template "tree-developer-tools-cover" "review"}}<span title="Reconciliation">Mutabakat</span></a>
+            <a class="tree-item" href="{{.AdminReadinessURL}}" {{if eq .AdminPanel "readiness"}} aria-current="page"{{end}}>{{template "tree-infrastructure-cover" "launch"}}<span title="Readiness">Hazırlık</span></a>
+            <a class="tree-item" href="{{.AdminMetricsURL}}" {{if eq .AdminPanel "metrics"}} aria-current="page"{{end}}>{{template "tree-finance-cover" "chart"}}<span title="Metrics">Metrikler</span></a>
+            <a class="tree-item" href="{{.AdminProviderHealthURL}}" {{if eq .AdminPanel "provider-health"}} aria-current="page"{{end}}>{{template "tree-infrastructure-cover" "cloud"}}<span title="Provider Health">Sağlayıcı durumu</span></a>
+            <a class="tree-item" href="{{.AdminNetworksURL}}" {{if eq .AdminPanel "networks"}} aria-current="page"{{end}}>{{template "tree-infrastructure-cover" "network"}}<span title="Network Modları">Ağ ayarları</span></a>
+            <a class="tree-item" href="{{.AdminRescanURL}}" {{if eq .AdminPanel "rescan"}} aria-current="page"{{end}}>{{template "tree-developer-tools-cover" "inspect"}}<span title="Rescan">Yeniden işle</span></a>
           </div>
         </details>
         <details class="tree-branch"{{if or (eq .AdminPanel "admins") (eq .AdminPanel "security") (eq .AdminPanel "support")}} open{{end}}>
-          <summary><img width="30" height="30" alt="" src="/assets/illustrations/vault.avif">Yönetim</summary>
+          <summary>{{template "tree-tools-cover" "settings"}}Yönetim</summary>
           <div class="tree-children">
             {{if or (eq .AdminRole "owner") (eq .AdminRole "operator")}}
-            <a class="tree-item" href="/admin/support"{{if eq .AdminPanel "support"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/support.avif"><span>Destek talepleri</span></a>
+            <a class="tree-item" href="/admin/support"{{if eq .AdminPanel "support"}} aria-current="page"{{end}}>{{template "tree-developer-tools-cover" "support"}}<span>Destek talepleri</span></a>
             {{end}}
-            <a class="tree-item" href="/admin/admins" {{if eq .AdminPanel "admins"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/merchant-login.avif"><span>Adminler</span></a>
-            <a class="tree-item" href="{{.AdminSecurityURL}}" {{if eq .AdminPanel "security"}} aria-current="page"{{end}}><img width="24" height="24" alt="" src="/assets/illustrations/vault.avif"><span>Güvenlik</span></a>
+            <a class="tree-item" href="/admin/admins" {{if eq .AdminPanel "admins"}} aria-current="page"{{end}}>{{template "tree-business-cover" "users"}}<span title="Adminler">Yöneticiler</span></a>
+            <a class="tree-item" href="{{.AdminSecurityURL}}" {{if eq .AdminPanel "security"}} aria-current="page"{{end}}>{{template "tree-infrastructure-cover" "shield"}}<span>Güvenlik</span></a>
           </div>
         </details>
         <p class="tree-empty" role="status" hidden>Sonuç bulunamadı.</p>
       </nav>
     </aside>
+    {{end}}
     <div class="admin-main" data-panel="{{.AdminPanel}}">
 
+    {{template "merchant-notice" .}}
     {{/* ══════ OVERVIEW ══════ */}}
   {{if eq .AdminPanel "overview"}}
-    <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" data-admin-live-stats>
-    <div class="rounded-3xl border border-line bg-white p-4"><span class="text-[10px] font-bold uppercase tracking-[0.08em] text-muted">Toplam üye işyeri</span><strong class="mt-2 block text-[30px] font-black leading-none text-ink">{{.MerchantCount}}</strong><a class="mt-2 inline-flex text-[11px] font-bold text-accent hover:underline" href="{{.AdminMerchantsURL}}">Tümünü gör →</a></div>
-    <div class="rounded-3xl border border-line bg-white p-4"><span class="text-[10px] font-bold uppercase tracking-[0.08em] text-muted">Checkout session</span><strong class="mt-2 block text-[30px] font-black leading-none text-ink">{{.PaymentCount}}</strong><a class="mt-2 inline-flex text-[11px] font-bold text-accent hover:underline" href="{{.AdminPaymentsURL}}">Tümünü gör →</a></div>
-    <div class="rounded-3xl border border-line bg-white p-4"><span class="text-[10px] font-bold uppercase tracking-[0.08em] text-muted">On-chain deposit</span><strong class="mt-2 block text-[30px] font-black leading-none text-ink">{{.DepositCount}}</strong><a class="mt-2 inline-flex text-[11px] font-bold text-accent hover:underline" href="{{.AdminDepositsURL}}">Tümünü gör →</a></div>
-    <div class="rounded-3xl border border-line bg-white p-4"><span class="text-[10px] font-bold uppercase tracking-[0.08em] text-muted">Çekim talebi</span><strong class="mt-2 block text-[30px] font-black leading-none text-ink">{{.WithdrawalCount}}</strong><a class="mt-2 inline-flex text-[11px] font-bold text-accent hover:underline" href="{{.AdminWithdrawalsURL}}">Tümünü gör →</a></div>
-    <div class="rounded-3xl border border-line bg-white p-4"><span class="text-[10px] font-bold uppercase tracking-[0.08em] text-muted">Wallet</span><strong class="mt-2 block text-[30px] font-black leading-none text-ink">{{.WalletCountAll}}</strong><a class="mt-2 inline-flex text-[11px] font-bold text-accent hover:underline" href="{{.AdminWalletsURL}}">Tümünü gör →</a></div>
-    <div class="rounded-3xl border border-line bg-white p-4"><span class="text-[10px] font-bold uppercase tracking-[0.08em] text-muted">Activity log</span><strong class="mt-2 block text-[30px] font-black leading-none text-ink">{{.ActivityCount}}</strong><a class="mt-2 inline-flex text-[11px] font-bold text-accent hover:underline" href="{{.AdminActivityURL}}">Tümünü gör →</a></div>
-    <div class="rounded-3xl border border-line bg-white p-4 sm:col-span-2"><span class="text-[10px] font-bold uppercase tracking-[0.08em] text-muted">Testler</span><p class="mt-2 text-[13px] font-semibold text-muted">Test deposit ve test withdraw aksiyonları.</p><a class="mt-3 inline-flex min-h-9 items-center justify-center rounded-full bg-ink px-4 text-[13px] font-extrabold text-white hover:opacity-80" href="{{.AdminTestsURL}}">Test Menüsü →</a></div>
-    <div class="rounded-3xl border border-line bg-white p-4 sm:col-span-2"><span class="text-[10px] font-bold uppercase tracking-[0.08em] text-muted">Recover Funds</span><p class="mt-2 text-[13px] font-semibold text-muted">Seçilen wallet'taki on-chain bakiyeyi başka wallet'a veya adrese taşı.</p><a class="mt-3 inline-flex min-h-9 items-center justify-center rounded-full bg-ink px-4 text-[13px] font-extrabold text-white hover:opacity-80" href="{{.AdminRecoverURL}}">Recover →</a></div>
-  </div>
+    <header class="panel-top">
+      <h1 class="panel-title">Genel Bakış</h1>
+      <div><a class="merchant-row-button" href="{{.AdminTestsURL}}">{{template "panel-icon" "test"}}Test menüsü</a>
+      <a class="merchant-row-button" href="{{.AdminRecoverURL}}">{{template "panel-icon" "reload"}}Fon kurtarma</a></div>
+    </header>
+    <div class="panel-stats" data-admin-live-stats>
+      <a href="{{.AdminMerchantsURL}}"><span>Üye işyerleri</span><strong>{{.MerchantCount}}</strong>{{template "panel-icon" "next"}}</a>
+      <a href="{{.AdminPaymentsURL}}"><span>Ödemeler</span><strong>{{.PaymentCount}}</strong>{{template "panel-icon" "next"}}</a>
+      <a href="{{.AdminDepositsURL}}"><span>Gelen transferler</span><strong>{{.DepositCount}}</strong>{{template "panel-icon" "next"}}</a>
+      <a href="{{.AdminWithdrawalsURL}}"><span>Çekim talepleri</span><strong>{{.WithdrawalCount}}</strong>{{template "panel-icon" "next"}}</a>
+      <a href="{{.AdminWalletsURL}}"><span>Cüzdanlar</span><strong>{{.WalletCountAll}}</strong>{{template "panel-icon" "next"}}</a>
+      <a href="{{.AdminActivityURL}}"><span>Hesap hareketleri</span><strong>{{.ActivityCount}}</strong>{{template "panel-icon" "next"}}</a>
+    </div>
   <div class="overflow-hidden rounded-3xl border border-line bg-white shadow-sm" data-admin-live>
     <div class="flex flex-wrap items-end justify-between gap-3 border-b border-line px-5 py-4">
       <div>
-        <h2 class="m-0 text-base font-black text-ink">Deposit akışı</h2>
-        <p class="m-0 mt-0.5 text-xs font-semibold text-muted" data-admin-live-stats>{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} kayıt</p>
+        <h2 class="m-0 text-base font-black text-ink">{{template "panel-icon" "in"}}Transfer kayıtları</h2>
       </div>
       <form class="flex flex-wrap items-end gap-2" method="get" action="/admin">
         <label class="grid gap-1">
-          <span class="text-[10px] font-black uppercase tracking-[0.06em] text-muted">Limit</span>
-          <select class="min-h-9 rounded-xl border border-line bg-wash px-3 text-xs font-semibold text-ink outline-none focus:border-accent" name="limit">
+          <span class="text-[10px] font-black uppercase tracking-[0.06em] text-muted">Satır</span>
+          <select data-native-select="true" class="min-h-9 rounded-xl border border-line bg-wash px-3 text-xs font-semibold text-ink outline-none focus:border-accent" name="limit">
             <option value="10"{{if eq .AdminPagination.Limit 10}} selected{{end}}>10</option>
             <option value="25"{{if eq .AdminPagination.Limit 25}} selected{{end}}>25</option>
             <option value="50"{{if eq .AdminPagination.Limit 50}} selected{{end}}>50</option>
@@ -119,20 +96,20 @@
           </select>
         </label>
         <button class="inline-flex min-h-9 items-center rounded-xl bg-ink px-4 text-xs font-extrabold text-white hover:opacity-80" type="submit">Uygula</button>
-        <a class="inline-flex min-h-9 items-center rounded-xl border border-line bg-wash px-3 text-xs font-extrabold text-muted hover:bg-white" href="{{.AdminDepositsURL}}">Tüm depositler</a>
+        <a class="inline-flex min-h-9 items-center rounded-xl border border-line bg-wash px-3 text-xs font-extrabold text-muted hover:bg-white" href="{{.AdminDepositsURL}}">Tüm transferler</a>
       </form>
     </div>
     <div class="admin-data-toolbar">
-      <input class="admin-data-search" type="search" placeholder="Hash, adres, user, chain veya status ara" aria-label="Overview deposits ara" autocomplete="off" spellcheck="false" data-admin-table-search="admin-overview-deposits-table">
-      <span class="admin-data-count" data-admin-table-count="admin-overview-deposits-table" data-total="{{.AdminPagination.Total}}" data-label="deposit">{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} deposit</span>
+      <input class="admin-data-search" type="search" placeholder="İşlem, adres, kullanıcı veya ağ ara" aria-label="Gelen transferlerde ara" autocomplete="off" spellcheck="false" data-admin-table-search="admin-overview-deposits-table">
+      <span class="admin-data-count" data-admin-table-count="admin-overview-deposits-table" data-total="{{.AdminPagination.Total}}" data-label="transfer">{{.AdminPagination.From}}–{{.AdminPagination.To}} / {{.AdminPagination.Total}} transfer</span>
     </div>
     <div class="adm-wrap rounded-none border-0">
       <table class="adm-table admin-data-table admin-deposits-table" id="admin-overview-deposits-table" data-admin-table>
         <thead>
           <tr>
-            <th><button class="admin-sort-button" type="button" data-admin-sort="text">TX / User <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
+            <th><button class="admin-sort-button" type="button" data-admin-sort="text">İşlem / Kullanıcı <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
             <th><button class="admin-sort-button" type="button" data-admin-sort="text">Adres akışı <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
-            <th><button class="admin-sort-button" type="button" data-admin-sort="text">Chain / Asset <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
+            <th><button class="admin-sort-button" type="button" data-admin-sort="text">Ağ / Varlık <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
             <th><button class="admin-sort-button" type="button" data-admin-sort="number">Tutar <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
             <th><button class="admin-sort-button" type="button" data-admin-sort="text">Durum <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
             <th><button class="admin-sort-button" type="button" data-admin-sort="text">Webhook <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
@@ -210,7 +187,7 @@
           </td>
         </tr>
         {{end}}
-        <tr data-admin-table-empty hidden><td colspan="7" class="py-8 text-center text-sm text-muted">Deposit bulunamadı.</td></tr>
+        <tr data-admin-table-empty hidden><td colspan="7" class="py-8 text-center text-sm text-muted">Transfer bulunamadı.</td></tr>
         </tbody>
       </table>
     </div>
@@ -220,40 +197,23 @@
 
   {{/* ══════ RESCAN ══════ */}}
   {{if eq .AdminPanel "rescan"}}
-  <div class="rounded-3xl border border-line bg-white p-5">
-    <div class="mb-4">
-      <h2 class="m-0 text-lg font-black text-ink">Transaction rescan</h2>
-      <p class="m-0 mt-1 text-sm leading-6 text-muted">Blockchain'den tx'i tekrar okuyup wallet match, payment, ledger ve webhook akışına yeniden gönderir.</p>
-    </div>
-    <form class="grid gap-3 lg:grid-cols-[220px_minmax(0,1fr)_auto] lg:items-end" method="post" action="/admin/rescan">
-      <label class="grid gap-2 text-sm font-bold text-muted">Blockchain
-        <select class="min-h-11 rounded-2xl border border-line bg-white px-3 text-sm font-semibold text-ink outline-none focus:border-accent" name="chain" required data-rich-select="chain" data-placeholder="Blockchain seç">
-          <option value="">— seçin —</option>
-          {{range .RescanChains}}
-          <option value="{{.Name}}" data-primary="{{.Label}}" data-meta="{{.Name}}" data-chip="{{.Meta}}" data-logo-url="{{.LogoURL}}" data-search="{{.Label}} {{.Name}} {{.ChainID}}">{{.Label}}</option>
-          {{end}}
-        </select>
-      </label>
-      <label class="grid gap-2 text-sm font-bold text-muted">Tx hash
-        <input class="min-h-11 rounded-2xl border border-line bg-white px-3 font-mono text-sm font-semibold text-ink outline-none focus:border-accent" name="tx_hash" type="text" placeholder="0x... / signature / txid" required>
-      </label>
-      <button class="inline-flex min-h-11 items-center justify-center rounded-full bg-accent px-5 text-sm font-extrabold text-white hover:bg-accentHover" type="submit">Yeniden işle</button>
-    </form>
-  </div>
+    <header class="panel-heading"><h1 class="panel-title">Transferi yeniden işle</h1><p>Bir transferi işlem kimliğiyle yeniden kontrol edin.</p></header>
+    {{template "rescan-workspace" .}}
   {{end}}
 
   {{/* ══════ TESTS ══════ */}}
   {{if eq .AdminPanel "tests"}}
+    <header class="panel-heading"><h1 class="panel-title">Test menüsü</h1><p>Deneme amaçlı ödeme bağlantıları oluşturun veya gelen transferi simüle edin.</p></header>
   <div class="grid gap-4 md:grid-cols-2">
     <a class="group rounded-3xl border border-line bg-white p-5 transition hover:border-accent hover:bg-wash" href="{{.AdminTestDepositURL}}">
-      <span class="text-[10px] font-black uppercase tracking-[0.08em] text-muted">Deposit</span>
-      <strong class="mt-2 block text-lg font-black text-ink">Test Deposit</strong>
+      <span class="text-[10px] font-black uppercase tracking-[0.08em] text-muted">Transfer</span>
+      <strong class="mt-2 block text-lg font-black text-ink">Transfer simülasyonu</strong>
       <span class="mt-3 inline-flex min-h-9 items-center justify-center rounded-full bg-ink px-4 text-xs font-extrabold text-white group-hover:opacity-80">Aç</span>
     </a>
     <form class="rounded-3xl border border-line bg-white p-5" method="post" action="/admin/test-links">
       <input type="hidden" name="link_type" value="fixed">
-      <span class="text-[10px] font-black uppercase tracking-[0.08em] text-muted">Payment Link</span>
-      <strong class="mt-2 block text-lg font-black text-ink">Test Payment Link</strong>
+      <span class="text-[10px] font-black uppercase tracking-[0.08em] text-muted">Ödeme linki</span>
+      <strong class="mt-2 block text-lg font-black text-ink">Sabit tutarlı ödeme</strong>
       <div class="mt-4 grid gap-3">
         <label class="grid gap-1.5">
           <span class="text-xs font-black uppercase tracking-[0.06em] text-muted">Domain</span>
@@ -288,8 +248,8 @@
     </form>
     <form class="rounded-3xl border border-line bg-white p-5" method="post" action="/admin/test-links">
       <input type="hidden" name="link_type" value="donation">
-      <span class="text-[10px] font-black uppercase tracking-[0.08em] text-muted">Donation Link</span>
-      <strong class="mt-2 block text-lg font-black text-ink">Test Donation Link</strong>
+      <span class="text-[10px] font-black uppercase tracking-[0.08em] text-muted">Bağış linki</span>
+      <strong class="mt-2 block text-lg font-black text-ink">Serbest tutarlı ödeme</strong>
       <div class="mt-4 grid gap-3">
         <label class="grid gap-1.5">
           <span class="text-xs font-black uppercase tracking-[0.06em] text-muted">Domain</span>
@@ -311,18 +271,19 @@
 
   {{/* ══════ TEST DEPOSIT ══════ */}}
   {{if eq .AdminPanel "test-deposit"}}
-  <div class="grid gap-4 xl:grid-cols-[1fr_420px]">
+    <header class="panel-heading"><h1 class="panel-title">Transfer simülasyonu</h1><p>Örnek bir transferle ödeme durumunu ve bildirimleri kontrol edin.</p></header>
+  <div class="test-transfer">
     <div class="rounded-3xl border border-line bg-white">
       <div class="border-b border-line px-5 py-4">
-        <h2 class="m-0 text-lg font-black text-ink">Manuel test deposit</h2>
-        <p class="m-0 mt-1 text-sm font-semibold text-muted">Seçilen wallet için sentetik confirmed deposit oluşturur, ledger bakiyesini artırır ve webhook'u hemen gönderir.</p>
+        <h2 class="m-0 text-lg font-black text-ink">{{template "panel-icon" "test"}}Test transferi</h2>
+        <p class="m-0 mt-1 text-sm font-semibold text-muted">Bu test seçilen cüzdanın kayıtlı bakiyesini artırır ve bildirim gönderir.</p>
       </div>
       <div class="p-5">
         <form method="post" action="{{.AdminTestDepositURL}}" class="grid gap-4">
           <label class="grid gap-1.5">
-            <span class="text-xs font-black uppercase tracking-[0.06em] text-muted">Wallet <span class="text-red-500">*</span></span>
-            <select class="min-h-11 rounded-2xl border border-line bg-wash px-4 text-sm font-semibold text-ink outline-none focus:border-accent focus:bg-white focus:ring-4 focus:ring-accentSoft" name="wallet_id" required data-rich-select="wallet" data-placeholder="Wallet seç">
-              <option value="">Wallet seç</option>
+            <span class="text-xs font-black uppercase tracking-[0.06em] text-muted">Cüzdan <span class="text-red-500">*</span></span>
+            <select class="min-h-11 rounded-2xl border border-line bg-wash px-4 text-sm font-semibold text-ink outline-none focus:border-accent focus:bg-white focus:ring-4 focus:ring-accentSoft" name="wallet_id" required data-rich-select="wallet" data-placeholder="Cüzdan seçin">
+              <option value="">Cüzdan seçin</option>
               {{range .AdminWallets}}
               <option value="{{.ID}}"
                       data-primary="{{.Merchant}}"
@@ -342,9 +303,9 @@
           </label>
 
           <label class="grid gap-1.5">
-            <span class="text-xs font-black uppercase tracking-[0.06em] text-muted">Asset <span class="text-red-500">*</span></span>
-            <select class="min-h-11 rounded-2xl border border-line bg-wash px-4 text-sm font-semibold text-ink outline-none focus:border-accent focus:bg-white focus:ring-4 focus:ring-accentSoft" name="asset" required data-rich-select="asset" data-placeholder="Asset seç">
-              <option value="">Asset seç</option>
+            <span class="text-xs font-black uppercase tracking-[0.06em] text-muted">Varlık <span class="text-red-500">*</span></span>
+            <select class="min-h-11 rounded-2xl border border-line bg-wash px-4 text-sm font-semibold text-ink outline-none focus:border-accent focus:bg-white focus:ring-4 focus:ring-accentSoft" name="asset" required data-rich-select="asset" data-placeholder="Varlık seçin">
+              <option value="">Varlık seçin</option>
               {{range .AdminAssets}}
               <option value="{{.Value}}" data-balance-key="{{.AssetKey}}" data-primary="{{.Symbol}}" data-meta="{{.Chain}} · {{if .Token}}token{{else}}native{{end}}" data-chip="{{.Decimals}} dec" data-avatar="{{.Symbol}}" data-search="{{.Label}} {{.Symbol}} {{.Chain}} {{.Token}}">{{.Label}}</option>
               {{end}}
@@ -356,85 +317,78 @@
             <input class="min-h-11 rounded-2xl border border-line bg-wash px-4 text-sm font-semibold text-ink outline-none focus:border-accent focus:bg-white focus:ring-4 focus:ring-accentSoft" name="amount" inputmode="decimal" type="text" placeholder="Örn. 100 veya 0.25" required>
           </label>
 
-          <button class="inline-flex min-h-11 items-center justify-center rounded-full bg-accent px-6 text-sm font-extrabold text-white shadow-glow hover:bg-accentHover" type="submit">Test deposit oluştur ve webhook gönder</button>
+          <button class="inline-flex min-h-11 items-center justify-center rounded-full bg-accent px-6 text-sm font-extrabold text-white shadow-glow hover:bg-accentHover" type="submit">Test transferi oluştur ve bildirim gönder</button>
         </form>
 
-        <div class="mt-6 overflow-hidden rounded-2xl border border-line bg-white">
-          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
-            <div>
-              <h3 class="m-0 text-sm font-black text-ink">Checkout success testleri</h3>
-              <p class="m-0 mt-0.5 text-xs font-semibold text-muted">Asset seçilmiş Payment ve Donation sessionları</p>
-            </div>
-            <a class="inline-flex min-h-8 items-center justify-center rounded-full border border-line bg-wash px-3 text-xs font-extrabold text-muted hover:bg-white" href="{{.AdminPaymentsURL}}?status=canceled">İptal edilenler</a>
-            <a class="inline-flex min-h-8 items-center justify-center rounded-full border border-line bg-wash px-3 text-xs font-extrabold text-muted hover:bg-white" href="{{.AdminPaymentsURL}}">Tüm sessionlar</a>
-          </div>
-          <div class="adm-wrap rounded-none border-0">
-            <table class="adm-table">
-              <thead><tr><th>Checkout</th><th>Asset</th><th>Tutar</th><th>Durum</th><th>Aksiyon</th></tr></thead>
-              <tbody>
-              {{range .AdminTestPayments}}
-              <tr>
-                <td>
-                  <strong class="block max-w-[220px] truncate text-ink" title="{{.OrderID}}">{{if .OrderID}}{{.OrderID}}{{else}}{{.ShortID}}{{end}}</strong>
-                  <span class="mt-0.5 block text-xs font-semibold text-muted">{{.LinkTypeLabel}} · {{.Merchant}} · {{.Domain}}</span>
-                </td>
-                <td>
-                  <strong class="block text-sm text-ink">{{.AssetLabel}}</strong>
-                  <code class="mt-0.5 block max-w-[180px] truncate" title="{{.WalletID}}">wallet {{.ShortWalletID}}</code>
-                </td>
-                <td><strong>{{.AmountDisplay}}</strong></td>
-                <td><span class="merchant-status-pill {{.StatusClass}}" title="{{.Status}}">{{.StatusLabel}}</span></td>
-                <td>
-                  <form class="grid gap-2" method="post" action="{{$.AdminTestDepositURL}}">
-                    <input type="hidden" name="payment_session_id" value="{{.ID}}">
-                    <input type="hidden" name="wallet_id" value="{{.WalletID}}">
-                    <input type="hidden" name="asset" value="{{.AssetValue}}">
-                    <input type="hidden" name="return_to" value="checkout">
-                    <input type="hidden" name="failure_reason" value="Admin test payment failure">
-                    <input class="min-h-8 rounded-xl border border-line bg-wash px-2 text-xs font-semibold text-ink outline-none focus:border-accent focus:bg-white" name="amount" type="text" inputmode="decimal" value="{{.TestAmount}}" aria-label="{{.OrderID}} test deposit tutarı">
-                    <div class="flex flex-wrap gap-1.5">
-                      <button class="inline-flex min-h-8 items-center justify-center rounded-full bg-accent px-3 text-xs font-extrabold text-white hover:bg-accentHover" type="submit" name="test_outcome" value="success">Sanal bakiye + success</button>
-                      <button class="inline-flex min-h-8 items-center justify-center rounded-full border border-red-200 bg-white px-3 text-xs font-extrabold text-red-700 hover:bg-red-50" type="submit" name="test_outcome" value="fail">Fail göster</button>
-                      <a class="inline-flex min-h-8 items-center justify-center rounded-full border border-line bg-white px-3 text-xs font-extrabold text-ink hover:bg-wash" href="{{.CheckoutURL}}" target="_blank" rel="noopener">Checkout</a>
-                    </div>
-                  </form>
-                </td>
-              </tr>
-              {{else}}
-              <tr><td colspan="5" class="py-6 text-center text-sm text-muted">Asset seçilmiş açık checkout session yok.</td></tr>
-              {{end}}
-              </tbody>
-            </table>
-          </div>
-        </div>
       </div>
     </div>
 
     <aside class="rounded-3xl border border-line bg-white p-5">
-      <h3 class="m-0 text-base font-black text-ink">İşlem etkisi</h3>
+      <h3 class="m-0 text-base font-black text-ink">Testin etkileri</h3>
       <div class="mt-3 grid gap-2 text-sm font-semibold text-muted">
-        <div class="rounded-2xl border border-line bg-wash px-4 py-3"><code>transactions</code> içinde sentetik <code>deposit_confirmed</code> event'i oluşturulur.</div>
-        <div class="rounded-2xl border border-line bg-wash px-4 py-3">Ledger'da pending ve available deposit entry'leri aynı anda yazılır.</div>
-        <div class="rounded-2xl border border-line bg-wash px-4 py-3">Domain webhook'u hemen tetiklenir ve delivery sonucu kaydedilir.</div>
-        <div class="rounded-2xl border border-line bg-wash px-4 py-3">Açık checkout session eşleşirse payment webhook'u da gönderilir.</div>
+        <p>Seçilen cüzdan için onaylanmış bir test transferi kaydedilir.</p>
+        <p>Tutar hesap kayıtlarına eklenir. Gerçek bir zincir transferi yapılmaz.</p>
+        <p>Alan adına transfer bildirimi gönderilir. Açık bir ödemeyle eşleşirse ödeme bildirimi de gönderilir.</p>
       </div>
     </aside>
+    <div class="test-sessions overflow-hidden rounded-3xl border border-line bg-white">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
+        <div>
+          <h3 class="m-0 text-sm font-black text-ink">Açık ödemeler</h3>
+          <p class="m-0 mt-0.5 text-xs font-semibold text-muted">Varlık seçilen ödeme ve bağış bağlantıları</p>
+        </div>
+        <a class="inline-flex min-h-8 items-center justify-center rounded-full border border-line bg-wash px-3 text-xs font-extrabold text-muted hover:bg-white" href="{{.AdminPaymentsURL}}?status=canceled">İptal edilenler</a>
+        <a class="inline-flex min-h-8 items-center justify-center rounded-full border border-line bg-wash px-3 text-xs font-extrabold text-muted hover:bg-white" href="{{.AdminPaymentsURL}}">Tüm ödemeler</a>
+      </div>
+      <div class="adm-wrap rounded-none border-0">
+        <table class="adm-table">
+          <thead><tr><th>Ödeme</th><th>Varlık</th><th>Tutar</th><th>Durum</th><th>Aksiyon</th></tr></thead>
+          <tbody>
+          {{range .AdminTestPayments}}
+          <tr>
+            <td>
+              <strong class="block max-w-[220px] truncate text-ink" title="{{.OrderID}}">{{if .OrderID}}{{.OrderID}}{{else}}{{.ShortID}}{{end}}</strong>
+              <span class="mt-0.5 block text-xs font-semibold text-muted">{{.LinkTypeLabel}} · {{.Merchant}} · {{.Domain}}</span>
+            </td>
+            <td>
+              <strong class="block text-sm text-ink">{{.AssetLabel}}</strong>
+              <code class="mt-0.5 block max-w-[180px] truncate" title="{{.WalletID}}">Cüzdan · {{.ShortWalletID}}</code>
+            </td>
+            <td><strong>{{.AmountDisplay}}</strong></td>
+            <td><span class="merchant-status-pill {{.StatusClass}}" title="{{.Status}}">{{.StatusLabel}}</span></td>
+            <td>
+              <form class="grid gap-2" method="post" action="{{$.AdminTestDepositURL}}">
+                <input type="hidden" name="payment_session_id" value="{{.ID}}">
+                <input type="hidden" name="wallet_id" value="{{.WalletID}}">
+                <input type="hidden" name="asset" value="{{.AssetValue}}">
+                <input type="hidden" name="return_to" value="checkout">
+                <input type="hidden" name="failure_reason" value="Admin test payment failure">
+                <input class="min-h-8 rounded-xl border border-line bg-wash px-2 text-xs font-semibold text-ink outline-none focus:border-accent focus:bg-white" name="amount" type="text" inputmode="decimal" value="{{.TestAmount}}" aria-label="{{.OrderID}} test tutarı">
+                <div class="flex flex-wrap gap-1.5">
+                  <button class="inline-flex min-h-8 items-center justify-center rounded-full bg-accent px-3 text-xs font-extrabold text-white hover:bg-accentHover" type="submit" name="test_outcome" value="success">Test bakiyesi ekle</button>
+                  <button class="inline-flex min-h-8 items-center justify-center rounded-full border border-red-200 bg-white px-3 text-xs font-extrabold text-red-700 hover:bg-red-50" type="submit" name="test_outcome" value="fail">Başarısız işaretle</button>
+                  <a class="inline-flex min-h-8 items-center justify-center rounded-full border border-line bg-white px-3 text-xs font-extrabold text-ink hover:bg-wash" href="{{.CheckoutURL}}" target="_blank" rel="noopener">Ödemeyi aç</a>
+                </div>
+              </form>
+            </td>
+          </tr>
+          {{else}}
+          <tr><td colspan="5" class="py-6 text-center text-sm text-muted">Varlık seçilen açık ödeme yok.</td></tr>
+          {{end}}
+          </tbody>
+        </table>
+      </div>
+    </div>
   </div>
   {{end}}
 
   {{/* ══════ MERCHANTS ══════ */}}
   {{if eq .AdminPanel "merchants"}}
-  <div class="rounded-3xl border border-line bg-white">
-    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
-      <div>
-        <h2 class="m-0 text-base font-black text-ink">Üye işyerleri</h2>
-        <p class="m-0 mt-1 text-xs font-semibold text-muted">{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} kayıt</p>
-      </div>
-      <span class="text-xs font-bold text-muted">Toplam: {{.MerchantCount}}</span>
-    </div>
+    <header class="panel-heading"><h1 class="panel-title">Üye işyerleri</h1><p>İşletmeleri arayın ve hesap ayrıntılarını inceleyin.</p></header>
+  <div class="overflow-hidden rounded-3xl border border-line bg-white">
     <div class="admin-data-toolbar">
       <input class="admin-data-search" type="search" placeholder="Ad, e-posta veya ID ara" aria-label="Üye işyeri ara" autocomplete="off" spellcheck="false" data-admin-table-search="admin-merchants-table">
-      <span class="admin-data-count" data-admin-table-count="admin-merchants-table" data-total="{{.AdminPagination.Total}}" data-label="merchant">{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} merchant</span>
+      <span class="admin-data-count" data-admin-table-count="admin-merchants-table" data-total="{{.AdminPagination.Total}}" data-label="işyeri">{{.AdminPagination.From}}–{{.AdminPagination.To}} / {{.AdminPagination.Total}} işyeri</span>
     </div>
     <div class="adm-wrap rounded-none border-0 border-t-0">
       <table class="adm-table admin-data-table admin-merchants-table" id="admin-merchants-table" data-admin-table>
@@ -508,11 +462,11 @@
         <strong>{{.AdminMerchantDomainCount}}</strong>
       </a>
       <a href="{{.AdminMerchantDetailURL}}?tab=wallets" aria-selected="{{if eq .AdminMerchantDetailTab "wallets"}}true{{else}}false{{end}}">
-        <span>Wallets</span>
+        <span>Cüzdanlar</span>
         <strong>{{.AdminMerchantWalletCount}}</strong>
       </a>
       <a href="{{.AdminMerchantDetailURL}}?tab=payments" aria-selected="{{if eq .AdminMerchantDetailTab "payments"}}true{{else}}false{{end}}">
-        <span>Payments</span>
+        <span>Ödemeler</span>
         <strong>{{.AdminMerchantPaymentCount}}</strong>
       </a>
     </div>
@@ -551,13 +505,13 @@
     {{if eq .AdminMerchantDetailTab "wallets"}}
     <div class="admin-data-toolbar">
       <input class="admin-data-search" type="search" placeholder="Wallet, domain, product veya user ara" aria-label="Merchant wallet ara" autocomplete="off" spellcheck="false" data-admin-table-search="admin-merchant-wallets-table">
-      <span class="admin-data-count" data-admin-table-count="admin-merchant-wallets-table" data-total="{{.AdminPagination.Total}}" data-label="wallet">{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} wallet</span>
+      <span class="admin-data-count" data-admin-table-count="admin-merchant-wallets-table" data-total="{{.AdminPagination.Total}}" data-label="cüzdan">{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} cüzdan</span>
     </div>
     <div class="adm-wrap rounded-none border-0">
       <table class="adm-table admin-data-table admin-merchant-detail-table" id="admin-merchant-wallets-table" data-admin-table>
         <thead><tr>
-          <th><button class="admin-sort-button" type="button" data-admin-sort="text">Wallet <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
-          <th><button class="admin-sort-button" type="button" data-admin-sort="text">Owner <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
+          <th><button class="admin-sort-button" type="button" data-admin-sort="text">Cüzdan <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
+          <th><button class="admin-sort-button" type="button" data-admin-sort="text">Sahip <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
           <th><button class="admin-sort-button" type="button" data-admin-sort="text">Domain <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
           <th>Adresler</th>
           <th>Bakiyeler</th>
@@ -595,7 +549,7 @@
           <td class="text-xs font-semibold text-muted">{{.CreatedAt}}</td>
         </tr>
         {{end}}
-        <tr data-admin-table-empty hidden><td colspan="6" class="py-6 text-center text-sm text-muted">Wallet bulunamadı.</td></tr>
+        <tr data-admin-table-empty hidden><td colspan="6" class="py-6 text-center text-sm text-muted">Cüzdan bulunamadı.</td></tr>
         </tbody>
       </table>
     </div>
@@ -604,25 +558,25 @@
 
     {{if eq .AdminMerchantDetailTab "payments"}}
     <div class="admin-data-toolbar">
-      <input class="admin-data-search" type="search" placeholder="Sipariş, varlık, durum, IP veya ülke ara" aria-label="Merchant payment ara" autocomplete="off" spellcheck="false" data-admin-table-search="admin-merchant-payments-table">
-      <span class="admin-data-count" data-admin-table-count="admin-merchant-payments-table" data-total="{{.AdminPagination.Total}}" data-label="payment">{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} payment</span>
+      <input class="admin-data-search" type="search" placeholder="Sipariş, varlık, durum, IP veya ülke ara" aria-label="İşletme ödemelerinde ara" autocomplete="off" spellcheck="false" data-admin-table-search="admin-merchant-payments-table">
+      <span class="admin-data-count" data-admin-table-count="admin-merchant-payments-table" data-total="{{.AdminPagination.Total}}" data-label="ödeme">{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} ödeme</span>
       <form class="admin-data-filter-form" method="get" action="{{.AdminMerchantDetailURL}}">
         <input type="hidden" name="tab" value="payments">
         {{block "admin-payment-status-select" .}}
-        <select name="status" aria-label="Payment status">
-          <option value="">Tümü</option>
-          <option value="pending"{{if eq .PaymentStatusFilter "pending"}} selected{{end}}>pending</option>
-          <option value="awaiting_payment"{{if eq .PaymentStatusFilter "awaiting_payment"}} selected{{end}}>awaiting_payment</option>
-          <option value="paid"{{if eq .PaymentStatusFilter "paid"}} selected{{end}}>paid</option>
-          <option value="partial_paid"{{if eq .PaymentStatusFilter "partial_paid"}} selected{{end}}>partial_paid</option>
-          <option value="underpaid"{{if eq .PaymentStatusFilter "underpaid"}} selected{{end}}>underpaid</option>
-          <option value="overpaid"{{if eq .PaymentStatusFilter "overpaid"}} selected{{end}}>overpaid</option>
-          <option value="expired"{{if eq .PaymentStatusFilter "expired"}} selected{{end}}>expired</option>
-          <option value="failed"{{if eq .PaymentStatusFilter "failed"}} selected{{end}}>failed</option>
-          <option value="canceled"{{if eq .PaymentStatusFilter "canceled"}} selected{{end}}>İptal (canceled)</option>
+        <select name="status" aria-label="Ödeme durumu" data-native-select="true">
+          <option value="">Tüm durumlar</option>
+          <option value="pending"{{if eq .PaymentStatusFilter "pending"}} selected{{end}}>Varlık seçilmedi</option>
+          <option value="awaiting_payment"{{if eq .PaymentStatusFilter "awaiting_payment"}} selected{{end}}>Ödeme bekliyor</option>
+          <option value="paid"{{if eq .PaymentStatusFilter "paid"}} selected{{end}}>Ödendi</option>
+          <option value="partial_paid"{{if eq .PaymentStatusFilter "partial_paid"}} selected{{end}}>Kısmi</option>
+          <option value="underpaid"{{if eq .PaymentStatusFilter "underpaid"}} selected{{end}}>Eksik</option>
+          <option value="overpaid"{{if eq .PaymentStatusFilter "overpaid"}} selected{{end}}>Fazla</option>
+          <option value="expired"{{if eq .PaymentStatusFilter "expired"}} selected{{end}}>Süresi doldu</option>
+          <option value="failed"{{if eq .PaymentStatusFilter "failed"}} selected{{end}}>Hatalı</option>
+          <option value="canceled"{{if eq .PaymentStatusFilter "canceled"}} selected{{end}}>İptal edildi</option>
         </select>
         {{end}}
-        <select name="limit" aria-label="Limit">
+        <select name="limit" aria-label="Sayfa başına kayıt" data-native-select="true">
           <option value="25"{{if eq .AdminPagination.Limit 25}} selected{{end}}>25</option>
           <option value="50"{{if eq .AdminPagination.Limit 50}} selected{{end}}>50</option>
           <option value="100"{{if eq .AdminPagination.Limit 100}} selected{{end}}>100</option>
@@ -634,22 +588,22 @@
     <div class="adm-wrap rounded-none border-0">
       <table class="adm-table admin-data-table admin-merchant-detail-table" id="admin-merchant-payments-table" data-admin-table>
         <thead><tr>
-          <th><button class="admin-sort-button" type="button" data-admin-sort="text">Session <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
-          <th><button class="admin-sort-button" type="button" data-admin-sort="text">Asset <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
+          <th><button class="admin-sort-button" type="button" data-admin-sort="text">Sipariş <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
+          <th><button class="admin-sort-button" type="button" data-admin-sort="text">Varlık <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
           <th><button class="admin-sort-button" type="button" data-admin-sort="number">Tutar <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
           <th><button class="admin-sort-button" type="button" data-admin-sort="text">Durum <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
-          <th>Tx / Link</th>
-          <th><button class="admin-sort-button" type="button" data-admin-sort="number">Oluşturulma <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
+          <th>İşlem</th>
+          <th><button class="admin-sort-button" type="button" data-admin-sort="number">Tarih (UTC) <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
         </tr></thead>
         <tbody>
         {{range .Payments}}
         <tr data-admin-table-row data-admin-table-key="merchant-payment-{{.ID}}" data-search="{{.SearchText}}">
           <td data-sort-value="{{.OrderID}}">
             <span class="admin-payment-session">
-              <button class="admin-expand-button" type="button" aria-label="{{if .OrderID}}{{.OrderID}}{{else}}{{.ShortID}}{{end}} payment detayını aç" aria-expanded="false" aria-controls="merchant-payment-{{.ID}}-details" data-admin-table-toggle="merchant-payment-{{.ID}}"><span aria-hidden="true"></span></button>
+              <button class="admin-expand-button" type="button" aria-label="{{if .OrderID}}{{.OrderID}}{{else}}{{.ShortID}}{{end}} ödeme ayrıntıları" aria-expanded="false" aria-controls="merchant-payment-{{.ID}}-details" data-admin-table-toggle="merchant-payment-{{.ID}}"><span aria-hidden="true"></span></button>
               <span>
                 <strong title="{{.OrderID}}">{{if .ProductName}}{{.ProductName}}{{else if .OrderID}}{{.OrderID}}{{else}}{{.ShortID}}{{end}}</strong>
-                <small title="{{.ID}}">session {{.ShortID}}</small>
+                <small title="{{.ID}}">{{.ShortID}}</small>
               </span>
             </span>
           </td>
@@ -659,23 +613,23 @@
               <span><strong>{{.SelectedAsset}}</strong><small>{{.SelectedChain}}</small></span>
             </span>
           </td>
-          <td data-sort-value="{{.AmountSort}}"><span class="admin-payment-amount"><strong>{{.AmountDisplay}}</strong><small>{{.Currency}}</small></span></td>
-          <td data-sort-value="{{.Status}}"><span class="merchant-status-pill {{.StatusClass}}">{{.StatusLabel}}</span></td>
+          <td data-sort-value="{{.AmountSort}}"><span class="payment-amount">{{template "panel-payment-amount" .}}</span></td>
+          <td data-sort-value="{{.Status}}"><span class="merchant-status-pill {{.StatusClass}}" title="{{.Status}}">{{.StatusLabel}}</span></td>
           <td>
             <div class="admin-merchant-actions">
               {{if .TxHash}}<code title="{{.TxHash}}">{{.TxHashShort}}</code>{{else}}<span class="text-xs font-semibold text-muted">tx -</span>{{end}}
-              <button class="merchant-row-button" type="button" data-copy-value="{{.CheckoutURL}}">Checkout</button>
+              <button class="merchant-row-button" type="button" data-copy-value="{{.CheckoutURL}}" title="Ödeme bağlantısını kopyala">Kopyala</button>
               <a class="merchant-row-button" href="{{.InvoiceURL}}" target="_blank" rel="noopener">Fatura</a>
             </div>
           </td>
-          <td class="text-xs font-semibold text-muted whitespace-nowrap" data-sort-value="{{.CreatedSort}}">{{.CreatedAt}}</td>
+          <td class="text-xs font-semibold text-muted whitespace-nowrap" data-sort-value="{{.CreatedSort}}">{{template "panel-payment-time" .}}</td>
         </tr>
         <tr class="admin-vault-detail-row admin-payment-detail-row" id="merchant-payment-{{.ID}}-details" data-admin-table-detail-for="merchant-payment-{{.ID}}" hidden>
           <td colspan="6">
             <div class="admin-payment-detail">
-              <div class="admin-payment-detail-item"><span>Payment ID</span><code title="{{.ID}}">{{.ID}}</code></div>
-              <div class="admin-payment-detail-item"><span>Product</span><strong>{{.ProductID}}</strong></div>
-              <div class="admin-payment-detail-item"><span>User</span><strong>{{.UserID}}</strong></div>
+              <div class="admin-payment-detail-item"><span>Ödeme kimliği</span><code title="{{.ID}}">{{.ID}}</code></div>
+              <div class="admin-payment-detail-item"><span>Ürün</span><strong>{{.ProductID}}</strong></div>
+              <div class="admin-payment-detail-item"><span>Müşteri</span><strong>{{.UserID}}</strong></div>
               <div class="admin-payment-detail-item"><span>Webhook</span><strong>{{.WebhookStatus}}{{if .WebhookAttempts}} · {{.WebhookAttempts}} deneme{{end}}</strong></div>
               {{block "admin-payment-origin" .}}
               <div class="admin-payment-detail-item">
@@ -687,13 +641,13 @@
                 <strong class="checkout-country">{{if .CheckoutIP}}{{if .CheckoutFlag}}<img src="/static/icons/flags/{{.CheckoutFlag}}.svg" width="16" height="16" alt="">{{end}}{{.CheckoutCountry}}{{if .CheckoutCountryCode}} ({{.CheckoutCountryCode}}){{end}}{{else}}—{{end}}</strong>
               </div>
               {{end}}
-              <div class="admin-payment-detail-item is-wide"><span>Checkout URL</span><code title="{{.CheckoutURL}}">{{.CheckoutURL}}</code></div>
-              <div class="admin-payment-detail-item is-wide"><span>Deposit address</span><code title="{{.DepositAddressFull}}">{{if .DepositAddressFull}}{{.DepositAddressFull}}{{else}}-{{end}}</code></div>
+              <div class="admin-payment-detail-item is-wide"><span>Ödeme bağlantısı</span><code title="{{.CheckoutURL}}">{{.CheckoutURL}}</code></div>
+              <div class="admin-payment-detail-item is-wide"><span>Yatırma adresi</span><code title="{{.DepositAddressFull}}">{{if .DepositAddressFull}}{{.DepositAddressFull}}{{else}}-{{end}}</code></div>
             </div>
           </td>
         </tr>
         {{end}}
-        <tr data-admin-table-empty hidden><td colspan="6" class="py-6 text-center text-sm text-muted">Payment bulunamadı.</td></tr>
+        <tr data-admin-table-empty hidden><td colspan="6" class="py-6 text-center text-sm text-muted">Eşleşen ödeme bulunamadı.</td></tr>
         </tbody>
       </table>
     </div>
@@ -704,34 +658,28 @@
 
   {{/* ══════ PAYMENTS ══════ */}}
   {{if eq .AdminPanel "payments"}}
-  <div class="overflow-hidden rounded-3xl border border-line bg-white shadow-sm" data-admin-live>
-    <div class="flex flex-wrap items-end justify-between gap-3 border-b border-line px-5 py-4">
-      <div>
-        <h2 class="m-0 text-lg font-black text-ink">Checkout sessions</h2>
-        <p class="m-0 mt-1 text-xs font-semibold text-muted">Yeni sessionlar önce</p>
-      </div>
-      <span class="rounded-full bg-wash px-3 py-1 text-xs font-black text-muted" data-admin-live-stats>{{.AdminPagination.Total}} session</span>
-    </div>
+  <header class="panel-heading"><h1 class="panel-title">Ödemeler</h1><p>Üye işyerlerine ait ödeme oturumları ve bildirimler.</p></header>
+  <div class="rounded-3xl border border-line bg-white" data-admin-live>
     <div class="admin-data-toolbar">
-      <input class="admin-data-search" type="search" placeholder="Sipariş, işyeri, durum, IP veya ülke ara" aria-label="Checkout sessions ara" autocomplete="off" spellcheck="false" data-admin-table-search="admin-payments-table">
+      <input class="admin-data-search" type="search" placeholder="Sipariş, işyeri, durum, IP veya ülke ara" aria-label="Ödemelerde ara" autocomplete="off" spellcheck="false" data-admin-table-search="admin-payments-table">
       <form class="admin-data-filter-form" method="get" action="{{.AdminPaymentsURL}}">
         {{template "admin-payment-status-select" .}}
         <input type="hidden" name="limit" value="{{.AdminPagination.Limit}}">
         <button type="submit">Uygula</button>
       </form>
-      <span class="admin-data-count" data-admin-table-count="admin-payments-table" data-total="{{.AdminPagination.Total}}" data-label="session">{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} session</span>
+      <span class="admin-data-count" data-admin-table-count="admin-payments-table" data-total="{{.AdminPagination.Total}}" data-label="ödeme">{{.AdminPagination.From}}–{{.AdminPagination.To}} / {{.AdminPagination.Total}} ödeme</span>
     </div>
     <div class="adm-wrap rounded-none border-0 border-t-0">
       <table class="adm-table admin-data-table admin-payments-table" id="admin-payments-table" data-admin-table>
         <thead>
           <tr>
-            <th><button class="admin-sort-button" type="button" data-admin-sort="text">Session <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
-            <th><button class="admin-sort-button" type="button" data-admin-sort="text">Merchant / Domain <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
-            <th><button class="admin-sort-button" type="button" data-admin-sort="text">Asset <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
+            <th><button class="admin-sort-button" type="button" data-admin-sort="text">Sipariş <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
+            <th><button class="admin-sort-button" type="button" data-admin-sort="text">İşletme <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
+            <th><button class="admin-sort-button" type="button" data-admin-sort="text">Varlık <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
             <th><button class="admin-sort-button" type="button" data-admin-sort="number">Tutar <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
-            <th><button class="admin-sort-button" type="button" data-admin-sort="text">Durum / Webhook <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
-            <th><button class="admin-sort-button" type="button" data-admin-sort="number">Tarih <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
-            <th>Aksiyon</th>
+            <th><button class="admin-sort-button" type="button" data-admin-sort="text">Durum <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
+            <th><button class="admin-sort-button" type="button" data-admin-sort="number">Tarih (UTC) <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
+            <th>İşlem</th>
           </tr>
         </thead>
         <tbody>
@@ -739,10 +687,10 @@
         <tr data-admin-table-row data-admin-table-key="{{.ID}}" data-search="{{.SearchText}}">
           <td data-sort-value="{{.OrderID}}">
             <span class="admin-payment-session">
-              <button class="admin-expand-button" type="button" aria-label="{{if .OrderID}}{{.OrderID}}{{else}}{{.ShortID}}{{end}} checkout detayını aç" aria-expanded="false" aria-controls="payment-{{.ID}}-details" data-admin-table-toggle="{{.ID}}"><span aria-hidden="true"></span></button>
+              <button class="admin-expand-button" type="button" aria-label="{{if .OrderID}}{{.OrderID}}{{else}}{{.ShortID}}{{end}} ödeme ayrıntıları" aria-expanded="false" aria-controls="payment-{{.ID}}-details" data-admin-table-toggle="{{.ID}}"><span aria-hidden="true"></span></button>
               <span>
                 <strong title="{{.OrderID}}">{{if .ProductName}}{{.ProductName}}{{else if .OrderID}}{{.OrderID}}{{else}}{{.ShortID}}{{end}}</strong>
-                <small title="{{.ID}}">session {{.ShortID}}</small>
+                <small title="{{.ID}}">{{.ShortID}}</small>
               </span>
             </span>
           </td>
@@ -757,26 +705,23 @@
               {{if .ChainLogoURL}}<img src="{{.ChainLogoURL}}" alt="{{.SelectedChain}}" class="adm-chain-icon">{{end}}
               <span>
                 <strong>{{.SelectedAsset}}</strong>
-                <small>{{.SelectedChain}}{{if and .DepositAddress (ne .DepositAddress "-")}} · {{.DepositAddress}}{{end}}</small>
+                <small>{{.SelectedChain}}</small>
               </span>
             </span>
           </td>
           <td data-sort-value="{{.AmountSort}}">
-            <span class="admin-payment-amount">
-              <strong>{{.AmountDisplay}}</strong>
-              <small>{{.Currency}}</small>
-            </span>
+            <span class="payment-amount">{{template "panel-payment-amount" .}}</span>
           </td>
           <td data-sort-value="{{.Status}} {{.WebhookStatus}}">
             <span class="admin-payment-state">
               <span class="merchant-status-pill {{.StatusClass}}" title="{{.Status}}">{{.StatusLabel}}</span>
-              <small>{{.WebhookStatus}}{{if .WebhookAttempts}} · {{.WebhookAttempts}} deneme{{end}}</small>
+              {{if and .WebhookStatus (ne .WebhookStatus "-")}}<small>{{.WebhookStatus}}{{if .WebhookAttempts}} · {{.WebhookAttempts}} deneme{{end}}</small>{{end}}
             </span>
           </td>
-          <td class="text-xs font-semibold text-muted whitespace-nowrap" data-sort-value="{{.CreatedSort}}">{{.CreatedAt}}</td>
+          <td class="text-xs font-semibold text-muted whitespace-nowrap" data-sort-value="{{.CreatedSort}}">{{template "panel-payment-time" .}}</td>
           <td>
             <div class="admin-payment-actions">
-              <button class="merchant-row-button" type="button" data-copy-value="{{.CheckoutURL}}">Checkout</button>
+              <button class="merchant-row-button" type="button" data-copy-value="{{.CheckoutURL}}" title="Ödeme bağlantısını kopyala">Kopyala</button>
               <a class="merchant-row-button" href="{{.InvoiceURL}}" target="_blank" rel="noopener">Fatura</a>
             </div>
           </td>
@@ -785,51 +730,51 @@
           <td colspan="7">
             <div class="admin-payment-detail">
               <div class="admin-payment-detail-item">
-                <span>Payment ID</span>
+                <span>Ödeme kimliği</span>
                 <code title="{{.ID}}">{{.ID}}</code>
               </div>
               <div class="admin-payment-detail-item">
-                <span>Order</span>
+                <span>Sipariş</span>
                 <strong>{{if .OrderID}}{{.OrderID}}{{else}}-{{end}}</strong>
               </div>
               <div class="admin-payment-detail-item">
-                <span>Product</span>
+                <span>Ürün</span>
                 <strong>{{.ProductID}}</strong>
               </div>
               <div class="admin-payment-detail-item">
-                <span>User</span>
+                <span>Müşteri</span>
                 <strong>{{.UserID}}</strong>
               </div>
               <div class="admin-payment-detail-item">
-                <span>Link type</span>
+                <span>Bağlantı türü</span>
                 <strong>{{.LinkType}}</strong>
               </div>
               <div class="admin-payment-detail-item">
-                <span>Status</span>
-                <strong>{{.Status}}</strong>
+                <span>Durum</span>
+                <strong title="{{.Status}}">{{.StatusLabel}}</strong>
               </div>
               {{template "admin-payment-origin" .}}
               <div class="admin-payment-detail-item is-wide">
-                <span>Checkout URL</span>
+                <span>Ödeme bağlantısı</span>
                 <code title="{{.CheckoutURL}}">{{.CheckoutURL}}</code>
               </div>
               <div class="admin-payment-detail-item is-wide">
-                <span>Invoice URL</span>
+                <span>Fatura bağlantısı</span>
                 <code title="{{.InvoiceURL}}">{{.InvoiceURL}}</code>
               </div>
               <div class="admin-payment-detail-item is-wide">
-                <span>Deposit address</span>
+                <span>Yatırma adresi</span>
                 <code title="{{.DepositAddressFull}}">{{if .DepositAddressFull}}{{.DepositAddressFull}}{{else}}-{{end}}</code>
               </div>
               <div class="admin-payment-detail-item is-wide">
-                <span>Tx hash</span>
+                <span>İşlem kimliği</span>
                 <code title="{{.TxHash}}">{{if .TxHash}}{{.TxHash}}{{else}}-{{end}}</code>
               </div>
             </div>
           </td>
         </tr>
         {{end}}
-        <tr data-admin-table-empty hidden><td colspan="7" class="py-8 text-center text-sm text-muted">Checkout session bulunamadı.</td></tr>
+        <tr data-admin-table-empty hidden><td colspan="7" class="py-8 text-center text-sm text-muted">Eşleşen ödeme bulunamadı.</td></tr>
         </tbody>
       </table>
     </div>
@@ -839,17 +784,31 @@
 
   {{/* ══════ VAULT ══════ */}}
   {{if eq .AdminPanel "vault"}}
+    <header class="panel-heading"><h1 class="panel-title">Hazine</h1><p>Platform komisyonlarını ve ağlara göre bakiyeleri yönetin.</p></header>
+  <form class="mb-4 grid items-end gap-4 rounded-3xl border border-line bg-white p-5" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr))" method="post" action="/admin/fees">
+    <div style="grid-column:1/-1">
+      <h2 class="m-0 text-lg font-black text-ink">{{template "panel-icon" "filter"}}Komisyon oranları</h2>
+      <p class="m-0 mt-0.5 text-xs font-semibold text-muted">Oranlar yeni işlemler için geçerlidir. Ağ ücretlerini platform öder. Eksiye düşen kasaları ağın yerel varlığıyla tamamlayın.</p>
+    </div>
+    <label class="grid gap-1.5"><span class="text-xs font-black text-muted">Ödeme (%)</span>
+      <input class="w-full min-h-11 rounded-2xl border border-line bg-wash px-3 font-mono text-sm font-semibold text-ink outline-none focus:border-accent" name="payment_percent" inputmode="decimal" required maxlength="5" value="{{.PlatformFees.PaymentInput}}"></label>
+    <label class="grid gap-1.5"><span class="text-xs font-black text-muted">Çekim (%)</span>
+      <input class="w-full min-h-11 rounded-2xl border border-line bg-wash px-3 font-mono text-sm font-semibold text-ink outline-none focus:border-accent" name="withdrawal_percent" inputmode="decimal" required maxlength="5" value="{{.PlatformFees.WithdrawalInput}}"></label>
+    <label class="grid gap-1.5"><span class="text-xs font-black text-muted">İade (%)</span>
+      <input class="w-full min-h-11 rounded-2xl border border-line bg-wash px-3 font-mono text-sm font-semibold text-ink outline-none focus:border-accent" name="refund_percent" inputmode="decimal" required maxlength="5" value="{{.PlatformFees.RefundInput}}"></label>
+    <button class="inline-flex min-h-11 items-center justify-center rounded-2xl bg-ink px-5 text-sm font-extrabold text-white hover:opacity-80" type="submit">Kaydet</button>
+  </form>
   <div class="rounded-3xl border border-line bg-white">
     <div class="flex flex-wrap items-end justify-between gap-3 border-b border-line px-5 py-4">
       <div>
-        <h2 class="m-0 text-lg font-black text-ink">Vault</h2>
-        <p class="m-0 mt-0.5 text-xs font-semibold text-muted">Ledger hesap toplamları</p>
+        <h2 class="m-0 text-lg font-black text-ink">{{template "panel-icon" "bank"}}Kasa bakiyeleri</h2>
+        <p class="m-0 mt-0.5 text-xs font-semibold text-muted">Hesap türüne göre toplam tutarlar</p>
       </div>
-      <span class="inline-flex rounded-full bg-wash px-3 py-1 text-xs font-black text-muted">{{.AdminPagination.Total}} asset</span>
+      <span class="inline-flex rounded-full bg-wash px-3 py-1 text-xs font-black text-muted">{{.AdminPagination.Total}} varlık</span>
     </div>
     <div class="admin-data-toolbar">
-      <input class="admin-data-search" type="search" placeholder="Vault ara" aria-label="Vault ara" autocomplete="off" spellcheck="false" data-admin-table-search="admin-vault-table">
-      <span class="admin-data-count" data-admin-table-count="admin-vault-table" data-total="{{len .AdminVaults}}">{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} asset</span>
+      <input class="admin-data-search" type="search" placeholder="Kasada ara" aria-label="Kasada ara" autocomplete="off" spellcheck="false" data-admin-table-search="admin-vault-table">
+      <span class="admin-data-count" data-admin-table-count="admin-vault-table" data-total="{{len .AdminVaults}}">{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} varlık</span>
     </div>
     <div class="adm-wrap rounded-none border-0 border-t-0">
       <table class="adm-table admin-data-table" id="admin-vault-table" data-admin-table>
@@ -863,6 +822,7 @@
             <th><button class="admin-sort-button" type="button" data-admin-sort="number">Çekim hold <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
             <th><button class="admin-sort-button" type="button" data-admin-sort="number">Refund hold <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
             <th><button class="admin-sort-button" type="button" data-admin-sort="number">Recover transit <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
+            <th><button class="admin-sort-button" type="button" data-admin-sort="number">Komisyon − ağ ücreti <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
           </tr>
         </thead>
         <tbody>
@@ -887,9 +847,10 @@
           <td class="font-mono whitespace-nowrap text-amber-700" data-sort-value="{{.WithdrawalSort}}">{{.WithdrawalDisplay}} <span class="text-xs">{{.Symbol}}</span></td>
           <td class="font-mono whitespace-nowrap text-amber-700" data-sort-value="{{.RefundSort}}">{{.RefundDisplay}} <span class="text-xs">{{.Symbol}}</span></td>
           <td class="font-mono whitespace-nowrap text-blue-700" data-sort-value="{{.SweepSort}}">{{.SweepDisplay}} <span class="text-xs">{{.Symbol}}</span></td>
+          <td class="font-mono whitespace-nowrap" data-sort-value="{{.FeesSort}}">{{.FeesDisplay}} <span class="text-xs text-muted">{{.Symbol}}</span></td>
         </tr>
         <tr class="admin-vault-detail-row" id="{{.ID}}-details" data-admin-table-detail-for="{{.ID}}" hidden>
-          <td colspan="8">
+          <td colspan="9">
             <div class="admin-vault-detail">
               <table class="admin-vault-detail-table">
                 <thead>
@@ -902,6 +863,7 @@
                     <th>Çekim hold</th>
                     <th>Refund hold</th>
                     <th>Recover transit</th>
+                    <th>Komisyon − ağ ücreti</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -925,6 +887,7 @@
                     <td class="font-mono whitespace-nowrap text-amber-700">{{.WithdrawalDisplay}} <span class="text-xs">{{.Symbol}}</span></td>
                     <td class="font-mono whitespace-nowrap text-amber-700">{{.RefundDisplay}} <span class="text-xs">{{.Symbol}}</span></td>
                     <td class="font-mono whitespace-nowrap text-blue-700">{{.SweepDisplay}} <span class="text-xs">{{.Symbol}}</span></td>
+                    <td class="font-mono whitespace-nowrap">{{.FeesDisplay}} <span class="text-xs text-muted">{{.Symbol}}</span></td>
                   </tr>
                   {{end}}
                 </tbody>
@@ -933,9 +896,9 @@
           </td>
         </tr>
         {{else}}
-        <tr><td colspan="8" class="py-8 text-center text-sm text-muted">Vault bakiyesi yok.</td></tr>
+        <tr><td colspan="9" class="py-8 text-center text-sm text-muted">Vault bakiyesi yok.</td></tr>
         {{end}}
-        <tr data-admin-table-empty hidden><td colspan="8" class="py-8 text-center text-sm text-muted">Sonuç bulunamadı.</td></tr>
+        <tr data-admin-table-empty hidden><td colspan="9" class="py-8 text-center text-sm text-muted">Sonuç bulunamadı.</td></tr>
         </tbody>
       </table>
     </div>
@@ -945,17 +908,18 @@
 
 	  {{/* ══════ SUPPORTED ASSETS ══════ */}}
 	  {{if eq .AdminPanel "assets"}}
+    <header class="panel-heading"><h1 class="panel-title">Varlıklar</h1><p>Desteklenen ağları, token sözleşmelerini ve ondalık basamakları inceleyin.</p></header>
 	  <div class="rounded-3xl border border-line bg-white">
 	    <div class="flex flex-wrap items-end justify-between gap-3 border-b border-line px-5 py-4">
 	      <div>
-	        <h2 class="m-0 text-lg font-black text-ink">Supported assets</h2>
-	        <p class="m-0 mt-0.5 text-xs font-semibold text-muted">Registry'de aktif chain/asset tanımları. Teknik identifier değerleri satır detayında.</p>
+	        <h2 class="m-0 text-lg font-black text-ink">{{template "panel-icon" "wallet"}}Varlık listesi</h2>
+	        <p class="m-0 mt-0.5 text-xs font-semibold text-muted">Bir varlığın teknik bilgileri için satırı açın.</p>
 	      </div>
-	      <span class="inline-flex rounded-full bg-wash px-3 py-1 text-xs font-black text-muted">{{.AdminPagination.Total}} asset</span>
+	      <span class="inline-flex rounded-full bg-wash px-3 py-1 text-xs font-black text-muted">{{.AdminPagination.Total}} varlık</span>
 	    </div>
 	    <div class="admin-data-toolbar">
 	      <input class="admin-data-search" type="search" placeholder="Chain, asset, type veya identifier ara" aria-label="Supported assets ara" autocomplete="off" spellcheck="false" data-admin-table-search="admin-assets-table">
-	      <span class="admin-data-count" data-admin-table-count="admin-assets-table" data-total="{{len .AdminAssets}}">{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} asset</span>
+	      <span class="admin-data-count" data-admin-table-count="admin-assets-table" data-total="{{len .AdminAssets}}">{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} varlık</span>
 	    </div>
 	    <div class="adm-wrap rounded-none border-0 border-t-0">
 	      <table class="adm-table admin-data-table admin-assets-table" id="admin-assets-table" data-admin-table>
@@ -1036,10 +1000,11 @@
 
 	  {{/* ══════ DEPOSITS ══════ */}}
 	  {{if eq .AdminPanel "deposits"}}
+    <header class="panel-heading"><h1 class="panel-title">Gelen transferler</h1><p>Üye işyerlerinin cüzdanlarına ulaşan transferleri inceleyin.</p></header>
   <div class="overflow-hidden rounded-3xl border border-line bg-white shadow-sm" data-admin-live>
     <div class="flex flex-wrap items-end justify-between gap-3 border-b border-line px-5 py-4">
       <div>
-        <h2 class="m-0 text-base font-black text-ink">On-chain deposits</h2>
+        <h2 class="m-0 text-base font-black text-ink">{{template "panel-icon" "in"}}Gelen transferler</h2>
         <p class="m-0 mt-0.5 text-xs font-semibold text-muted" data-admin-live-stats>{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} kayıt</p>
         {{if or .AdminDepositFromFilter .AdminDepositToFilter .AdminDepositHashFilter}}
         <p class="m-0 mt-0.5 text-xs font-semibold text-muted">Filtreli sonuçlar · <a class="text-accent hover:underline" href="/admin/deposits">Temizle</a></p>
@@ -1048,20 +1013,20 @@
       {{/* Filter form */}}
       <form class="flex flex-wrap items-end gap-2" method="get" action="/admin/deposits">
         <label class="grid gap-1">
-          <span class="text-[10px] font-black uppercase tracking-[0.06em] text-muted">From adresi</span>
+          <span class="text-[10px] font-black uppercase tracking-[0.06em] text-muted">Gönderen adres</span>
           <input class="min-h-9 w-48 rounded-xl border border-line bg-wash px-3 text-xs font-semibold text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accentSoft" name="from" type="text" value="{{.AdminDepositFromFilter}}" placeholder="0x... veya adres">
         </label>
         <label class="grid gap-1">
-          <span class="text-[10px] font-black uppercase tracking-[0.06em] text-muted">To adresi</span>
+          <span class="text-[10px] font-black uppercase tracking-[0.06em] text-muted">Alıcı adres</span>
           <input class="min-h-9 w-48 rounded-xl border border-line bg-wash px-3 text-xs font-semibold text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accentSoft" name="to" type="text" value="{{.AdminDepositToFilter}}" placeholder="0x... veya adres">
         </label>
         <label class="grid gap-1">
-          <span class="text-[10px] font-black uppercase tracking-[0.06em] text-muted">TX Hash</span>
+          <span class="text-[10px] font-black uppercase tracking-[0.06em] text-muted">İşlem kimliği</span>
           <input class="min-h-9 w-52 rounded-xl border border-line bg-wash px-3 text-xs font-semibold text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accentSoft" name="hash" type="text" value="{{.AdminDepositHashFilter}}" placeholder="0x tam hash">
         </label>
         <label class="grid gap-1">
-          <span class="text-[10px] font-black uppercase tracking-[0.06em] text-muted">Limit</span>
-          <select class="min-h-9 rounded-xl border border-line bg-wash px-3 text-xs font-semibold text-ink outline-none focus:border-accent" name="limit">
+          <span class="text-[10px] font-black uppercase tracking-[0.06em] text-muted">Satır</span>
+          <select data-native-select="true" class="min-h-9 rounded-xl border border-line bg-wash px-3 text-xs font-semibold text-ink outline-none focus:border-accent" name="limit">
             <option value="25"{{if eq .AdminPagination.Limit 25}} selected{{end}}>25</option>
             <option value="50"{{if eq .AdminPagination.Limit 50}} selected{{end}}>50</option>
             <option value="100"{{if eq .AdminPagination.Limit 100}} selected{{end}}>100</option>
@@ -1077,16 +1042,16 @@
       </form>
     </div>
     <div class="admin-data-toolbar">
-      <input class="admin-data-search" type="search" placeholder="Hash, adres, user, chain veya status ara" aria-label="Deposits ara" autocomplete="off" spellcheck="false" data-admin-table-search="admin-deposits-table">
-      <span class="admin-data-count" data-admin-table-count="admin-deposits-table" data-total="{{.AdminPagination.Total}}" data-label="deposit">{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} deposit</span>
+      <input class="admin-data-search" type="search" placeholder="İşlem, adres, kullanıcı veya ağ ara" aria-label="Transferlerde ara" autocomplete="off" spellcheck="false" data-admin-table-search="admin-deposits-table">
+      <span class="admin-data-count" data-admin-table-count="admin-deposits-table" data-total="{{.AdminPagination.Total}}" data-label="transfer">{{.AdminPagination.From}}–{{.AdminPagination.To}} / {{.AdminPagination.Total}} transfer</span>
     </div>
     <div class="adm-wrap rounded-none border-0 border-t-0">
       <table class="adm-table admin-data-table admin-deposits-table" id="admin-deposits-table" data-admin-table>
         <thead>
           <tr>
-            <th><button class="admin-sort-button" type="button" data-admin-sort="text">TX / User <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
+            <th><button class="admin-sort-button" type="button" data-admin-sort="text">İşlem / Kullanıcı <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
             <th><button class="admin-sort-button" type="button" data-admin-sort="text">Adres akışı <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
-            <th><button class="admin-sort-button" type="button" data-admin-sort="text">Chain / Asset <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
+            <th><button class="admin-sort-button" type="button" data-admin-sort="text">Ağ / Varlık <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
             <th><button class="admin-sort-button" type="button" data-admin-sort="number">Tutar <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
             <th><button class="admin-sort-button" type="button" data-admin-sort="text">Durum <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
             <th><button class="admin-sort-button" type="button" data-admin-sort="text">Webhook <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
@@ -1164,7 +1129,7 @@
           </td>
         </tr>
         {{end}}
-        <tr data-admin-table-empty hidden><td colspan="7" class="py-8 text-center text-sm text-muted">Deposit bulunamadı.</td></tr>
+        <tr data-admin-table-empty hidden><td colspan="7" class="py-8 text-center text-sm text-muted">Transfer bulunamadı.</td></tr>
         </tbody>
       </table>
     </div>
@@ -1174,28 +1139,29 @@
 
   {{/* ══════ WITHDRAWALS ══════ */}}
   {{if eq .AdminPanel "withdrawals"}}
+    <header class="panel-heading"><h1 class="panel-title">Çekim talepleri</h1><p>Alıcı adresini ve tutarı kontrol edip bekleyen talepleri değerlendirin.</p></header>
   <div class="overflow-hidden rounded-3xl border border-line bg-white shadow-sm" data-admin-live>
     <div class="flex flex-wrap items-end justify-between gap-3 border-b border-line px-5 py-4">
       <div>
-        <h2 class="m-0 text-lg font-black text-ink">Çekim talepleri</h2>
+        <h2 class="m-0 text-lg font-black text-ink">{{template "panel-icon" "out"}}Talepler</h2>
         <p class="m-0 mt-0.5 text-xs font-semibold text-muted" data-admin-live-stats>{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} kayıt{{if .AdminWithdrawalStatusFilter}} · Filtre: {{.AdminWithdrawalStatusFilter}}{{end}}</p>
       </div>
       <form class="flex flex-wrap items-end gap-2" method="get" action="/admin/withdrawals">
         <label class="grid gap-1">
-          <span class="text-[10px] font-black uppercase tracking-[0.06em] text-muted">Status</span>
-          <select class="min-h-9 rounded-xl border border-line bg-wash px-3 text-xs font-semibold text-ink outline-none focus:border-accent" name="status">
+          <span class="text-[10px] font-black uppercase tracking-[0.06em] text-muted">Durum</span>
+          <select data-native-select="true" class="min-h-9 rounded-xl border border-line bg-wash px-3 text-xs font-semibold text-ink outline-none focus:border-accent" name="status">
             <option value="">Tümü</option>
-            <option value="pending"{{if eq .AdminWithdrawalStatusFilter "pending"}} selected{{end}}>pending</option>
-            <option value="processing"{{if eq .AdminWithdrawalStatusFilter "processing"}} selected{{end}}>processing</option>
-            <option value="approved"{{if eq .AdminWithdrawalStatusFilter "approved"}} selected{{end}}>approved</option>
-            <option value="finalized"{{if eq .AdminWithdrawalStatusFilter "finalized"}} selected{{end}}>finalized</option>
-            <option value="rejected"{{if eq .AdminWithdrawalStatusFilter "rejected"}} selected{{end}}>rejected</option>
-            <option value="failed"{{if eq .AdminWithdrawalStatusFilter "failed"}} selected{{end}}>failed</option>
+            <option value="pending"{{if eq .AdminWithdrawalStatusFilter "pending"}} selected{{end}}>Bekliyor</option>
+            <option value="processing"{{if eq .AdminWithdrawalStatusFilter "processing"}} selected{{end}}>İşleniyor</option>
+            <option value="approved"{{if eq .AdminWithdrawalStatusFilter "approved"}} selected{{end}}>Onaylandı</option>
+            <option value="finalized"{{if eq .AdminWithdrawalStatusFilter "finalized"}} selected{{end}}>Tamamlandı</option>
+            <option value="rejected"{{if eq .AdminWithdrawalStatusFilter "rejected"}} selected{{end}}>Reddedildi</option>
+            <option value="failed"{{if eq .AdminWithdrawalStatusFilter "failed"}} selected{{end}}>Başarısız</option>
           </select>
         </label>
         <label class="grid gap-1">
-          <span class="text-[10px] font-black uppercase tracking-[0.06em] text-muted">Limit</span>
-          <select class="min-h-9 rounded-xl border border-line bg-wash px-3 text-xs font-semibold text-ink outline-none focus:border-accent" name="limit">
+          <span class="text-[10px] font-black uppercase tracking-[0.06em] text-muted">Satır</span>
+          <select data-native-select="true" class="min-h-9 rounded-xl border border-line bg-wash px-3 text-xs font-semibold text-ink outline-none focus:border-accent" name="limit">
             <option value="25"{{if eq .AdminPagination.Limit 25}} selected{{end}}>25</option>
             <option value="50"{{if eq .AdminPagination.Limit 50}} selected{{end}}>50</option>
             <option value="100"{{if eq .AdminPagination.Limit 100}} selected{{end}}>100</option>
@@ -1209,7 +1175,7 @@
       </form>
     </div>
     <div class="admin-data-toolbar">
-      <input class="admin-data-search" type="search" placeholder="Merchant, wallet, adres, tx veya status ara" aria-label="Withdrawals ara" autocomplete="off" spellcheck="false" data-admin-table-search="admin-withdrawals-table">
+      <input class="admin-data-search" type="search" placeholder="İşyeri, cüzdan, adres veya durum ara" aria-label="Çekimlerde ara" autocomplete="off" spellcheck="false" data-admin-table-search="admin-withdrawals-table">
       <span class="admin-data-count" data-admin-table-count="admin-withdrawals-table" data-total="{{.AdminPagination.Total}}" data-label="talep">{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} talep</span>
     </div>
     <div class="adm-wrap rounded-none border-0 border-t-0">
@@ -1217,8 +1183,8 @@
         <thead>
           <tr>
             <th><button class="admin-sort-button" type="button" data-admin-sort="text">Talep <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
-            <th><button class="admin-sort-button" type="button" data-admin-sort="text">Merchant / Wallet <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
-            <th><button class="admin-sort-button" type="button" data-admin-sort="number">Asset / Tutar <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
+            <th><button class="admin-sort-button" type="button" data-admin-sort="text">İşyeri / Cüzdan <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
+            <th><button class="admin-sort-button" type="button" data-admin-sort="number">Varlık / Tutar <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
             <th><button class="admin-sort-button" type="button" data-admin-sort="text">Hedef <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
             <th><button class="admin-sort-button" type="button" data-admin-sort="text">Durum <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
             <th><button class="admin-sort-button" type="button" data-admin-sort="number">Tarih <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
@@ -1240,8 +1206,8 @@
           <td>
             <span class="admin-withdrawal-cell">
               <strong title="{{.MerchantName}}">{{.MerchantName}}</strong>
-              <small title="{{.MerchantID}}">merchant {{.ShortMerchantID}}</small>
-              <small title="{{.WalletID}}">wallet {{.ShortWalletID}}</small>
+              <small title="{{.MerchantID}}">İşletme · {{.ShortMerchantID}}</small>
+              <small title="{{.WalletID}}">Cüzdan · {{.ShortWalletID}}</small>
             </span>
           </td>
           <td data-sort-value="{{.AmountRaw}}">
@@ -1249,7 +1215,7 @@
               {{if .ChainLogoURL}}<img src="{{.ChainLogoURL}}" alt="{{.Chain}}" class="adm-chain-icon">{{end}}
               <span>
                 <strong>{{.AmountDisplay}} {{.Symbol}}</strong>
-                <small>{{.Chain}}{{if .Token}} · token{{else}} · native{{end}}</small>
+                <small>{{.Chain}}{{if .Token}} · Token{{else}} · Yerel varlık{{end}}</small>
               </span>
             </span>
           </td>
@@ -1283,7 +1249,7 @@
                 <code title="{{.ID}}">{{.ID}}</code>
               </div>
               <div class="admin-withdrawal-detail-item">
-                <span>Wallet ID</span>
+                <span>Cüzdan kimliği</span>
                 <code title="{{.WalletID}}">{{.WalletID}}</code>
               </div>
               <div class="admin-withdrawal-detail-item">
@@ -1338,17 +1304,18 @@
 
   {{/* ══════ READINESS ══════ */}}
   {{if eq .AdminPanel "readiness"}}
+    <header class="panel-heading"><h1 class="panel-title">Canlıya geçiş</h1><p>Servislerin durumunu ve canlıya geçişi engelleyen kontrolleri inceleyin.</p></header>
   <div class="grid gap-4">
     <section class="rounded-3xl border border-line bg-white p-5">
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <span class="text-[10px] font-black uppercase tracking-[0.08em] text-muted">Launch readiness</span>
-          <h2 class="m-0 mt-1 text-lg font-black text-ink">Readiness gate checklist</h2>
-          <p class="m-0 mt-1 max-w-3xl text-xs font-semibold text-muted">Controlled beta, real-funds production, wallet-provider custody ve exchange-grade tracking claim'leri ayrı kanıt ve blocker listeleriyle değerlendirilir.</p>
+          <span class="text-[10px] font-black uppercase tracking-[0.08em] text-muted">Sistem durumu</span>
+          <h2 class="m-0 mt-1 text-lg font-black text-ink">{{template "panel-icon" "list"}}Hazırlık kontrolleri</h2>
+          <p class="m-0 mt-1 max-w-3xl text-xs font-semibold text-muted">Her kullanım koşulu için gerekli kontroller ve eksikler ayrı listelenir.</p>
         </div>
         <div class="grid gap-1 text-right">
           <span class="badge {{if .AdminReadinessReady}}badge-green{{else}}badge-red{{end}}">{{if .AdminReadinessReady}}ready{{else}}blocked{{end}}</span>
-          <span class="text-[11px] font-semibold text-muted">Last checked {{.AdminReadinessCheckedAt}}</span>
+          <span class="text-[11px] font-semibold text-muted">Son kontrol · {{.AdminReadinessCheckedAt}}</span>
         </div>
       </div>
     </section>
@@ -1416,11 +1383,12 @@
 
   {{/* ══════ METRICS ══════ */}}
   {{if eq .AdminPanel "metrics"}}
+    <header class="panel-heading"><h1 class="panel-title">Metrikler</h1><p>Hizmetlerin durumunu ve müdahale gerektiren sorunları izleyin.</p></header>
   <div class="admin-metrics-page">
     <section class="admin-metrics-compact-head is-{{.AdminMetricsSummary.Tone}}">
       <div>
-        <span>Operational metrics</span>
-        <h2>Metrics</h2>
+        <span>İşletim durumu</span>
+        <h2>Hizmet özeti</h2>
         <p>{{.AdminMetricsSummary.Headline}}</p>
       </div>
       <div class="admin-metrics-head-actions">
@@ -1548,11 +1516,12 @@
 
   {{/* ══════ PROVIDER HEALTH ══════ */}}
   {{if eq .AdminPanel "provider-health"}}
+    <header class="panel-heading"><h1 class="panel-title">Sağlayıcı durumu</h1><p>Her ağın kullandığı sağlayıcıyı ve son bağlantı durumunu inceleyin.</p></header>
   <div class="rounded-3xl border border-line bg-white">
     <div class="flex flex-wrap items-start justify-between gap-3 border-b border-line px-5 py-4">
       <div>
-        <h2 class="m-0 text-lg font-black text-ink">Provider health</h2>
-        <p class="m-0 mt-1 text-sm font-semibold text-muted">RPC/provider snapshot source-of-truth: chain lag, selected provider, fallback policy, stale head ve readiness evidence.</p>
+        <h2 class="m-0 text-lg font-black text-ink">{{template "panel-icon" "chart"}}RPC bağlantıları</h2>
+        <p class="m-0 mt-1 text-sm font-semibold text-muted">Son blok, gecikme ve yedek sağlayıcı bilgileri.</p>
       </div>
       <a class="inline-flex min-h-9 items-center justify-center rounded-full border border-line bg-wash px-4 text-xs font-extrabold text-ink hover:bg-white" href="/api/v1/common/readiness">Readiness API</a>
     </div>
@@ -1590,7 +1559,7 @@
           <td><time class="text-xs font-semibold text-muted">{{.CheckedAt}}</time></td>
         </tr>
         {{else}}
-        <tr><td colspan="7" class="py-8 text-center text-sm text-muted">Provider health snapshot yok. Production readiness bu durumda provider health'i blocking sayar; worker snapshot üretimini ve /api/v1/common/readiness çıktısını kontrol edin.</td></tr>
+        <tr><td colspan="7" class="py-8 text-center text-sm text-muted">Henüz sağlayıcı ölçümü yok. Production readiness bu durumda provider health'i blocking sayar; worker snapshot üretimini ve /api/v1/common/readiness çıktısını kontrol edin.</td></tr>
         {{end}}
         </tbody>
       </table>
@@ -1600,12 +1569,13 @@
 
   {{/* ══════ NETWORK OPERATIONAL MODES ══════ */}}
   {{if eq .AdminPanel "networks"}}
+    <header class="panel-heading"><h1 class="panel-title">Ağ ayarları</h1><p>Para yatırma ve çekme izinlerini ağ bazında yönetin.</p></header>
   <div class="grid gap-4">
     <div class="rounded-3xl border border-line bg-white px-5 py-4">
       <div class="flex flex-col justify-between gap-3 lg:flex-row lg:items-start">
         <div>
-          <h2 class="m-0 text-lg font-black text-ink">Network operasyon modları</h2>
-          <p class="m-0 mt-1 max-w-3xl text-sm font-semibold text-muted">Her network için yeni deposit ve withdrawal girişlerini merkezi olarak açıp kapatın. Durum veritabanında tutulur; yeniden başlatma veya environment değişikliği gerekmez.</p>
+          <h2 class="m-0 text-lg font-black text-ink">{{template "panel-icon" "filter"}}İşlem izinleri</h2>
+          <p class="m-0 mt-1 max-w-3xl text-sm font-semibold text-muted">Değişiklikler kaydedildiğinde yeni işlemlere uygulanır.</p>
         </div>
         <div class="flex flex-wrap gap-2 text-xs font-extrabold">
           <span class="badge badge-green">active: tüm akışlar açık</span>
@@ -1681,10 +1651,11 @@
 
   {{/* ══════ REFUNDS ══════ */}}
   {{if eq .AdminPanel "refunds"}}
+    <header class="panel-heading"><h1 class="panel-title">İadeler</h1><p>İade işlemlerini, alıcıları ve ağ onaylarını takip edin.</p></header>
   <div class="rounded-3xl border border-line bg-white">
     <div class="flex flex-wrap items-end justify-between gap-3 border-b border-line px-5 py-4">
       <div>
-        <h2 class="m-0 text-lg font-black text-ink">Refund talepleri</h2>
+        <h2 class="m-0 text-lg font-black text-ink">{{template "panel-icon" "reload"}}İade talepleri</h2>
         {{if .AdminRefundStatusFilter}}<p class="m-0 mt-0.5 text-xs font-semibold text-muted">Filtreli: {{.AdminRefundStatusFilter}} · <a class="text-accent hover:underline" href="/admin/refunds">Temizle</a></p>{{end}}
       </div>
       <form class="flex flex-wrap items-end gap-2" method="get" action="/admin/refunds">
@@ -1744,24 +1715,25 @@
 
   {{/* ══════ WALLETS ══════ */}}
   {{if eq .AdminPanel "wallets"}}
+    <header class="panel-heading"><h1 class="panel-title">Cüzdanlar</h1><p>Üye işyerlerine ait adresleri ve bakiyeleri görüntüleyin.</p></header>
   <div class="rounded-3xl border border-line bg-white">
     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
       <div>
-        <h2 class="m-0 text-base font-black text-ink">Wallets</h2>
-        <p class="m-0 mt-1 text-xs font-semibold text-muted">{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} kayıt · bakiye = onaylı depositler toplamı</p>
+        <h2 class="m-0 text-base font-black text-ink">{{template "panel-icon" "wallet"}}Cüzdan listesi</h2>
+        <p class="m-0 mt-1 text-xs font-semibold text-muted">{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} kayıt · Kesinleşmiş transferler</p>
       </div>
       <span class="text-xs font-bold text-muted">Toplam: {{.WalletCountAll}}</span>
     </div>
     <div class="admin-data-toolbar">
-      <input class="admin-data-search" type="search" placeholder="Wallet, merchant, domain, user, product, adres veya asset ara" aria-label="Wallet ara" autocomplete="off" spellcheck="false" data-admin-table-search="admin-wallets-table">
-      <span class="admin-data-count" data-admin-table-count="admin-wallets-table" data-total="{{.AdminPagination.Total}}" data-label="wallet">{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} wallet</span>
+      <input class="admin-data-search" type="search" placeholder="Cüzdan, işletme, adres veya varlık ara" aria-label="Wallet ara" autocomplete="off" spellcheck="false" data-admin-table-search="admin-wallets-table">
+      <span class="admin-data-count" data-admin-table-count="admin-wallets-table" data-total="{{.AdminPagination.Total}}" data-label="cüzdan">{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} cüzdan</span>
     </div>
     <div class="adm-wrap rounded-none border-0 border-t-0">
       <table class="adm-table admin-data-table admin-wallets-table" id="admin-wallets-table" data-admin-table>
         <thead><tr>
-          <th><button class="admin-sort-button" type="button" data-admin-sort="text">Wallet <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
-          <th><button class="admin-sort-button" type="button" data-admin-sort="text">Merchant / Domain <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
-          <th><button class="admin-sort-button" type="button" data-admin-sort="text">Owner <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
+          <th><button class="admin-sort-button" type="button" data-admin-sort="text">Cüzdan <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
+          <th><button class="admin-sort-button" type="button" data-admin-sort="text">İşletme / Alan adı <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
+          <th><button class="admin-sort-button" type="button" data-admin-sort="text">Sahip <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
           <th><button class="admin-sort-button" type="button" data-admin-sort="number">Adres <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
           <th><button class="admin-sort-button" type="button" data-admin-sort="number">Bakiye <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
           <th><button class="admin-sort-button" type="button" data-admin-sort="text">Oluşturulma <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
@@ -1808,7 +1780,7 @@
           <td colspan="6">
             <div class="admin-wallet-detail">
               <div class="admin-wallet-detail-block">
-                <span>Wallet ID</span>
+                <span>Cüzdan kimliği</span>
                 <code title="{{.ID}}">{{.ID}}</code>
               </div>
               <div class="admin-wallet-detail-block">
@@ -1856,7 +1828,7 @@
           </td>
         </tr>
         {{end}}
-        <tr data-admin-table-empty hidden><td colspan="6" class="py-8 text-center text-sm text-muted">Wallet bulunamadı.</td></tr>
+        <tr data-admin-table-empty hidden><td colspan="6" class="py-8 text-center text-sm text-muted">Cüzdan bulunamadı.</td></tr>
         </tbody>
       </table>
     </div>
@@ -1866,16 +1838,16 @@
 
   {{/* ══════ ACTIVITY ══════ */}}
   {{if eq .AdminPanel "activity"}}
+    <header class="panel-heading"><h1 class="panel-title">Aktivite</h1><p>Hesap hareketlerini ve yönetici işlemlerini inceleyin.</p></header>
   <div class="admin-activity-panel rounded-3xl border border-line bg-white">
     <div class="flex flex-wrap items-end justify-between gap-3 border-b border-line px-5 py-4">
       <div>
-        <h2 class="m-0 text-base font-black text-ink">Activity logs <span class="ml-1 rounded-full bg-wash px-2 py-0.5 text-xs font-bold text-muted">{{.AdminPagination.Total}}</span></h2>
-        <p class="m-0 mt-0.5 text-xs font-semibold text-muted">{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} kayıt{{if .AdminMerchantFilter}} · Üye işyeri filtreli{{end}}</p>
+        <h2>{{template "panel-icon" "list"}}Hesap hareketleri</h2>
       </div>
       <form class="admin-activity-filter-form" method="get" action="/admin/activity">
         <label class="grid gap-1">
           <span class="text-[10px] font-black uppercase tracking-[0.06em] text-muted">Üye işyeri filtrele</span>
-          <select class="admin-activity-filter" name="merchant_id">
+          <select data-native-select="true" class="admin-activity-filter" name="merchant_id">
             <option value="">Tüm üye işyerleri</option>
             {{range .AdminMerchants}}
             <option value="{{.ID}}"{{if eq $.AdminMerchantFilter .ID}} selected{{end}}>{{.Name}} — {{.Email}}</option>
@@ -1884,7 +1856,7 @@
         </label>
         <label class="grid gap-1">
           <span class="text-[10px] font-black uppercase tracking-[0.06em] text-muted">Sayfa başı</span>
-          <select class="admin-activity-filter" name="limit">
+          <select data-native-select="true" class="admin-activity-filter" name="limit">
             <option value="20"{{if eq .AdminPagination.Limit 20}} selected{{end}}>20</option>
             <option value="25"{{if eq .AdminPagination.Limit 25}} selected{{end}}>25</option>
             <option value="50"{{if eq .AdminPagination.Limit 50}} selected{{end}}>50</option>
@@ -1897,9 +1869,9 @@
       </form>
     </div>
     <div class="admin-table-toolbar">
-      <input class="admin-data-search" type="search" placeholder="Activity içinde ara..." data-admin-table-search="admin-activity-table" autocomplete="off">
+      <input class="admin-data-search" type="search" placeholder="Olay, kullanıcı veya IP ara" data-admin-table-search="admin-activity-table" autocomplete="off">
       <div class="admin-activity-pager">
-        <span class="admin-data-count" data-admin-table-count="admin-activity-table" data-total="{{.AdminPagination.Total}}" data-label="log">{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} log</span>
+        <span class="admin-data-count" data-admin-table-count="admin-activity-table" data-total="{{.AdminPagination.Total}}" data-label="kayıt">{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} kayıt</span>
         <div class="pg">
           {{if .AdminPagination.HasPrev}}<a href="{{.AdminPagination.PrevURL}}">‹</a>{{else}}<span class="pg-disabled">‹</span>{{end}}
           <span class="pg-active">{{if .AdminPagination.OutOfRange}}Sayfa boş{{else}}{{.AdminPagination.Page}}{{if gt .AdminPagination.TotalPages 0}}/{{.AdminPagination.TotalPages}}{{else}}/1{{end}}{{end}}</span>
@@ -1913,11 +1885,11 @@
           <tr>
             <th><button class="admin-sort-button" type="button" data-admin-sort="text">Olay <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
             <th><button class="admin-sort-button" type="button" data-admin-sort="text">Aktör <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
-            <th><button class="admin-sort-button" type="button" data-admin-sort="text">Subject <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
+            <th><button class="admin-sort-button" type="button" data-admin-sort="text">Konu <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
             <th><button class="admin-sort-button" type="button" data-admin-sort="text">Karar <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
-            <th><button class="admin-sort-button" type="button" data-admin-sort="text">Request <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
+            <th><button class="admin-sort-button" type="button" data-admin-sort="text">İstek <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
             <th><button class="admin-sort-button" type="button" data-admin-sort="text">Durum <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
-            <th><button class="admin-sort-button" type="button" data-admin-sort="number">Tarih <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
+            <th><button class="admin-sort-button" type="button" data-admin-sort="number">Tarih (UTC) <span class="admin-sort-indicator" aria-hidden="true"></span></button></th>
           </tr>
         </thead>
         <tbody>
@@ -1947,10 +1919,10 @@
             <code class="admin-activity-mono">{{.IPAddress}}</code>
           </td>
           <td data-sort-value="{{.Status}}"><span class="badge {{if eq .Status "success"}}badge-green{{else if eq .Status "failed"}}badge-red{{else}}badge-gray{{end}}">{{.Status}}</span></td>
-          <td class="text-xs font-semibold text-muted whitespace-nowrap" data-sort-value="{{.CreatedSort}}" title="{{.CreatedISO}}">{{.CreatedAt}}</td>
+          <td class="text-xs font-semibold text-muted whitespace-nowrap" data-sort-value="{{.CreatedSort}}" title="{{.CreatedISO}}">{{printf "%.19s" .CreatedAt}}</td>
         </tr>
         {{end}}
-        <tr data-admin-table-empty hidden><td colspan="7" class="py-8 text-center text-sm text-muted">Activity kaydı bulunamadı.</td></tr>
+        <tr data-admin-table-empty hidden><td colspan="7" class="py-8 text-center text-sm text-muted">Aktivite kaydı bulunamadı.</td></tr>
         </tbody>
       </table>
     </div>
@@ -1960,10 +1932,11 @@
 
   {{/* ══════ WEBHOOKS ══════ */}}
   {{if eq .AdminPanel "webhooks"}}
+    <header class="panel-heading"><h1 class="panel-title">Webhook bildirimleri</h1><p>Bildirimlerin teslim durumunu ve yeniden denemeleri inceleyin.</p></header>
   <div class="rounded-3xl border border-line bg-white">
     <div class="flex flex-wrap items-end justify-between gap-3 border-b border-line px-5 py-4">
       <div>
-        <h2 class="m-0 text-base font-black text-ink">Webhook deliveries</h2>
+        <h2 class="m-0 text-base font-black text-ink">{{template "panel-icon" "link"}}Teslim geçmişi</h2>
         {{if .AdminWebhookStatusFilter}}<p class="m-0 mt-0.5 text-xs font-semibold text-muted">Filtreli: {{.AdminWebhookStatusFilter}} · <a class="text-accent hover:underline" href="/admin/webhooks">Temizle</a></p>{{end}}
       </div>
       <form class="flex flex-wrap items-end gap-2" method="get" action="/admin/webhooks">
@@ -2032,11 +2005,12 @@
 
   {{/* ══════ RECONCILIATION ══════ */}}
   {{if eq .AdminPanel "reconciliation"}}
+    <header class="panel-heading"><h1 class="panel-title">Mutabakat</h1><p>Zincirdeki işlemler ile hesap kayıtları arasındaki farkları inceleyin.</p></header>
   <div class="rounded-3xl border border-line bg-white">
     <div class="flex flex-wrap items-end justify-between gap-3 border-b border-line px-5 py-4">
       <div>
-        <h2 class="m-0 text-base font-black text-ink">Reconciliation jobs</h2>
-        <p class="m-0 mt-0.5 text-xs font-semibold text-muted">Chain, ledger, lifecycle, webhook ve broadcast evidence grupları destructive edit olmadan incelenir.</p>
+        <h2 class="m-0 text-base font-black text-ink">{{template "panel-icon" "list"}}Mutabakat kayıtları</h2>
+        <p class="m-0 mt-0.5 text-xs font-semibold text-muted">İşlem, hesap ve bildirim kayıtlarını karşılaştırın.</p>
         {{if .AdminReconciliationStatusFilter}}<p class="m-0 mt-0.5 text-xs font-semibold text-muted">Filtreli: {{.AdminReconciliationStatusFilter}} · <a class="text-accent hover:underline" href="/admin/reconciliation">Temizle</a></p>{{end}}
       </div>
       <form class="flex flex-wrap items-end gap-2" method="get" action="/admin/reconciliation">
@@ -2095,7 +2069,7 @@
           <td><strong class="text-sm text-ink">{{.NextAction}}</strong></td>
         </tr>
         {{else}}
-        <tr><td colspan="6" class="py-8 text-center text-sm text-muted">Bu filtre için reconciliation job yok. Filtreleri temizleyin veya rescan/readiness/metrics evidence ile yeni job oluşmasını bekleyin; bu sonuç global drift yok demek değildir.</td></tr>
+        <tr><td colspan="6" class="py-8 text-center text-sm text-muted">Bu filtreye uyan mutabakat kaydı yok. Tüm kayıtları görmek için filtreleri temizleyin.</td></tr>
         {{end}}
         </tbody>
       </table>
@@ -2106,12 +2080,13 @@
 
   {{/* ══════ SWEEP ══════ */}}
   {{if eq .AdminPanel "sweep"}}
+    <header class="panel-heading"><h1 class="panel-title">Bakiye toplama</h1><p>Kesinleşen transferlerin ana kasaya taşınmasını izleyin.</p></header>
   <div class="grid gap-4">
     <div class="rounded-3xl border border-line bg-white">
       <div class="flex flex-wrap items-start justify-between gap-3 border-b border-line px-5 py-4">
         <div>
-          <h2 class="m-0 text-lg font-black text-ink">Sweep</h2>
-          <p class="m-0 mt-1 text-sm font-semibold text-muted">Finalized depositleri wallet bazlı task kuyruğuna alıp merchant reserve wallet'a taşıyan otomatik sweep akışı.</p>
+          <h2 class="m-0 text-lg font-black text-ink">{{template "panel-icon" "bank"}}Aktarım kuyruğu</h2>
+          <p class="m-0 mt-1 text-sm font-semibold text-muted">Kesinleşen transferler kaynak cüzdana göre sıraya alınır.</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <a class="inline-flex min-h-9 items-center justify-center rounded-full border border-line bg-wash px-4 text-xs font-extrabold text-ink hover:bg-white" href="{{.AdminRecoverURL}}">Recover Funds</a>
@@ -2146,7 +2121,7 @@
     <div class="rounded-3xl border border-line bg-white">
       <div class="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
         <div>
-          <h3 class="m-0 text-base font-black text-ink">Sweep task queue</h3>
+          <h3 class="m-0 text-base font-black text-ink">Aktarım görevleri</h3>
           <p class="m-0 mt-1 text-xs font-semibold text-muted">{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} job</p>
         </div>
         <div class="flex flex-wrap gap-2">
@@ -2163,7 +2138,7 @@
               <th>Status</th>
               <th>Job / TX</th>
               <th>Asset</th>
-              <th>Wallet</th>
+              <th>Cüzdan</th>
               <th>Retry / zaman</th>
             </tr>
           </thead>
@@ -2193,7 +2168,7 @@
               <td>
                 <span class="admin-sweep-stack">
                   <strong title="{{.WalletID}}">{{.ShortWalletID}}</strong>
-                  <small title="{{.MerchantID}}">merchant {{.ShortMerchantID}}</small>
+                  <small title="{{.MerchantID}}">İşletme · {{.ShortMerchantID}}</small>
                 </span>
               </td>
               <td>
@@ -2217,23 +2192,24 @@
 
   {{/* ══════ RECOVER FUNDS ══════ */}}
   {{if eq .AdminPanel "recover"}}
+    <header class="panel-heading"><h1 class="panel-title">Fon kurtarma</h1><p>Kaynak cüzdandaki varlığı hedef cüzdana veya belirttiğiniz adrese aktarın.</p></header>
   <div class="grid gap-4 xl:grid-cols-[minmax(0,1fr)_430px]">
 
     <div class="rounded-3xl border border-line bg-white shadow-sm">
       <div class="flex flex-wrap items-start justify-between gap-3 border-b border-line px-5 py-4">
         <div>
-          <h2 class="m-0 text-lg font-black text-ink">Recover Funds</h2>
-          <p class="m-0 mt-1 text-sm font-semibold text-muted">Source wallet'taki seçili asset bakiyesini hedef wallet'a veya manuel adrese on-chain taşı.</p>
+          <h2 class="m-0 text-lg font-black text-ink">{{template "panel-icon" "out"}}Yeni transfer</h2>
+          <p class="m-0 mt-1 text-sm font-semibold text-muted">Göndermeden önce ağı ve hedef adresi kontrol edin.</p>
         </div>
-        <span class="inline-flex rounded-full bg-wash px-3 py-1 text-xs font-black text-muted">On-chain işlem</span>
+        <span class="inline-flex rounded-full bg-wash px-3 py-1 text-xs font-black text-muted">Zincir işlemi</span>
       </div>
       <div class="p-5">
         <form method="post" action="/admin/recover" class="grid gap-5" id="recover-form">
           <div class="grid gap-4">
             <label class="admin-sweep-field">
-              <span class="admin-sweep-label">1. Chain <span class="text-red-500">*</span></span>
-              <select class="admin-sweep-input" name="chain_id" id="recover-chain-select" required data-rich-select="chain" data-placeholder="Chain seç" data-recover-chain-url="/admin/recover">
-                <option value="">Chain seç</option>
+              <span class="admin-sweep-label">1. Ağ <span class="text-red-500">*</span></span>
+              <select class="admin-sweep-input" name="chain_id" id="recover-chain-select" required data-rich-select="chain" data-placeholder="Ağ seçin" data-recover-chain-url="/admin/recover">
+                <option value="">Ağ seçin</option>
                 {{range .AdminRecoverChains}}
                 <option value="{{.ChainID}}" data-primary="{{.Chain}}" data-meta="{{.AssetCount}} asset" data-chip="chain" data-avatar="{{.Chain}}" data-logo-url="{{.LogoURL}}" data-search="{{.Chain}} {{.ChainID}}" {{if eq $.AdminRecoverChainFilter .ChainID}}selected{{end}}>{{.Chain}}</option>
                 {{end}}
@@ -2241,9 +2217,9 @@
             </label>
 
             <label class="admin-sweep-field">
-              <span class="admin-sweep-label">2. Asset <span class="text-red-500">*</span></span>
-              <select class="admin-sweep-input" name="asset" id="recover-asset-select" required data-rich-select="asset" data-placeholder="{{if .AdminRecoverChainFilter}}Asset seç{{else}}Önce chain seç{{end}}" data-recover-asset-url="/admin/recover" data-recover-chain-select="recover-chain-select" {{if not .AdminRecoverChainFilter}}disabled{{end}}>
-                <option value="">{{if .AdminRecoverChainFilter}}Asset seç{{else}}Önce chain seç{{end}}</option>
+              <span class="admin-sweep-label">2. Varlık <span class="text-red-500">*</span></span>
+              <select class="admin-sweep-input" name="asset" id="recover-asset-select" required data-rich-select="asset" data-placeholder="{{if .AdminRecoverChainFilter}}Varlık seçin{{else}}Önce ağ seçin{{end}}" data-recover-asset-url="/admin/recover" data-recover-chain-select="recover-chain-select" {{if not .AdminRecoverChainFilter}}disabled{{end}}>
+                <option value="">{{if .AdminRecoverChainFilter}}Varlık seçin{{else}}Önce ağ seçin{{end}}</option>
                 {{range .AdminAssets}}
                 <option value="{{.Value}}" data-chain-id="{{.ChainID}}" data-balance-key="{{.AssetKey}}" data-native="{{if .Token}}false{{else}}true{{end}}" data-primary="{{.Symbol}}" data-meta="{{.Chain}} · {{if .Token}}token{{else}}native{{end}}" data-chip="{{.Decimals}} dec" data-avatar="{{.Symbol}}" data-search="{{.Label}} {{.Symbol}} {{.Chain}} {{.Token}}" {{if and $.AdminRecoverChainFilter (ne $.AdminRecoverChainFilter .ChainID)}}disabled hidden{{end}} {{if eq $.AdminRecoverAssetFilter .Value}}selected{{end}}>{{.Label}}</option>
                 {{end}}
@@ -2251,9 +2227,9 @@
             </label>
 
             <label class="admin-sweep-field">
-              <span class="admin-sweep-label">3. Source wallet <span class="text-red-500">*</span></span>
-              <select class="admin-sweep-input" name="wallet_id" id="recover-source-wallet" required data-rich-select="wallet" data-placeholder="{{if .AdminRecoverAssetFilter}}Bakiye olan source wallet seç{{else}}Önce chain ve asset seç{{end}}" {{if not .AdminRecoverAssetFilter}}disabled{{end}}>
-                <option value="">{{if .AdminRecoverAssetFilter}}Bakiye olan source wallet seç{{else}}Önce chain ve asset seç{{end}}</option>
+              <span class="admin-sweep-label">3. Kaynak cüzdan <span class="text-red-500">*</span></span>
+              <select class="admin-sweep-input" name="wallet_id" id="recover-source-wallet" required data-rich-select="wallet" data-placeholder="{{if .AdminRecoverAssetFilter}}Bakiyeli kaynak cüzdan seçin{{else}}Önce ağı ve varlığı seçin{{end}}" {{if not .AdminRecoverAssetFilter}}disabled{{end}}>
+                <option value="">{{if .AdminRecoverAssetFilter}}Bakiyeli kaynak cüzdan seçin{{else}}Önce ağı ve varlığı seçin{{end}}</option>
                 {{range .WithdrawalWallets}}
                 <option value="{{.ID}}"
                         data-primary="{{.Merchant}}"
@@ -2275,12 +2251,12 @@
             <div class="rounded-2xl border border-line bg-wash px-4 py-3" id="recover-balance-panel">
               <div class="flex flex-wrap items-start justify-between gap-3">
                 <div class="grid gap-1">
-                  <span class="text-[11px] font-black uppercase tracking-[0.08em] text-muted">Seçili asset bakiyesi</span>
-                  <strong class="text-sm font-black text-ink" id="recover-balance-display">Wallet ve asset seç</strong>
+                  <span class="text-[11px] font-black uppercase tracking-[0.08em] text-muted">Seçilen varlığın bakiyesi</span>
+                  <strong class="text-sm font-black text-ink" id="recover-balance-display">Cüzdan ve varlık seçin</strong>
                   <code class="text-xs font-semibold text-muted" id="recover-balance-raw">Raw: -</code>
                   <span class="flex flex-wrap items-center gap-2">
-                    <strong class="text-sm font-black text-ink" id="recover-live-balance-display">Canlı chain: -</strong>
-                    <button class="inline-flex min-h-8 items-center justify-center rounded-xl border border-line bg-white px-3 text-xs font-black text-ink transition hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-50" id="recover-live-refresh-button" type="button" disabled>Refresh</button>
+                    <strong class="text-sm font-black text-ink" id="recover-live-balance-display">Zincir bakiyesi · -</strong>
+                    <button class="inline-flex min-h-8 items-center justify-center rounded-xl border border-line bg-white px-3 text-xs font-black text-ink transition hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-50" id="recover-live-refresh-button" type="button" disabled>Yenile</button>
                     <a class="inline-flex min-h-8 items-center justify-center rounded-xl border border-line bg-white px-3 text-xs font-black text-ink transition hover:border-accent hover:text-accent" id="recover-live-explorer-link" href="#" target="_blank" rel="noopener noreferrer" hidden>Explorer</a>
                   </span>
                   <code class="text-xs font-semibold text-muted" id="recover-live-balance-raw">Raw: -</code>
@@ -2291,8 +2267,8 @@
 
             <div class="grid gap-4 lg:grid-cols-2">
               <label class="admin-sweep-field">
-                <span class="admin-sweep-label">Hedef wallet</span>
-                <select class="admin-sweep-input" name="destination_wallet_id" data-rich-select="wallet" data-placeholder="Hedef wallet seç">
+                <span class="admin-sweep-label">Hedef cüzdan</span>
+                <select class="admin-sweep-input" name="destination_wallet_id" data-rich-select="wallet" data-placeholder="Hedef cüzdan seçin">
                   <option value="">Manuel adres kullan</option>
                   {{range .AdminWallets}}
                   <option value="{{.ID}}"
@@ -2312,9 +2288,9 @@
                 </select>
               </label>
               <label class="admin-sweep-field">
-                <span class="admin-sweep-label">Tutar raw</span>
+                <span class="admin-sweep-label">Tutar (en küçük birim)</span>
                 <span class="flex gap-2">
-                  <input class="admin-sweep-input min-w-0 flex-1 font-mono" id="recover-amount-raw" name="amount_raw" type="text" placeholder="Pozitif integer raw tutar" required>
+                  <input class="admin-sweep-input min-w-0 flex-1 font-mono" id="recover-amount-raw" name="amount_raw" type="text" placeholder="Pozitif tam sayı" required>
                   <button class="inline-flex min-h-11 shrink-0 items-center justify-center rounded-2xl border border-line bg-white px-4 text-sm font-black text-ink transition hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-50" id="recover-max-button" type="button" disabled>Max</button>
                 </span>
               </label>
@@ -2322,12 +2298,12 @@
 
             <label class="admin-sweep-field">
               <span class="admin-sweep-label">Manuel hedef adres</span>
-              <input class="admin-sweep-input font-mono" name="to_address" type="text" placeholder="Hedef wallet seçmezsen adres yaz">
+              <input class="admin-sweep-input font-mono" name="to_address" type="text" placeholder="Hedef cüzdan seçinmezsen adres yaz">
             </label>
           </div>
 
           <div class="rounded-2xl border border-amber-100 bg-amber-50 px-4 py-3 text-xs font-semibold leading-5 text-amber-800">
-            Hedef wallet seçilirse sistem seçili asset'in chain adresini kullanır. Ledger rezervasyonu için amount_raw pozitif ve açık yazılmalıdır.
+            Hedef cüzdan seçtiğinizde o cüzdanın ilgili ağdaki adresi kullanılır. Tutarı varlığın en küçük biriminde pozitif tam sayı olarak girin.
           </div>
 
           <div hidden id="recover-balance-index">
@@ -2360,7 +2336,7 @@
           {{if .AdminRecoverAssetFilter}}
           <p class="m-0 mt-1 text-xs font-semibold text-muted">{{.AdminPagination.From}}-{{.AdminPagination.To}} / {{.AdminPagination.Total}} kayıt</p>
           {{else}}
-          <p class="m-0 mt-1 text-xs font-semibold text-muted">Önce chain ve asset seç; sadece bakiyesi olan wallet'lar listelenir.</p>
+          <p class="m-0 mt-1 text-xs font-semibold text-muted">Önce ağı ve varlığı seçin; sadece bakiyesi olan wallet'lar listelenir.</p>
           {{end}}
         </div>
         {{if .AdminRecoverAssetFilter}}
@@ -2419,9 +2395,10 @@
   {{/* ══════ ADMINLER ══════ */}}
   {{/* ══════ PAYMENT LINKS ══════ */}}
   {{if eq .AdminPanel "links"}}
+    <header class="panel-heading"><h1 class="panel-title">Ödeme linkleri</h1><p>Üye işyerlerinin oluşturduğu ödeme bağlantılarını inceleyin.</p></header>
   <div class="rounded-3xl border border-line bg-white">
     <div class="flex items-center justify-between border-b border-line px-5 py-4">
-      <h2 class="m-0 text-base font-black text-ink">Payment Links</h2>
+      <h2 class="m-0 text-base font-black text-ink">{{template "panel-icon" "link"}}Bağlantılar</h2>
       <span class="text-xs font-bold text-muted">Toplam: {{.AdminPagination.Total}}</span>
     </div>
     <div class="adm-wrap rounded-none border-0">
@@ -2457,13 +2434,14 @@
   {{end}}
 
   {{if eq .AdminPanel "admins"}}
+    <header class="panel-heading"><h1 class="panel-title">Yöneticiler</h1><p>Yönetim paneline erişebilen hesapları ve rollerini yönetin.</p></header>
   <div class="grid gap-4">
 
     {{/* Admin list table */}}
     <div class="rounded-3xl border border-line bg-white">
       <div class="border-b border-line px-5 py-4">
-        <h2 class="m-0 text-base font-black text-ink">Admin hesapları</h2>
-        <p class="m-0 mt-0.5 text-xs font-semibold text-muted">Şifreli admin girişleri local TOTP kullanır; OIDC girişleri kimlik sağlayıcının MFA kuralına güvenir.</p>
+        <h2 class="m-0 text-base font-black text-ink">{{template "panel-icon" "list"}}Yönetici hesapları</h2>
+        <p class="m-0 mt-0.5 text-xs font-semibold text-muted">Parola ile girişte tek kullanımlık kod istenir. OIDC ile girişte kimlik sağlayıcının doğrulama kuralları geçerlidir.</p>
       </div>
       <div class="adm-wrap rounded-none border-0 border-t-0">
         <table class="adm-table">
@@ -2546,14 +2524,15 @@
 
   {{/* ══════ SECURITY ══════ */}}
   {{if eq .AdminPanel "security"}}
+    <header class="panel-heading"><h1 class="panel-title">Güvenlik</h1><p>Giriş doğrulamasını, oturumunuzu ve transfer kurallarını kontrol edin.</p></header>
   <div class="grid gap-5 lg:grid-cols-[1fr_340px]">
 
     {{/* 2FA Card */}}
     <div class="rounded-3xl border border-line bg-white p-6">
       <div class="flex items-start justify-between gap-4">
         <div>
-          <h2 class="m-0 text-base font-black text-ink">İki Faktörlü Kimlik Doğrulama</h2>
-          <p class="m-0 mt-1 text-xs font-semibold text-muted">Şifreli admin girişi için TOTP koruması. OIDC girişleri IdP tarafındaki MFA ile korunur.</p>
+          <h2 class="m-0 text-base font-black text-ink">{{template "panel-icon" "shield"}}İki adımlı doğrulama</h2>
+          <p class="m-0 mt-1 text-xs font-semibold text-muted">Parolayla girişte doğrulama uygulamanızdan tek kullanımlık kod alın.</p>
         </div>
         {{if .AdminTOTPEnabled}}
           <span class="badge badge-green shrink-0">Etkin</span>
@@ -2581,7 +2560,7 @@
 
     {{/* Session Info Card */}}
     <div class="rounded-3xl border border-line bg-white p-6">
-      <h2 class="m-0 text-base font-black text-ink">Oturum</h2>
+      <h2 class="m-0 text-base font-black text-ink">{{template "panel-icon" "logout"}}Oturum</h2>
       <p class="m-0 mt-1 text-xs font-semibold text-muted">Aktif admin bilgileri.</p>
       <dl class="mt-4 grid gap-2">
         <div class="flex items-center justify-between rounded-xl border border-line bg-wash px-4 py-2.5">
@@ -2605,7 +2584,7 @@
     <div class="rounded-3xl border border-line bg-white p-6 lg:col-span-2">
       <div class="flex flex-col justify-between gap-3 border-b border-line pb-4 md:flex-row md:items-start">
         <div>
-          <h2 class="m-0 text-base font-black text-ink">Outbound policy</h2>
+          <h2 class="m-0 text-base font-black text-ink">{{template "panel-icon" "out"}}Transfer kuralları</h2>
           <p class="m-0 mt-1 text-xs font-semibold text-muted">{{.AdminOutboundPolicy.ConfigurationSummary}}</p>
         </div>
         <div class="flex flex-wrap gap-2">

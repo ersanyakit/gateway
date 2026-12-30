@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"core/constants"
@@ -72,34 +73,88 @@ func TestCheckoutWatcherSharesTabsAndCancelsInFlight(t *testing.T) {
 	}
 }
 
-func TestCheckoutWatcherFallbackDoesOneLookupAndStopsOnSelectionChange(t *testing.T) {
-	var count atomic.Int32
-	w, p := watchFixture(t, func(context.Context, models.PaymentSession) error { count.Add(1); return nil })
-	waitIdle := func() {
-		t.Helper()
-		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
-			w.mu.Lock()
-			idle := len(w.active) == 0
-			w.mu.Unlock()
-			if idle {
-				return
+func TestCheckoutWatcherOnlyPollsAnOpenSelection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls int
+		w, p := watchFixture(t, func(context.Context, models.PaymentSession) error {
+			calls++
+			return nil
+		})
+		var current atomic.Pointer[models.PaymentSession]
+		current.Store(&p)
+		w.fetch = func(context.Context, uuid.UUID) (*models.PaymentSession, error) { return current.Load(), nil }
+		idle := func(want int) {
+			t.Helper()
+			time.Sleep(time.Minute)
+			synctest.Wait()
+			if calls != want || len(w.active) != 0 {
+				t.Fatalf("calls=%d want %d, active=%d", calls, want, len(w.active))
 			}
-			time.Sleep(5 * time.Millisecond)
 		}
-		t.Fatal("watch still active")
-	}
-	w.Watch(p, true)
-	waitIdle()
-	if count.Load() != 1 {
-		t.Fatalf("fallback calls=%d", count.Load())
-	}
-	old := p
-	old.DepositAddress = "previous address"
-	defer w.Watch(old, false)()
-	waitIdle()
-	if count.Load() != 1 {
-		t.Fatal("queried a stale selection")
-	}
+		idle(0)
+		w.Watch(p, true)
+		idle(1)
+		release := w.Watch(p, false)
+		synctest.Wait()
+		release()
+		idle(2)
+		// A delayed subscription must not query an obsolete address.
+		old := p
+		old.DepositAddress = "previous address"
+		defer w.Watch(old, false)()
+		idle(2)
+		old = p
+		old.ExpectedAmountRaw = "4200"
+		defer w.Watch(old, false)()
+		idle(2)
+		// A change on a different server is detected before the next RPC.
+		defer w.Watch(p, false)()
+		synctest.Wait()
+		changed := p
+		changed.SelectedSymbol = "USDT"
+		current.Store(&changed)
+		idle(3)
+		defer w.Watch(changed, false)()
+		synctest.Wait()
+		paid := changed
+		paid.Status = models.PaymentStatusPaid
+		current.Store(&paid)
+		idle(4)
+		w.Watch(paid, true)
+		idle(4)
+	})
+}
+
+func TestCheckoutWatcherCancelOnlyStopsOldSelection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var request context.Context
+		w, p := watchFixture(t, func(ctx context.Context, _ models.PaymentSession) error {
+			request = ctx
+			<-ctx.Done()
+			return ctx.Err()
+		})
+		current := p
+		w.fetch = func(context.Context, uuid.UUID) (*models.PaymentSession, error) { return &current, nil }
+		first := w.Watch(p, false)
+		second := w.Watch(p, false)
+		synctest.Wait()
+		w.Cancel(p)
+		synctest.Wait()
+		if request == nil || request.Err() == nil || len(w.active) != 0 {
+			t.Fatal("asset change did not cancel the in-flight request for both tabs")
+		}
+		current.SelectedSymbol = "USDT"
+		stop := w.Watch(current, false)
+		synctest.Wait()
+		w.Cancel(p)
+		first()
+		second()
+		if request.Err() != nil || len(w.active) != 1 {
+			t.Fatal("stale cleanup canceled the new selection")
+		}
+		stop()
+		synctest.Wait()
+	})
 }
 
 func TestCheckoutWatchReceiptAge(t *testing.T) {

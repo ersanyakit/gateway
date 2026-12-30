@@ -296,37 +296,39 @@ func solanaTokenAmountUint64(amount *big.Int) (uint64, error) {
 	return amount.Uint64(), nil
 }
 
-func (s *SolanaChain) PrefundGas(ctx context.Context, reserveWallet blockchain.WalletDetails, userAddress string) (bool, error) {
+func (s *SolanaChain) PrefundGas(ctx context.Context, reserveWallet blockchain.WalletDetails, userAddress string) (*blockchain.TransactionResult, error) {
 	amount := fmt.Sprintf("%d", solanaGasPrefundLamports())
 	if err := authorizeWalletSigning(ctx, s.Name(), s.ChainID(), reserveWallet, "prefund.native", amount, userAddress); err != nil {
-		return false, err
+		return nil, err
 	}
 
 	rpcClient, err := s.solanaRPCClient()
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 
 	userPubkey, err := solana.PublicKeyFromBase58(strings.TrimSpace(userAddress))
 	if err != nil {
-		return false, fmt.Errorf("invalid user address: %w", err)
+		return nil, fmt.Errorf("invalid user address: %w", err)
 	}
 
 	balance, err := rpcClient.GetBalance(ctx, userPubkey, rpc.CommitmentFinalized)
 	if err != nil {
-		return false, fmt.Errorf("solana prefund balance check: %w", err)
+		return nil, fmt.Errorf("solana prefund balance check: %w", err)
 	}
 
 	if balance.Value >= solanaGasThresholdLamports() {
-		return false, nil
+		return nil, nil
 	}
 
 	from, err := solanaWalletAddress(reserveWallet)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	if _, err := s.sendLamportsWithClient(ctx, rpcClient, reserveWallet, from, solanaGasPrefundLamports(), userAddress, "prefund.native"); err != nil {
-		return false, fmt.Errorf("solana gas prefund failed: %w", err)
+	result, err := s.sendLamportsWithClient(ctx, rpcClient, reserveWallet, from, solanaGasPrefundLamports(), userAddress, "prefund.native")
+	if err != nil {
+		return nil, fmt.Errorf("solana gas prefund failed: %w", err)
 	}
-	return true, nil
+	result.AmountRaw = amount
+	return result, nil
 }

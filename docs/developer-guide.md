@@ -103,7 +103,7 @@ Application startup flows through `main.go`:
 - `routes.NewRouter` builds the Fiber app, repositories, services, chain factory, asset registry, payment hub, portals, `/api/v1`, metrics, Swagger, and docs routes.
 - `services/database.Migrate` runs startup migrations outside production, or verifies schema in production.
 - The worker supervisor starts periodic workers.
-- The gateway fills in missing wallet addresses in the database and starts a deposit watcher for each network. It follows open pay pages closely and checks other payable, recently closed and static addresses in the background. Startup does not begin a global block scan.
+- The gateway fills in missing wallet addresses in the database and registers an on-demand checkout watcher for each network. Only an open pay page triggers lookups for its selected address and asset. Changing the selection, closing the last tab or reaching a final outcome stops that watch. For static addresses and missed transfers, submit the known transaction hash for verification.
 - Admin bootstrap and HTTP server startup remain part of the application lifecycle.
 
 The main composition root is `application.CORE`. New shared dependencies should be wired through the composition root and `api/routes/routes.go` instead of hidden package globals.

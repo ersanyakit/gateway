@@ -72,7 +72,7 @@ HTTP routes use `CommandType` constants as path strings (e.g. `constants.CMD_MER
 
 ### Checkout watcher lifecycle
 
-Each chain registers a checkout watcher. An open pay page watches the selected address and asset every five seconds. Tabs share the same watch until the last subscription ends. A fallback poll requests one check. `services/txrescan/background_watch.go` checks payable, recently closed and static addresses with no page open. See `docs/chain-fact-boundary.md` for verification, expiry and manual recovery by transaction hash.
+Each chain registers a checkout watcher. An open pay page watches the selected address and asset every five seconds. Tabs share the same watch until the last subscription ends. A fallback poll requests one check. There is no background deposit scan. Closing the last page, changing selection or completing payment stops the watch. See `docs/chain-fact-boundary.md` for verification, expiry and manual recovery by transaction hash.
 
 ### Payment flow
 

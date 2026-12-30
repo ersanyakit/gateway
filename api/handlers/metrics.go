@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/hmac"
 	"fmt"
-	"math"
 	"os"
 	"sort"
 	"strconv"
@@ -58,7 +57,6 @@ type OperationalMetricsDeps struct {
 	RefundRepo              metricsStatusCounter
 	ReconciliationRepo      metricsStatusCounter
 	ChainStateRepo          metricsChainStateLister
-	LastDepositChecks       func() map[constants.ChainID]time.Time
 	ProviderHealthRepo      metricsProviderHealthLister
 	WalletAddressLookupRepo metricsWalletAddressLookupCounter
 	Blockchains             *blockchain.ChainFactory
@@ -233,19 +231,6 @@ func appendChainMetrics(ctx context.Context, b *strings.Builder, deps Operationa
 				continue
 			}
 			writeGauge(b, "gateway_chain_worker_count", chainLabels(chain), float64(chain.WorkerCount()))
-		}
-	}
-
-	writeMetricHeader(b, "gateway_deposit_watch_age_seconds", "Time since the background deposit watcher last completed a check.", "gauge")
-	if deps.LastDepositChecks == nil {
-		writeCollectionError(b, "gateway_deposit_watch_age_seconds", "watchers_not_configured")
-	} else {
-		checks := deps.LastDepositChecks()
-		for _, id := range constants.AllChainIDs() {
-			if last, ok := checks[id]; ok {
-				labels := map[string]string{"chain": constants.ChainName(id), "chain_id": strconv.FormatInt(int64(id), 10)}
-				writeGauge(b, "gateway_deposit_watch_age_seconds", labels, math.Max(0, now().Sub(last).Seconds()))
-			}
 		}
 	}
 

@@ -2,6 +2,15 @@ document.addEventListener('DOMContentLoaded', function () {
   document.addEventListener('click', handleTestWebhookClick);
   document.addEventListener('click', handleRotateAPISecretClick);
   document.addEventListener('click', handleCopyClick);
+  document.addEventListener('click', handlePaymentTableClick);
+  document.addEventListener('keydown', function (event) {
+    if (event.key !== 'Escape') return;
+    var filter = document.querySelector('.payment-filter[open]');
+    if (filter) {
+      filter.open = false;
+      filter.querySelector('summary').focus();
+    }
+  });
   document.addEventListener('click', handleGenerateSecretClick);
   initMerchantWorkspace();
   initMerchantFastNavigation();
@@ -30,6 +39,18 @@ function initMerchantWorkspace() {
 
 function initMerchantFastNavigation() {
   if (!document.body.classList.contains('merchant-shell-body')) return;
+  // Keep enrollment secrets and recovery codes out of navigation snapshots and prefetches.
+  if (document.querySelector('[data-merchant-security]')) {
+    if (document.querySelector('[data-security-private]')) {
+      window.addEventListener('pagehide', function () {
+        document.querySelector('[data-security-private]')?.replaceChildren();
+      });
+      window.addEventListener('pageshow', function (event) {
+        if (event.persisted) window.location.replace(window.location.pathname);
+      });
+    }
+    return;
+  }
   if (document.documentElement.getAttribute('data-merchant-fast-nav-ready') === 'true') return;
   document.documentElement.setAttribute('data-merchant-fast-nav-ready', 'true');
 
@@ -46,6 +67,7 @@ function initMerchantFastNavigation() {
       return null;
     }
     if (url.origin !== window.location.origin) return null;
+    if (url.pathname === '/merchant/dashboard/settings/security') return null;
     if (!/^\/merchant\/(?:dashboard(?:\/|$)|domains\/?$)/.test(url.pathname)) return null;
     return url;
   }
@@ -101,6 +123,7 @@ function initMerchantFastNavigation() {
     if (!incoming || !current || incoming.dataset.merchantId !== current.dataset.merchantId) throw new Error('Merchant workspace bulunamadı.');
 
     document.body.classList.remove('merchant-modal-open');
+    current.querySelector('[data-withdrawal-form]')?.cancelAddressCheck?.();
     current.querySelectorAll('.adm-wrap.kewl-grid').forEach(function (grid) {
       if (typeof grid._adminGridCleanup === 'function') grid._adminGridCleanup();
     });
@@ -292,6 +315,11 @@ function watchDashboardLive(socketPath, connectedEvent, refresh, invalidate) {
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden) scheduleLiveRefresh();
   });
+  if (socketPath === '/merchant/live') {
+    document.addEventListener('click', event => {
+      if (event.target.closest('[data-refresh-withdrawals]')) scheduleLiveRefresh();
+    });
+  }
   window.addEventListener('online', scheduleLiveRefresh);
   window.addEventListener('pageshow', function (event) {
     if (event.persisted) scheduleLiveRefresh();
@@ -300,6 +328,34 @@ function watchDashboardLive(socketPath, connectedEvent, refresh, invalidate) {
   return function resumeLive() {
     if (livePending) scheduleLiveRefresh();
   };
+}
+
+function setPaymentExpanded(row, expanded) {
+  row.querySelector('.payment-disclosure').setAttribute('aria-expanded', String(expanded));
+  row.nextElementSibling.hidden = !expanded;
+}
+
+function handlePaymentTableClick(event) {
+  var filter = document.querySelector('.payment-filter[open]');
+  if (filter && (!filter.contains(event.target) || event.target.closest('a'))) filter.open = false;
+  var row = event.target.closest('[data-payment-key]');
+  if (!row || event.target.closest('a, input')) return;
+  var selection = window.getSelection();
+  if (!event.target.closest('button') && selection && !selection.isCollapsed && selection.containsNode(row, true)) return;
+  setPaymentExpanded(row, row.nextElementSibling.hidden);
+}
+
+function refreshPaymentRows(body, incoming) {
+  // Match open details by payment, even if a new row arrives at the top.
+  var expanded = new Set(Array.from(body.querySelectorAll('[data-payment-key]'))
+    .filter(row => !row.nextElementSibling.hidden).map(row => row.dataset.paymentKey));
+  var focused = document.activeElement.closest('[data-payment-key]')?.dataset.paymentKey;
+  patchLiveChildren(body, incoming);
+  enhanceAdminGridRows(body.parentNode, Array.from(body.rows), false);
+  body.querySelectorAll('[data-payment-key]').forEach(function (row) {
+    if (expanded.has(row.dataset.paymentKey)) setPaymentExpanded(row, true);
+    if (focused === row.dataset.paymentKey) row.querySelector('.payment-disclosure').focus({preventScroll: true});
+  });
 }
 
 function refreshMerchantWorkspace(current, incoming) {
@@ -311,6 +367,12 @@ function refreshMerchantWorkspace(current, incoming) {
     var html = next.innerHTML;
     if (region._serverHTML === html) return;
     switch (region.dataset.merchantLive) {
+      case 'withdrawal':
+        refreshWithdrawal(region, next);
+        break;
+      case 'payments':
+        refreshPaymentRows(region, next);
+        break;
       case 'grid':
         refreshLiveTablePanel(region, next);
         break;
@@ -345,15 +407,9 @@ function refreshMerchantWorkspace(current, incoming) {
     var html = next.innerHTML;
     if (modal && modal._serverHTML === html) return;
     if (modal && modal.querySelector('form') && !name.startsWith('domain-edit-')) {
-      // Update only the options and balance evidence. Never reset an in-progress
-      // amount, destination, invoice, or product wizard.
-      if (name === 'withdrawal') {
-        var balances = modal.querySelector('[data-withdrawal-balances]');
-        patchLiveChildren(balances, next.querySelector('[data-withdrawal-balances]'));
-        modal.querySelector('[type="submit"]').disabled = next.querySelector('[type="submit"]').disabled;
-      }
-      next.querySelectorAll('[data-withdrawal-wallet], [data-withdrawal-asset], select[name="domain_id"]').forEach(function (select) {
-        var field = modal.querySelector(select.hasAttribute('data-withdrawal-asset') ? '[data-withdrawal-asset]' : 'select[name="' + select.name + '"]');
+      // Keep partially completed invoice and product forms intact.
+      next.querySelectorAll('select[name="domain_id"]').forEach(function (select) {
+        var field = modal.querySelector('select[name="domain_id"]');
         var value = field.value;
         field.disabled = select.disabled;
         field.required = select.required;
@@ -381,7 +437,6 @@ function refreshMerchantWorkspace(current, incoming) {
     initPaymentLinkTypeToggle();
     initPaymentLinkWizard();
     initAdminRichSelects();
-    initMerchantWithdrawalBalance();
   }
   attachPortalJWTInputs();
 }
@@ -469,7 +524,7 @@ function handleTestWebhookClick(event) {
       if (data.success) {
         resultEl.classList.add('border-green-200', 'bg-green-50', 'text-green-800');
 		resultEl.textContent = notificationMode === 'nats'
-		  ? 'NATS subject\'ine test mesajı başarıyla publish edildi.'
+		  ? 'Test mesajı NATS üzerinden iletildi.'
 		  : 'HTTP ' + data.status_code + ' - webhook başarıyla iletildi.';
       } else {
         resultEl.classList.add('border-red-200', 'bg-red-50', 'text-red-800');
@@ -530,16 +585,16 @@ function handleRotateAPISecretClick(event) {
   var resultEl = document.getElementById('api-secret-result-' + domainID);
   if (!domainID || !confirmation || !resultEl) return;
 
-  if (!window.confirm('API secret rotate edilecek. Mevcut secret hemen iptal edilir. Devam edilsin mi?')) {
+  if (!window.confirm('API anahtarı yenilendiğinde eski anahtar hemen geçersiz olacak. Devam edilsin mi?')) {
     return;
   }
 
   btn.disabled = true;
   var originalText = btn.textContent;
-  btn.textContent = 'Rotating...';
+  btn.textContent = 'Yenileniyor…';
   resultEl.hidden = false;
   resultEl.className = 'merchant-secret-result';
-  resultEl.textContent = 'Rotation isteği gönderildi.';
+  resultEl.textContent = 'Yeni anahtar isteniyor…';
 
   var body = new URLSearchParams();
   body.set('confirm_rotate', confirmation);
@@ -556,7 +611,7 @@ function handleRotateAPISecretClick(event) {
     .then(function (response) {
       return response.json().then(function (data) {
         if (!response.ok) {
-          throw new Error(data.error || data.message || 'Rotation başarısız');
+          throw new Error(data.error || data.message || 'Anahtar yenilenemedi.');
         }
         return data;
       });
@@ -565,16 +620,16 @@ function handleRotateAPISecretClick(event) {
       var secret = data.api_secret || '';
       resultEl.textContent = '';
       var title = document.createElement('strong');
-      title.textContent = 'Yeni API secret bir kez gösteriliyor';
+      title.textContent = 'Yeni API anahtarı';
       var copy = document.createElement('button');
       copy.className = 'merchant-row-button';
       copy.type = 'button';
       copy.setAttribute('data-copy-value', secret);
-      copy.textContent = 'Secret kopyala';
+      copy.textContent = 'Anahtarı kopyala';
       var code = document.createElement('code');
       code.textContent = secret;
       var note = document.createElement('span');
-      note.textContent = 'Bu değer tekrar gösterilmez. Secret manager tarafına kaydedin; eski secret hemen iptal edildi.';
+      note.textContent = 'Bu anahtarı şimdi güvenli bir yere kaydedin. Bir daha gösterilmeyecek. Eski anahtar artık geçersiz.';
       resultEl.appendChild(title);
       resultEl.appendChild(copy);
       resultEl.appendChild(code);
@@ -590,7 +645,7 @@ function handleRotateAPISecretClick(event) {
     });
 }
 
-function handleCopyClick(event) {
+async function handleCopyClick(event) {
   var button = event.target.closest('[data-copy-target], [data-copy-value]');
   if (!button) return;
 
@@ -602,17 +657,26 @@ function handleCopyClick(event) {
   if (!value) {
     return;
   }
-  if (navigator.clipboard) {
-    navigator.clipboard.writeText(value);
+  var copied = false;
+  try {
+    await navigator.clipboard.writeText(value);
+    copied = true;
+  } catch {
+    // Clipboard access can be blocked by the browser or a non-secure origin.
   }
+  var label = button.querySelector('[data-copy-label]') || button;
   var originalText = button.getAttribute('data-copy-original-text');
   if (originalText === null) {
-    originalText = button.innerText;
+    originalText = label.textContent;
     button.setAttribute('data-copy-original-text', originalText);
   }
-  button.innerText = 'Kopyalandı';
-  window.setTimeout(function () {
-    button.innerText = originalText;
+  label.textContent = copied ? 'Kopyalandı' : 'Kopyalanamadı';
+  button.dataset.copyState = copied ? 'success' : 'error';
+  clearTimeout(button._copyTimer);
+  button._copyTimer = window.setTimeout(function () {
+    if (button.getAttribute('data-copy-original-text') !== originalText) return;
+    label.textContent = originalText;
+    delete button.dataset.copyState;
   }, 1200);
 }
 
@@ -736,6 +800,7 @@ function initMerchantChainVisibility() {
     var hiddenInput = form.querySelector('[data-hidden-chains-input]');
     var testnetToggle = form.querySelector('[data-hide-testnets]');
     var live = form.querySelector('[data-chain-live]');
+    var revert = form.querySelector('[data-chain-revert]');
     var draggingCard = null;
     if (!visibleList || !hiddenList || !hiddenInput || !testnetToggle) return;
 
@@ -750,6 +815,11 @@ function initMerchantChainVisibility() {
     function isLocked(card) {
       return testnetToggle.checked && isTrue(card, 'data-chain-testnet');
     }
+
+    var initialToggle = testnetToggle.checked;
+    var initialCards = cards().map(function (card) {
+      return { card: card, hidden: card.dataset.chainExplicitHidden };
+    });
 
     function announce(message) {
       if (live) live.textContent = message;
@@ -767,6 +837,11 @@ function initMerchantChainVisibility() {
     }
 
     function serialize() {
+      var dirty = testnetToggle.checked !== initialToggle || initialCards.some(function (item) {
+        return item.card.dataset.chainExplicitHidden !== item.hidden;
+      });
+      form.toggleAttribute('data-settings-dirty', dirty);
+      if (revert) revert.hidden = !dirty;
       hiddenInput.value = cards().filter(function (card) {
         return isTrue(card, 'data-chain-explicit-hidden');
       }).map(function (card) {
@@ -808,7 +883,6 @@ function initMerchantChainVisibility() {
         announce(chain + ' testnet politikası nedeniyle kilitli. Önce testnet filtresini kapatın.');
         return;
       }
-      form.setAttribute('data-settings-dirty', 'true');
       card.setAttribute('data-chain-explicit-hidden', toHidden ? 'true' : 'false');
       updateCard(card);
       serialize();
@@ -869,10 +943,20 @@ function initMerchantChainVisibility() {
     });
 
     testnetToggle.addEventListener('change', function () {
-      form.setAttribute('data-settings-dirty', 'true');
       cards().forEach(updateCard);
       serialize();
-      announce(testnetToggle.checked ? 'Testnet politikası etkinleştirildi.' : 'Testnet politikası kapatıldı.');
+      announce(testnetToggle.checked ? 'Test ağları gizlendi.' : 'Test ağı filtresi kapatıldı.');
+    });
+    if (revert) revert.addEventListener('click', function () {
+      testnetToggle.checked = initialToggle;
+      initialCards.forEach(function (item) {
+        item.card.dataset.chainExplicitHidden = item.hidden;
+        updateCard(item.card);
+        item.card.parentElement.appendChild(item.card);
+      });
+      serialize();
+      testnetToggle.focus({preventScroll:true});
+      announce('Kaydedilmemiş değişiklikler geri alındı.');
     });
     form.addEventListener('submit', serialize);
     serialize();
@@ -1099,39 +1183,98 @@ function initDashboardModals() {
   });
 }
 
-function initMerchantRescanFeedback() {
-  document.querySelectorAll('[data-rescan-form]').forEach(function (form) {
-    if (form.getAttribute('data-rescan-ready') === 'true') return;
-    form.setAttribute('data-rescan-ready', 'true');
-
-    var submit = form.querySelector('[data-rescan-submit]');
-    var feedback = form.querySelector('[data-rescan-feedback]');
-    var feedbackText = form.querySelector('[data-rescan-feedback-text]');
-    var elapsed = form.querySelector('[data-rescan-elapsed]');
-    var timer = null;
-
-    form.addEventListener('submit', function () {
-      if (typeof form.checkValidity === 'function' && !form.checkValidity()) return;
-
-      var startedAt = Date.now();
-      form.setAttribute('aria-busy', 'true');
-      form.setAttribute('data-submitting', 'true');
-      if (submit) {
-        submit.disabled = true;
-        submit.textContent = 'İşleniyor...';
-      }
-      if (feedback) feedback.hidden = false;
-      if (feedbackText) feedbackText.textContent = 'İstek gönderildi; blockchain RPC yanıtı bekleniyor.';
-
-      if (timer) window.clearInterval(timer);
-      timer = window.setInterval(function () {
-        var seconds = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
-        if (elapsed) elapsed.textContent = seconds + ' sn';
-        if (feedbackText && seconds >= 20) {
-          feedbackText.textContent = 'RPC yanıtı bekleniyor; işlem devam ediyor.';
-        }
-      }, 1000);
+// Each network and asset row scrolls independently. Arrow keys move focus,
+// Enter or Space commits the choice without changing a draft while browsing.
+function initTransferPicker(group) {
+  const rail = group.querySelector('.withdraw-rail');
+  const arrows = group.querySelectorAll('[data-scroll]');
+  function update() {
+    const end = rail.scrollWidth - rail.clientWidth;
+    arrows.forEach(button => {
+      button.hidden = end <= 1;
+      button.disabled = button.dataset.scroll === '-1' ? rail.scrollLeft < 1 : rail.scrollLeft >= end - 1;
     });
+  }
+  function reveal(button) {
+    const offset = button.getBoundingClientRect().left - rail.getBoundingClientRect().left;
+    if (offset < 0) rail.scrollLeft += offset - 4;
+    else if (offset + button.offsetWidth > rail.clientWidth) rail.scrollLeft += offset + button.offsetWidth - rail.clientWidth + 4;
+  }
+  let pageWidth = 0;
+  arrows.forEach(button => button.addEventListener('click', () => {
+    rail.scrollBy({left: Number(button.dataset.scroll) * pageWidth});
+  }));
+  rail.addEventListener('scroll', update, {passive: true});
+  rail.addEventListener('keydown', event => {
+    if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return;
+    const items = Array.from(rail.children).filter(item => !item.hidden);
+    const pos = items.indexOf(event.target);
+    if (pos < 0) return;
+    event.preventDefault();
+    const index = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 :
+      (pos + (event.key === 'ArrowRight' ? 1 : -1) + items.length) % items.length;
+    items[index].focus({preventScroll:true});
+    reveal(items[index]);
+  });
+  const observer = new ResizeObserver(() => {
+    if (!rail.isConnected) return observer.disconnect();
+    if (!rail.clientWidth) return;
+    const style = getComputedStyle(rail);
+    const gap = parseFloat(style.columnGap);
+    pageWidth = rail.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) + gap;
+    const columns = Math.max(1, Math.floor(pageWidth / 68));
+    rail.style.setProperty('--item-width', (pageWidth / columns - gap) + 'px');
+    const active = rail.querySelector('[aria-pressed=true]');
+    if (active) reveal(active);
+    update();
+  });
+  observer.observe(rail);
+  return selected => {
+    for (const button of rail.children) button.setAttribute('aria-pressed', String(button === selected));
+    if (selected) reveal(selected);
+    update();
+  };
+}
+
+function initMerchantRescanFeedback() {
+  const form = document.querySelector('[data-rescan-form]');
+  if (!form || form.dataset.rescanReady) return;
+  form.dataset.rescanReady = 'true';
+  const select = initTransferPicker(form.querySelector('[data-network-picker]'));
+  const chain = form.elements.chain, hash = form.elements.tx_hash;
+  const submit = form.querySelector('[data-rescan-submit]');
+  const badge = form.querySelector('[data-address-chain]');
+  const feedback = form.querySelector('[data-rescan-feedback]');
+  const elapsed = form.querySelector('[data-rescan-elapsed]');
+  const feedbackText = form.querySelector('[data-rescan-feedback-text]');
+  function update() {
+    submit.disabled = !chain.value || !hash.value.trim() || !feedback.hidden;
+  }
+  form.querySelectorAll('[data-network]').forEach(button => button.addEventListener('click', () => {
+    select(button);
+    chain.value = button.dataset.network;
+    badge.textContent = button.dataset.label;
+    badge.classList.toggle('is-testnet', !!button.dataset.testnet);
+    hash.placeholder = chain.value === 'solana' ? 'İşlem imzasını yapıştırın' : 'İşlem kimliğini (TxID) yapıştırın';
+    update();
+  }));
+  hash.addEventListener('input', update);
+  form.addEventListener('submit', event => {
+    if (submit.disabled || !chain.value || !hash.value.trim()) return event.preventDefault();
+    hash.value = hash.value.trim();
+    const startedAt = Date.now();
+    form.setAttribute('aria-busy', 'true');
+    form.querySelector('[data-network-picker]').inert = true;
+    hash.readOnly = true;
+    submit.disabled = true;
+    submit.textContent = 'İşleniyor…';
+    feedback.hidden = false;
+    const timer = setInterval(() => {
+      if (!form.isConnected) return clearInterval(timer);
+      const seconds = Math.floor((Date.now() - startedAt) / 1000);
+      elapsed.textContent = seconds + ' sn';
+      if (seconds === 20) feedbackText.textContent = 'Ağ yanıtı gecikti. Kontrol sürüyor…';
+    }, 1000);
   });
 }
 
@@ -1226,31 +1369,31 @@ function initPanelTree() {
   const labels = links.map(link => {
     const title = link.closest('details')?.querySelector('summary').textContent || '';
     const name = link.querySelector('span:not(.merchant-nav-badge)').textContent;
-    return { link, text: normalize(title + name) };
+    return { link, text: normalize(title + name), home: link.hasAttribute('data-tree-home') };
   });
 
   function revealCurrent() {
     if (!current || !current.getClientRects().length) return;
     const box = body.getBoundingClientRect();
     const active = current.getBoundingClientRect();
-    const bottom = Math.max(box.top + active.height, Math.min(box.bottom, window.innerHeight - 8));
-    if (active.bottom > bottom) body.scrollTop += active.bottom - bottom + 6;
-    else if (active.top < box.top) body.scrollTop -= box.top - active.top + 6;
+    if (active.top < box.top || active.bottom > box.bottom) {
+      body.scrollTop += active.top - box.top - (box.height - active.height) / 2;
+    }
   }
 
   function filter() {
     const query = normalize(input.value);
-    if (query && !root.hasAttribute('data-filtering')) {
-      branches.forEach(item => { item.dataset.expanded = String(item.open); });
+    let found = false;
+    for (const { link, text, home } of labels) {
+      const match = text.includes(query);
+      link.hidden = !home && !match;
+      if (match) found = true;
     }
-    root.toggleAttribute('data-filtering', Boolean(query));
-    for (const { link, text } of labels) link.hidden = !text.includes(query);
     for (const item of branches) {
       item.hidden = !item.querySelector('a:not([hidden])');
-      if (query) item.open = !item.hidden;
-      else if (item.dataset.expanded) item.open = item.dataset.expanded === 'true';
+      item.open = query ? !item.hidden : item.contains(current);
     }
-    empty.hidden = links.some(link => !link.hidden);
+    empty.hidden = found;
     body.scrollTop = 0;
     if (!query) revealCurrent();
   }
@@ -1272,10 +1415,6 @@ function initPanelTree() {
   root.syncTree = incoming => {
     const next = Array.from(incoming.querySelectorAll('.tree-body a'));
     if (next.length !== links.length || next.some((link, i) => link.getAttribute('href') !== links[i].getAttribute('href'))) return false;
-    if (input.value) {
-      input.value = '';
-      filter();
-    }
     current = null;
     links.forEach((link, i) => {
       if (next[i].getAttribute('aria-current') === 'page') {
@@ -1288,8 +1427,8 @@ function initPanelTree() {
       const badge = next[i].querySelector('.merchant-nav-badge');
       if (badge) link.append(badge);
     });
-    const branch = current?.closest('details');
-    if (branch) branch.open = true;
+    input.value = '';
+    filter();
     labelToggle();
     display(!mobile.matches);
     return true;
@@ -1316,72 +1455,293 @@ function initPanelTree() {
   resizeTree();
 }
 
-function initMerchantWithdrawalBalance() {
-  document.querySelectorAll('[data-withdrawal-form]').forEach(function (form) {
-    if (form._withdrawalReady) return;
-    form._withdrawalReady = true;
-    var walletSelect = form.querySelector('[data-withdrawal-wallet]');
-    var assetSelect = form.querySelector('[data-withdrawal-asset]');
-    var amountInput = form.querySelector('[data-withdrawal-amount]');
-    var chainInput = form.querySelector('[data-withdrawal-chain]');
-    var symbolInput = form.querySelector('[data-withdrawal-symbol]');
-    var tokenInput = form.querySelector('[data-withdrawal-token-address]');
-    var availableDisplay = form.querySelector('[data-withdrawal-available-display]');
-    var maxButton = form.querySelector('[data-withdrawal-max]');
-    if (!walletSelect || !assetSelect || !amountInput || !availableDisplay || !maxButton) return;
+// All monetary arithmetic stays in the asset's smallest unit.
+function withdrawalUnits(value, decimals) {
+  if (!/^\d*\.?\d*$/.test(value) || !/\d/.test(value)) return null;
+  const [whole, fraction = ''] = value.split('.');
+  if (fraction.length > decimals) return null;
+  return BigInt(whole + fraction.padEnd(decimals, '0'));
+}
 
-    function selectedOption(select) {
-      if (!select || select.selectedIndex < 0) return null;
-      return select.options[select.selectedIndex] || null;
+function withdrawalDisplay(raw, decimals) {
+  const digits = raw.toString().padStart(decimals + 1, '0');
+  if (!decimals) return digits;
+  const fraction = digits.slice(-decimals).replace(/0+$/, '');
+  return digits.slice(0, -decimals) + (fraction ? '.' + fraction : '');
+}
+
+function initMerchantWithdrawalBalance(draft) {
+  const form = document.querySelector('[data-withdrawal-form]');
+  if (!form || form._withdrawalReady) return;
+  form._withdrawalReady = true;
+  const get = selector => form.querySelector(selector);
+  const field = name => form.elements.namedItem(name);
+  const wallet = field('wallet_id'), asset = field('asset'), amount = field('amount');
+  const address = field('to_address'), note = field('note');
+  const edit = get('[data-withdraw-edit]'), review = get('[data-withdraw-review]');
+  const inspect = get('[data-inspect]'), confirm = get('[data-confirm]');
+  const percent = get('[data-percent]'), slider = get('[data-slider]');
+  const warning = get('[data-withdraw-error]'), status = get('#withdraw-address-status');
+  const amountStatus = get('#withdraw-amount-status');
+  const networks = Array.from(form.querySelectorAll('[data-network]'));
+  const options = Array.from(form.querySelectorAll('[data-withdraw-asset]'));
+  const markNetwork = initTransferPicker(get('[data-network-picker]'));
+  const markAsset = initTransferPicker(get('[data-asset-picker]'));
+  const balances = Array.from(get('[data-withdrawal-balances]').children, el => el.dataset);
+  const bps = BigInt(get('[data-withdrawal-balances]').dataset.bps);
+  let choice, decimals, available, maximum, allocation = 0;
+  let addressTimer, check, verified = '', reviewed = '', sent = false;
+
+  function balance(option) {
+    return balances.find(row => row.walletId === wallet.value && row.assetKey === option.dataset.balanceKey);
+  }
+  function funded(option) {
+    return isPositiveIntegerString(balance(option)?.availableRaw);
+  }
+  function fill(selector, text) {
+    form.querySelectorAll(selector).forEach(el => { el.textContent = text; });
+  }
+  function showWarning(text) {
+    warning.textContent = text;
+    warning.hidden = !text;
+  }
+  function showPercent(value) {
+    allocation = value;
+    const label = withdrawalDisplay(BigInt(value), 2);
+    percent.value = label;
+    percent.style.width = (label.length + 0.1) + 'ch';
+    slider.value = label;
+    slider.setAttribute('aria-valuetext', label + '%');
+    slider.style.setProperty('--progress', label + '%');
+    get('[data-step="-1"]').disabled = !maximum || !value;
+    get('[data-step="1"]').disabled = !maximum || value === 10000;
+  }
+  function updateAmount(part) {
+    const units = withdrawalUnits(amount.value, decimals);
+    const fee = units === null ? 0n : units * bps / 10000n;
+    const total = (units || 0n) + fee;
+    const money = value => withdrawalDisplay(value, decimals) + ' ' + choice.symbol;
+    fill('[data-fee]', money(fee));
+    fill('[data-total]', money(total));
+    fill('[data-send]', money(units || 0n));
+    const share = maximum && units ? Number((units * 10000n) / maximum) : 0;
+    showPercent(part ?? Math.min(10000, share));
+    let error = '';
+    if (!maximum) error = 'Bu kaynakta seçilen varlık için çekilebilir bakiye yok.';
+    else if (amount.value && units === null) {
+      error = /^\d*\.\d+$/.test(amount.value)
+        ? choice.symbol + ' için en fazla ' + decimals + ' ondalık basamak kullanabilirsiniz.'
+        : 'Tutarı rakamlarla girin. Ondalık ayırıcı olarak virgül veya nokta kullanabilirsiniz.';
     }
-
-    function updateWithdrawalBalance() {
-      var assetOption = selectedOption(assetSelect);
-      var walletID = compactText(walletSelect.value || '');
-      var assetKey = assetOption ? normalizeAssetKey(assetOption.getAttribute('data-balance-key') || '') : '';
-
-      if (chainInput) chainInput.value = assetOption ? compactText(assetOption.getAttribute('data-chain') || '') : '';
-      if (symbolInput) symbolInput.value = assetOption ? compactText(assetOption.getAttribute('data-symbol') || '') : '';
-      if (tokenInput) tokenInput.value = assetOption ? compactText(assetOption.getAttribute('data-token-address') || '') : '';
-
-      var evidence = Array.from(form.querySelectorAll('[data-withdrawal-balance]')).find(function (node) {
-        return node.dataset.walletId === walletID && normalizeAssetKey(node.dataset.assetKey) === assetKey;
-      });
-      var balance = evidence && evidence.dataset;
-      maxButton.disabled = true;
-      maxButton.removeAttribute('data-max-amount');
-      maxButton.removeAttribute('data-max-raw');
-
-      if (!walletID || !assetOption || !assetOption.value) {
-        availableDisplay.textContent = 'Reserve cüzdan ve asset seçin';
-        return;
+    else if (amount.value && !units) error = 'Sıfırdan büyük bir tutar girin.';
+    else if (total > available) error = 'Tutar ve komisyon kullanılabilir bakiyeyi aşıyor.';
+    else if (!units && part > 0) error = 'Bu yüzde en küçük ' + choice.symbol + ' biriminin altında kalıyor. Daha yüksek bir yüzde seçin.';
+    amountStatus.hidden = !error;
+    amountStatus.textContent = error;
+    amount.setAttribute('aria-invalid', String(!!error));
+    inspect.disabled = !!error || !units || !verified || verified !== address.value.trim();
+  }
+  function allocate(value) {
+    if (!maximum) return;
+    const part = Math.min(10000, Math.max(0, value));
+    const units = maximum * BigInt(part) / 10000n;
+    amount.value = units ? withdrawalDisplay(units, decimals) : '';
+    updateAmount(part);
+  }
+  function validateAddress() {
+    clearTimeout(addressTimer);
+    check?.abort();
+    verified = '';
+    inspect.disabled = true;
+    const recipient = address.value.trim();
+    status.hidden = !recipient;
+    status.textContent = recipient ? 'Adres doğrulanıyor…' : '';
+    address.removeAttribute('aria-invalid');
+    if (!recipient) return;
+    const controller = new AbortController();
+    check = controller;
+    addressTimer = setTimeout(async () => {
+      if (!form.isConnected) return;
+      try {
+        const response = await fetch('/merchant/withdrawals/validate-address', {
+          method: 'POST', signal: controller.signal,
+          body: new URLSearchParams({asset: asset.value, to_address: recipient})
+        });
+        if (!response.ok) throw new Error();
+        const result = await response.json();
+        if (controller.signal.aborted) return;
+        if (result.valid === true) verified = recipient;
+        status.textContent = verified ? 'Adres biçimi geçerli' : 'Adres seçilen ağ için geçersiz.';
+      } catch {
+        if (controller.signal.aborted) return;
+        status.textContent = 'Adres doğrulanamadı. Yeniden denemek için adresi düzenleyin.';
       }
-      if (!balance || !isPositiveIntegerString(balance.availableRaw)) {
-        availableDisplay.textContent = 'Seçili asset için kullanılabilir bakiye yok';
-        return;
-      }
-
-      availableDisplay.textContent = balance.availableDisplay || '0 ' + (balance.symbol || '');
-      if (isPositiveIntegerString(balance.availableRaw) && isPositiveDecimalString(balance.availableInput)) {
-        maxButton.disabled = false;
-        maxButton.setAttribute('data-max-amount', balance.availableInput);
-        maxButton.setAttribute('data-max-raw', balance.availableRaw);
-      }
-    }
-
-    walletSelect.addEventListener('change', updateWithdrawalBalance);
-    assetSelect.addEventListener('change', updateWithdrawalBalance);
-    maxButton.addEventListener('click', function () {
-      var maxAmount = maxButton.getAttribute('data-max-amount') || '';
-      if (!maxAmount) return;
-      amountInput.value = maxAmount;
-      amountInput.dispatchEvent(new Event('input', { bubbles: true }));
-      amountInput.dispatchEvent(new Event('change', { bubbles: true }));
-      amountInput.focus();
+      address.setAttribute('aria-invalid', String(!verified));
+      updateAmount(allocation);
+    }, 250);
+  }
+  function selectAsset(option) {
+    choice = option.dataset;
+    asset.value = choice.value;
+    markAsset(option);
+    fill('[data-address-chain]', choice.chainLabel);
+    fill('[data-selected-token]', choice.shortToken);
+    get('[data-selected-token]').title = choice.token;
+    decimals = Number(choice.decimals);
+    const row = balance(option);
+    available = funded(option) ? BigInt(row.availableRaw) : 0n;
+    maximum = withdrawalUnits(row?.max || '0', decimals) || 0n;
+    fill('[data-available]', withdrawalDisplay(available, decimals) + ' ' + choice.symbol);
+    fill('[data-locked]', (row?.locked || '0') + ' ' + choice.symbol);
+    fill('[data-withdraw-symbol]', choice.symbol);
+    form.querySelectorAll('[data-withdraw-logo]').forEach(img => {
+      img.hidden = !choice.logo;
+      if (choice.logo) img.src = choice.logo;
     });
-
-    updateWithdrawalBalance();
+    form.querySelectorAll('[data-part], [data-percent], [data-slider]').forEach(el => { el.disabled = !maximum; });
+    amount.value = '';
+    showWarning('');
+    updateAmount();
+    validateAddress();
+  }
+  function selectNetwork(chain, preferred) {
+    const items = options.filter(option => option.dataset.chain === chain);
+    const selected = items.find(item => item.dataset.value === preferred) || items.find(funded) ||
+      items.find(item => !item.dataset.token) || items[0];
+    if (!selected) return;
+    if (choice && choice.chain !== chain) address.value = '';
+    options.forEach(item => { item.hidden = item.dataset.chain !== chain; });
+    markNetwork(networks.find(button => button.dataset.network === chain));
+    selectAsset(selected);
+  }
+  options.forEach(option => option.addEventListener('click', () => {
+    if (!option.hidden && option.dataset.value !== asset.value) selectAsset(option);
+  }));
+  networks.forEach(button => {
+    button.hidden = !options.some(option => option.dataset.chain === button.dataset.network);
+    button.addEventListener('click', () => {
+      if (choice.chain !== button.dataset.network) selectNetwork(button.dataset.network);
+    });
   });
+  wallet.addEventListener('change', () => selectNetwork(choice.chain, asset.value));
+  address.addEventListener('input', validateAddress);
+  form.cancelAddressCheck = () => {
+    clearTimeout(addressTimer);
+    check?.abort();
+  };
+  amount.addEventListener('input', () => {
+    const value = amount.value;
+    const normalized = value.trim().replace(',', '.');
+    if (normalized !== value) {
+      // Replacing the value moves the caret to the end, even for a single comma.
+      const offset = value.length - value.trimStart().length;
+      const start = Math.max(0, amount.selectionStart - offset);
+      const end = Math.max(0, amount.selectionEnd - offset);
+      amount.value = normalized;
+      amount.setSelectionRange(start, end);
+    }
+    updateAmount();
+  });
+  slider.addEventListener('input', () => allocate(Math.round(slider.valueAsNumber * 100)));
+  form.querySelectorAll('[data-part],[data-step]').forEach(button => {
+    button.addEventListener('click', () => allocate(button.dataset.part !== undefined ?
+      Number(button.dataset.part) * 100 : allocation + Number(button.dataset.step) * 100));
+  });
+  percent.addEventListener('focus', () => percent.select());
+  percent.addEventListener('input', () => { percent.style.width = (percent.value.length + 1) + 'ch'; });
+  percent.addEventListener('change', () => {
+    const units = withdrawalUnits(percent.value.replace(',', '.'), 2);
+    if (units === null) showPercent(allocation);
+    else allocate(Number(units));
+  });
+  percent.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === 'Escape') {
+      event.preventDefault();
+      if (event.key === 'Escape') showPercent(allocation);
+      percent.blur();
+    }
+  });
+  function fingerprint() {
+    return JSON.stringify([wallet.value, asset.value, address.value, amount.value, note.value]);
+  }
+  function back() {
+    reviewed = '';
+    edit.hidden = false;
+    review.hidden = confirm.disabled = true;
+    updateAmount(allocation);
+    inspect.focus();
+  }
+  get('[data-back]').addEventListener('click', back);
+  form.addEventListener('submit', event => {
+    if (sent) return event.preventDefault();
+    if (!review.hidden && event.submitter === confirm && reviewed === fingerprint()) {
+      sent = true;
+      confirm.disabled = true;
+      confirm.textContent = 'Talep gönderiliyor…';
+      return;
+    }
+    event.preventDefault();
+    if (!review.hidden) return back();
+    updateAmount(allocation);
+    if (inspect.disabled) return;
+    address.value = verified;
+    amount.value = withdrawalDisplay(withdrawalUnits(amount.value, decimals), decimals);
+    get('.withdraw-summary').style.setProperty('--review-width', Math.max(1, get('[data-send]').textContent.length * 0.59));
+    fill('[data-review-chain]', choice.chainLabel);
+    fill('[data-review-wallet]', wallet.selectedOptions[0].textContent);
+    fill('[data-review-address]', verified);
+    fill('[data-review-token]', choice.token);
+    get('[data-review-token]').closest('div').hidden = !choice.token;
+    fill('[data-review-note]', note.value);
+    get('[data-review-note]').parentElement.hidden = !note.value.trim();
+    reviewed = fingerprint();
+    edit.hidden = true;
+    review.hidden = confirm.disabled = false;
+    review.querySelector('h3').focus();
+  });
+
+  const initial = balances.find(row => isPositiveIntegerString(row.availableRaw) &&
+    options.some(option => option.dataset.balanceKey === row.assetKey));
+  if (initial) wallet.value = initial.walletId;
+  const restore = draft && Array.from(wallet.options).some(item => item.value === draft.wallet) &&
+    options.find(option => option.dataset.value === draft.asset);
+  if (restore) wallet.value = draft.wallet;
+  const firstFunded = networks.map(button => options.find(item => item.dataset.chain === button.dataset.network && funded(item))).find(Boolean);
+  const first = restore || firstFunded || options.find(item => !item.dataset.token && item.dataset.chain === networks[0]?.dataset.network) || options[0];
+  selectNetwork(first.dataset.chain, first.dataset.value);
+  if (restore) {
+    amount.value = draft.amount;
+    note.value = draft.note;
+    get('.withdraw-note').open = draft.noteOpen;
+    address.value = draft.address;
+    updateAmount();
+    validateAddress();
+    if (draft.focus) {
+      const input = field(draft.focus);
+      input?.focus({preventScroll: true});
+      if (draft.selection) input?.setSelectionRange(...draft.selection);
+    }
+    if (draft.review) showWarning('Bakiye veya komisyon değişti. Talebi tekrar inceleyin.');
+  } else if (draft) {
+    showWarning('Seçtiğiniz kaynak veya varlık artık kullanılamıyor. Yeniden seçim yapın.');
+  }
+}
+
+// Replace changed server data without transferring a draft to another asset or account.
+function refreshWithdrawal(region, next) {
+  const form = region.querySelector('form');
+  const active = form?.contains(document.activeElement) ? document.activeElement : null;
+  const draft = form && {
+    wallet: form.elements.wallet_id.value, asset: form.elements.asset.value,
+    amount: form.elements.amount.value, address: form.elements.to_address.value,
+    note: form.elements.note.value, noteOpen: form.querySelector('.withdraw-note').open,
+    focus: active?.name,
+    selection: active?.selectionStart != null ? [active.selectionStart, active.selectionEnd] : null,
+    review: !form.querySelector('[data-withdraw-review]').hidden
+  };
+  form?.cancelAddressCheck?.();
+  region.replaceChildren(...next.childNodes);
+  initMerchantWithdrawalBalance(draft);
 }
 
 function initPortalJWTProtection() {
@@ -1994,7 +2354,7 @@ function initRecoverFundsBalance() {
       if (!option.value) {
         option.hidden = false;
         option.disabled = false;
-        option.textContent = hasChain ? 'Asset seç' : 'Önce chain seç';
+        option.textContent = hasChain ? 'Varlık seçin' : 'Önce ağ seçin';
         return;
       }
       var allowed = hasChain && compactText(option.getAttribute('data-chain-id') || '') === chainValue;
@@ -2009,7 +2369,7 @@ function initRecoverFundsBalance() {
     if (!selectedAllowed) {
       assetSelect.value = '';
     }
-    assetSelect.setAttribute('data-placeholder', hasChain ? (visibleCount ? 'Asset seç' : 'Bu chain için asset yok') : 'Önce chain seç');
+    assetSelect.setAttribute('data-placeholder', hasChain ? (visibleCount ? 'Varlık seçin' : 'Bu ağda varlık yok') : 'Önce ağ seçin');
     notifyRecoverAssetSelectChanged();
   }
 
@@ -2039,7 +2399,7 @@ function initRecoverFundsBalance() {
     if (!selectedAllowed) {
       walletSelect.value = '';
     }
-    walletSelect.setAttribute('data-placeholder', hasAsset ? (visibleCount ? 'Bakiye olan source wallet seç' : 'Bu asset için bakiyeli wallet yok') : (chainSelect ? 'Önce chain ve asset seç' : 'Önce asset seç'));
+    walletSelect.setAttribute('data-placeholder', hasAsset ? (visibleCount ? 'Bakiyeli kaynak cüzdan seçin' : 'Bu varlık için bakiyeli cüzdan yok') : (chainSelect ? 'Önce ağı ve varlığı seçin' : 'Önce varlık seçin'));
     walletSelect.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
@@ -2131,17 +2491,17 @@ function initRecoverFundsBalance() {
     maxButton.disabled = true;
     liveRefreshButton.disabled = true;
     maxButton.removeAttribute('data-max-raw');
-    resetRecoverLiveBalance('Canlı chain: -', 'Raw: -');
+    resetRecoverLiveBalance('Zincir bakiyesi · -', 'Raw: -');
 
     if (!walletID || !assetKey) {
-      balanceDisplay.textContent = 'Wallet ve asset seç';
+      balanceDisplay.textContent = 'Cüzdan ve varlık seçin';
       balanceRaw.textContent = 'Raw: -';
       balanceState.textContent = 'Bekliyor';
       return;
     }
 
     liveRefreshButton.disabled = false;
-    resetRecoverLiveBalance('Canlı chain: Refresh ile oku', 'Raw: -');
+    resetRecoverLiveBalance('Zincir bakiyesi · Refresh ile oku', 'Raw: -');
     var balance = balances[walletID + '::' + assetKey] || {
       chain: '',
       symbol: symbol,
@@ -2152,11 +2512,11 @@ function initRecoverFundsBalance() {
     };
     var label = balance.symbol || symbol || 'Asset';
     balanceDisplay.textContent = balance.available + ' ' + label;
-    balanceRaw.textContent = 'Raw: ' + balance.availableRaw + (balance.locked ? ' · Locked: ' + balance.locked : '');
+    balanceRaw.textContent = 'Raw: ' + balance.availableRaw + (balance.locked ? ' · Kilitli · ' + balance.locked : '');
 
     if (isPositiveIntegerString(balance.availableRaw)) {
       if (selectedAssetIsNative()) {
-        balanceState.textContent = 'Fee için Refresh gerekli';
+        balanceState.textContent = 'Ücreti hesaplamak için yenileyin';
         return;
       }
       balanceState.textContent = 'Kullanılabilir';
@@ -2167,10 +2527,10 @@ function initRecoverFundsBalance() {
 
     if (isPositiveIntegerString(balance.lockedRaw)) {
       if (selectedAssetIsNative()) {
-        balanceState.textContent = 'Locked bakiye: fee için Refresh gerekli';
+        balanceState.textContent = 'Kilitli tutarın ücretini hesaplamak için yenileyin';
         return;
       }
-      balanceState.textContent = 'Sweep-locked kullanılabilir';
+      balanceState.textContent = 'Toplama için ayrılan bakiye kullanılabilir';
       maxButton.disabled = false;
       maxButton.setAttribute('data-max-raw', balance.lockedRaw);
       return;
@@ -2198,13 +2558,13 @@ function initRecoverFundsBalance() {
     liveBalanceRequestID = requestID;
 
     if (!walletID || !assetValue) {
-      resetRecoverLiveBalance('Canlı chain: -', 'Raw: -');
+      resetRecoverLiveBalance('Zincir bakiyesi · -', 'Raw: -');
       liveRefreshButton.disabled = true;
       return;
     }
 
     liveRefreshButton.disabled = true;
-    resetRecoverLiveBalance('Canlı chain: sorgulanıyor...', 'Raw: -');
+    resetRecoverLiveBalance('Zincir bakiyesi · sorgulanıyor...', 'Raw: -');
     var params = new URLSearchParams();
     params.set('wallet_id', walletID);
     params.set('asset', assetValue);
@@ -2231,9 +2591,9 @@ function initRecoverFundsBalance() {
         var feeRaw = compactText(payload.network_fee_raw || '0');
         var feeError = compactText(payload.network_fee_error || '');
         var transferableRaw = compactText(payload.transferable_raw || '0');
-        var feeText = isPositiveIntegerString(feeRaw) ? ' · Fee raw: ' + feeRaw : (feeError ? ' · Fee okunamadı' : '');
+        var feeText = isPositiveIntegerString(feeRaw) ? ' · Ağ ücreti · ' + feeRaw : (feeError ? ' · Ücret alınamadı' : '');
         var transferableText = isPositiveIntegerString(transferableRaw) ? ' · Net raw: ' + transferableRaw : '';
-        resetRecoverLiveBalance('Canlı chain: ' + formatted + ' ' + symbol, 'Raw: ' + raw + feeText + transferableText + (address ? ' · ' + address : ''));
+        resetRecoverLiveBalance('Zincir bakiyesi · ' + formatted + ' ' + symbol, 'Raw: ' + raw + feeText + transferableText + (address ? ' · ' + address : ''));
         if (liveExplorerLink && explorerURL) {
           liveExplorerLink.href = explorerURL;
           liveExplorerLink.hidden = false;
@@ -2248,17 +2608,17 @@ function initRecoverFundsBalance() {
           if (isPositiveIntegerString(feeRaw) && compareIntegerStrings(grossMaxRaw, feeRaw) > 0) {
             maxButton.disabled = false;
             maxButton.setAttribute('data-max-raw', grossMaxRaw);
-            balanceState.textContent = isPositiveIntegerString(balance.availableRaw) ? 'Fee sonrası kullanılabilir' : 'Locked bakiye transfer edilebilir';
-            balanceRaw.textContent = 'Raw: ' + balance.availableRaw + (balance.locked ? ' · Locked: ' + balance.locked : '') + ' · Max raw: ' + grossMaxRaw + ' · Fee raw: ' + feeRaw + ' · Net transfer raw: ' + subtractIntegerStrings(grossMaxRaw, feeRaw);
+            balanceState.textContent = isPositiveIntegerString(balance.availableRaw) ? 'Ücret sonrası kullanılabilir' : 'Kilitli bakiye aktarılabilir';
+            balanceRaw.textContent = 'Raw: ' + balance.availableRaw + (balance.locked ? ' · Kilitli · ' + balance.locked : '') + ' · En fazla · ' + grossMaxRaw + ' · Ağ ücreti · ' + feeRaw + ' · Net transfer raw: ' + subtractIntegerStrings(grossMaxRaw, feeRaw);
           } else {
-            balanceState.textContent = 'Fee sonrası transfer yok';
+            balanceState.textContent = 'Ağ ücreti sonrası bakiye kalmıyor';
           }
         }
         liveRefreshButton.disabled = false;
       })
       .catch(function (error) {
         if (requestID !== liveBalanceRequestID) return;
-        resetRecoverLiveBalance('Canlı chain: okunamadı', compactText(error.message || 'Bilinmeyen hata'));
+        resetRecoverLiveBalance('Zincir bakiyesi · okunamadı', compactText(error.message || 'Bilinmeyen hata'));
         liveRefreshButton.disabled = false;
       });
   }
@@ -2315,7 +2675,7 @@ function initAdminDataTables() {
 
     var rows = isInteractiveTable
       ? Array.prototype.slice.call(tbody.querySelectorAll('tr[data-admin-table-row]'))
-      : Array.prototype.slice.call(tbody.querySelectorAll('tr')).filter(function (row) {
+      : Array.from(tbody.rows).filter(function (row) {
         return !row.hasAttribute('data-admin-table-empty') && !row.hasAttribute('data-admin-table-detail-for');
       });
     var emptyRow = tbody.querySelector('tr[data-admin-table-empty]');
@@ -2356,7 +2716,6 @@ function initAdminDataTables() {
     Array.prototype.slice.call(table.tHead ? table.tHead.querySelectorAll('th') : []).forEach(function (th, index) {
       var button = th.querySelector('.admin-sort-button[data-admin-sort]');
       if (!button) return;
-      th.setAttribute('aria-sort', 'none');
       button.setAttribute('data-sort-direction', 'none');
       button.addEventListener('click', function () {
         var nextDirection = 'asc';
@@ -2448,7 +2807,7 @@ function renderAdminDataTable(table, tbody, rows, detailRows, emptyRow, countEl,
     sortedRows.sort(function (left, right) {
       var comparison = compareAdminDataTableRows(left, right, sortState);
       if (comparison === 0) {
-        comparison = Number(left.getAttribute('data-admin-table-index') || '0') - Number(right.getAttribute('data-admin-table-index') || '0');
+        return Number(left.dataset.adminTableIndex) - Number(right.dataset.adminTableIndex);
       }
       return sortState.direction === 'desc' ? -comparison : comparison;
     });
@@ -2460,6 +2819,7 @@ function renderAdminDataTable(table, tbody, rows, detailRows, emptyRow, countEl,
     else tbody.insertBefore(row, cursor);
   }
 
+  var tabStop;
   sortedRows.forEach(function (row) {
     place(row);
     var key = row.getAttribute('data-admin-table-key') || '';
@@ -2472,8 +2832,14 @@ function renderAdminDataTable(table, tbody, rows, detailRows, emptyRow, countEl,
     if (detailRow) {
       detailRow.hidden = hidden || row.getAttribute('data-admin-row-expanded') !== 'true';
     }
-    if (!hidden) visibleCount += 1;
+    row.tabIndex = -1;
+    if (!hidden) {
+      if (!tabStop || row.dataset.gridSelected === 'true') tabStop = row;
+      row.dataset.gridRowParity = visibleCount % 2 === 0 ? 'odd' : 'even';
+      visibleCount += 1;
+    }
   });
+  if (tabStop) tabStop.tabIndex = 0;
 
   if (emptyRow) {
     emptyRow.hidden = visibleCount > 0;
@@ -2651,12 +3017,21 @@ function startAdminGridColumnResize(event, table, th) {
 }
 
 function enhanceAdminGridRows(table, rows, isInteractiveTable) {
-  var selected = rows.find(function (row) { return row.dataset.gridSelected === 'true'; }) || rows[0];
+  var labels = Array.from(table.tHead ? table.tHead.querySelectorAll('th') : [], function (th) {
+    var label = th.cloneNode(true);
+    label.querySelectorAll('[aria-hidden="true"], svg, .admin-sort-indicator').forEach(function (icon) { icon.remove(); });
+    return compactText(label.textContent);
+  });
   rows.forEach(function (row, index) {
+    if (row.matches('[data-payment-detail], [data-admin-table-detail-for], [data-admin-table-empty]') || row.querySelector(':scope > [colspan]')) return;
     row.classList.add('kewl-grid-row');
-    row.setAttribute('data-grid-row-parity', index % 2 === 0 ? 'odd' : 'even');
-    if (!isInteractiveTable) return;
-    row.setAttribute('tabindex', row === selected ? '0' : '-1');
+    Array.from(row.cells).forEach(function (cell, column) {
+      if (labels[column]) cell.dataset.label = labels[column];
+    });
+    if (!isInteractiveTable) {
+      row.dataset.gridRowParity = index % 2 === 0 ? 'odd' : 'even';
+      return;
+    }
     if (row.hasAttribute('data-admin-table-index')) return;
     row.addEventListener('click', function () {
       selectAdminGridRow(table, row);
@@ -2668,7 +3043,7 @@ function enhanceAdminGridRows(table, rows, isInteractiveTable) {
 }
 
 function selectAdminGridRow(table, row) {
-  Array.prototype.slice.call(table.querySelectorAll('.kewl-grid-row[data-grid-selected="true"]')).forEach(function (selected) {
+  table.querySelectorAll('.kewl-grid-row:is([data-grid-selected="true"], [tabindex="0"])').forEach(function (selected) {
     selected.setAttribute('data-grid-selected', 'false');
     selected.setAttribute('tabindex', '-1');
   });
@@ -2677,6 +3052,7 @@ function selectAdminGridRow(table, row) {
 }
 
 function handleAdminGridRowKeydown(event, table, row) {
+  if (event.target !== row || event.defaultPrevented) return;
   if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
   var visibleRows = Array.prototype.slice.call(table.querySelectorAll('.kewl-grid-row')).filter(function (candidate) {
     return !candidate.hidden;
@@ -2732,7 +3108,8 @@ function updateAdminDataTableSortControls(table, sortState) {
   Array.prototype.slice.call(table.tHead ? table.tHead.querySelectorAll('th') : []).forEach(function (th, index) {
     var button = th.querySelector('.admin-sort-button[data-admin-sort]');
     var direction = index === sortState.column ? sortState.direction : 'none';
-    th.setAttribute('aria-sort', direction === 'asc' ? 'ascending' : (direction === 'desc' ? 'descending' : 'none'));
+    if (direction === 'none') th.removeAttribute('aria-sort');
+    else th.setAttribute('aria-sort', direction === 'asc' ? 'ascending' : 'descending');
     if (button) {
       button.setAttribute('data-sort-direction', direction);
     }
@@ -2848,12 +3225,6 @@ function normalizeAssetKey(value) {
 function isPositiveIntegerString(value) {
   var raw = compactText(value);
   return /^[0-9]+$/.test(raw) && raw.replace(/^0+/, '') !== '';
-}
-
-function isPositiveDecimalString(value) {
-  var raw = compactText(value);
-  if (!/^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)$/.test(raw)) return false;
-  return raw.replace(/[.0]/g, '') !== '';
 }
 
 function readOption(option) {

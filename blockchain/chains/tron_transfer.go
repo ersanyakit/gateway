@@ -939,50 +939,50 @@ func (s *TronChain) SweepERC20To(ctx context.Context, wallet blockchain.WalletDe
 	return &blockchain.TransactionResult{TxHash: txID, Success: true}, nil
 }
 
-func (s *TronChain) PrefundGas(ctx context.Context, reserveWallet blockchain.WalletDetails, userAddress string) (bool, error) {
+func (s *TronChain) PrefundGas(ctx context.Context, reserveWallet blockchain.WalletDetails, userAddress string) (*blockchain.TransactionResult, error) {
 	if err := requireDatabaseResourceReservation(ctx, s.Name(), "prefund.native"); err != nil {
-		return false, err
+		return nil, err
 	}
 	if !s.ValidateAddress(reserveWallet.Address) {
-		return false, fmt.Errorf("invalid tron reserve wallet address: %s", reserveWallet.Address)
+		return nil, fmt.Errorf("invalid tron reserve wallet address: %s", reserveWallet.Address)
 	}
 	if !s.ValidateAddress(userAddress) {
-		return false, fmt.Errorf("invalid tron user address: %s", userAddress)
+		return nil, fmt.Errorf("invalid tron user address: %s", userAddress)
 	}
 	rpcs := s.httpAPIEndpoints()
 	if len(rpcs) == 0 {
-		return false, fmt.Errorf("no tron RPC endpoint configured")
+		return nil, fmt.Errorf("no tron RPC endpoint configured")
 	}
 	apiBase := tronAPIBase(rpcs)
 
 	balance, err := tronGetTRXBalanceFromRPCs(ctx, rpcs, userAddress)
 	if err != nil {
-		return false, fmt.Errorf("tron prefund balance check: %w", err)
+		return nil, fmt.Errorf("tron prefund balance check: %w", err)
 	}
 
 	thresholdSUN := tronGasThresholdSUN()
 	if balance >= thresholdSUN {
-		return false, nil
+		return nil, nil
 	}
 	prefundAmountSUN := tronGasPrefundSUN() - balance
 	if prefundAmountSUN <= 0 {
 		prefundAmountSUN = thresholdSUN - balance
 	}
 	if prefundAmountSUN <= 0 {
-		return false, nil
+		return nil, nil
 	}
 	if err := authorizeWalletSigning(ctx, s.Name(), s.ChainID(), reserveWallet, "prefund.native", fmt.Sprintf("%d", prefundAmountSUN), userAddress); err != nil {
-		return false, err
+		return nil, err
 	}
 	lease, err := chainResourceSequenceLease(ctx, s.Name(), reserveWallet, "prefund.native")
 	if err != nil {
-		return false, fmt.Errorf("tron resource reservation failed: %w", err)
+		return nil, fmt.Errorf("tron resource reservation failed: %w", err)
 	}
 
 	blockRef, err := tronGetBlockRef(ctx, apiBase)
 	if err != nil {
 		_ = lease.Release()
-		return false, err
+		return nil, err
 	}
 
 	rawTx, err := tronSDK.NewTransfer(
@@ -991,9 +991,10 @@ func (s *TronChain) PrefundGas(ctx context.Context, reserveWallet blockchain.Wal
 		blockRef.expiration, blockRef.timestamp)
 	if err != nil {
 		_ = lease.Release()
-		return false, fmt.Errorf("tron prefund tx build: %w", err)
+		return nil, fmt.Errorf("tron prefund tx build: %w", err)
 	}
 
+	var txID string
 	var broadcastErr error
 	if shouldUseExternalTransactionSigner(reserveWallet) {
 		signedTx, _, signErr := s.signTronRawWithCustody(ctx, reserveWallet, "prefund.native", fmt.Sprintf("%d", prefundAmountSUN), userAddress, rawTx, map[string]any{
@@ -1003,19 +1004,19 @@ func (s *TronChain) PrefundGas(ctx context.Context, reserveWallet blockchain.Wal
 		})
 		if signErr != nil {
 			_ = lease.Release()
-			return false, signErr
+			return nil, signErr
 		}
-		_, broadcastErr = tronBroadcastSignedWithLease(ctx, apiBase, signedTx, lease)
+		txID, broadcastErr = tronBroadcastSignedWithLease(ctx, apiBase, signedTx, lease)
 	} else {
 		privKey, keyErr := tronPrivateKey(reserveWallet)
 		if keyErr != nil {
 			_ = lease.Release()
-			return false, keyErr
+			return nil, keyErr
 		}
-		_, broadcastErr = tronSignBroadcastWithLease(ctx, apiBase, rawTx, privKey, lease)
+		txID, broadcastErr = tronSignBroadcastWithLease(ctx, apiBase, rawTx, privKey, lease)
 	}
 	if broadcastErr != nil {
-		return false, fmt.Errorf("tron prefund broadcast: %w", broadcastErr)
+		return nil, fmt.Errorf("tron prefund broadcast: %w", broadcastErr)
 	}
-	return true, nil
+	return &blockchain.TransactionResult{TxHash: txID, AmountRaw: fmt.Sprint(prefundAmountSUN), Success: true}, nil
 }

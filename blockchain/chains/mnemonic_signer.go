@@ -10,10 +10,10 @@ import (
 	"fmt"
 	"math/big"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"core/blockchain"
+	"core/blockchain/addrutil"
 	"core/blockchain/walletcore"
 	"core/constants"
 	"core/services/signer"
@@ -55,12 +55,11 @@ type MnemonicSigner struct {
 	mnemonic string
 	mode     string
 	allowed  map[constants.ChainID]bool
-	limits   map[constants.ChainID]*big.Int
+	ledger   *signerLedger
 }
 
-// NewMnemonicSigner accepts an optional chain allowlist and optional native
-// amount limits in raw units.
-func NewMnemonicSigner(mnemonic, mode string, allowed []constants.ChainID, limits map[constants.ChainID]*big.Int) (*MnemonicSigner, error) {
+// NewMnemonicSigner accepts an optional chain allowlist and optional limits.
+func NewMnemonicSigner(mnemonic, mode string, allowed []constants.ChainID, limits SignerLimits) (*MnemonicSigner, error) {
 	mnemonic = strings.Join(strings.Fields(mnemonic), " ")
 	if walletcore.IsFallbackBuild() {
 		return nil, errors.New("the signer requires the native Trust Wallet Core build")
@@ -74,7 +73,11 @@ func NewMnemonicSigner(mnemonic, mode string, allowed []constants.ChainID, limit
 	if len(allowed) == 0 {
 		allowed = constants.AllChainIDs()
 	}
-	s := &MnemonicSigner{mnemonic: mnemonic, mode: signer.NormalizeMode(mode), allowed: make(map[constants.ChainID]bool), limits: limits}
+	ledger, err := newSignerLedger(limits)
+	if err != nil {
+		return nil, err
+	}
+	s := &MnemonicSigner{mnemonic: mnemonic, mode: signer.NormalizeMode(mode), allowed: make(map[constants.ChainID]bool), ledger: ledger}
 	for _, id := range allowed {
 		if !constants.IsSupportedChainID(id) {
 			return nil, fmt.Errorf("unsupported chain %d", id)
@@ -131,7 +134,7 @@ func (s *MnemonicSigner) SignTransaction(_ context.Context, req signer.SignTrans
 	if err != nil {
 		return none, err
 	}
-	order := signingOrder{chain: id, wallet: *wallet, token: strings.HasSuffix(req.Intent, ".token"), destination: req.Destination, amount: req.AmountRaw, limit: s.limits[id]}
+	order := signingOrder{chain: id, wallet: *wallet, token: strings.HasSuffix(req.Intent, ".token"), destination: req.Destination, amount: req.AmountRaw, ledger: s.ledger}
 	var signed []byte
 	switch {
 	case id == constants.Bitcoin:
@@ -172,21 +175,22 @@ type signingOrder struct {
 	token       bool
 	destination string
 	amount      string // raw units, or "max" for sweeps built by the gateway
-	limit       *big.Int
+	ledger      *signerLedger
 }
 
-// approve compares the amount found in the transaction with the request.
-func (o signingOrder) approve(actual *big.Int) error {
+// approve compares the amount found in the transaction with the request. The
+// token also comes from the transaction. It is empty for the native coin.
+func (o signingOrder) approve(actual *big.Int, token string) error {
 	if actual == nil || actual.Sign() <= 0 {
 		return fmt.Errorf("%w: amount is not positive", ErrSignerRejected)
 	}
 	if o.amount != "max" && o.amount != actual.String() {
 		return fmt.Errorf("%w: amount differs from the request", ErrSignerRejected)
 	}
-	if !o.token && o.limit != nil && actual.Cmp(o.limit) > 0 {
-		return fmt.Errorf("%w: amount is above the signer limit", ErrSignerRejected)
+	if o.token != (token != "") {
+		return fmt.Errorf("%w: asset differs from the request", ErrSignerRejected)
 	}
-	return nil
+	return o.ledger.reserve(signerAssetKey(o.chain, token), actual)
 }
 
 func (o signingOrder) key() ([]byte, error) { return hex.DecodeString(o.wallet.PrivateKey) }
@@ -211,11 +215,12 @@ func (o signingOrder) signEVM(raw json.RawMessage) ([]byte, error) {
 		!common.IsHexAddress(p.To) || !common.IsHexAddress(o.destination) || common.HexToAddress(o.destination) == (common.Address{}) {
 		return nil, fmt.Errorf("%w: invalid EVM transaction", ErrSignerRejected)
 	}
-	amount := value
+	amount, token := value, ""
 	if o.token {
 		if value.Sign() != 0 || len(data) != 68 {
 			return nil, fmt.Errorf("%w: not a token transfer", ErrSignerRejected)
 		}
+		token = p.To
 		amount = new(big.Int).SetBytes(data[36:])
 		if !bytesEqual(data, evmERC20TransferData(o.destination, amount)) {
 			return nil, fmt.Errorf("%w: token destination differs from the request", ErrSignerRejected)
@@ -223,7 +228,7 @@ func (o signingOrder) signEVM(raw json.RawMessage) ([]byte, error) {
 	} else if len(data) != 0 || common.HexToAddress(p.To) != common.HexToAddress(o.destination) {
 		return nil, fmt.Errorf("%w: destination differs from the request", ErrSignerRejected)
 	}
-	if err := o.approve(amount); err != nil {
+	if err := o.approve(amount, token); err != nil {
 		return nil, err
 	}
 	seed, err := o.key()
@@ -276,7 +281,7 @@ func (o signingOrder) signBitcoin(raw json.RawMessage) ([]byte, error) {
 			return nil, fmt.Errorf("%w: Bitcoin sweep total differs from its inputs", ErrSignerRejected)
 		}
 	}
-	if err := o.approve(big.NewInt(amount)); err != nil {
+	if err := o.approve(big.NewInt(amount), ""); err != nil {
 		return nil, err
 	}
 	key, err := o.key()
@@ -310,11 +315,15 @@ func (o signingOrder) signTron(raw json.RawMessage) ([]byte, error) {
 	}
 	contract := tx.GetRawData().GetContract()[0]
 	var amount *big.Int
+	var token string
 	if o.token {
 		var call pb.TriggerSmartContract
 		if contract.GetType() != pb.Transaction_Contract_TriggerSmartContract || proto.Unmarshal(contract.GetParameter().GetValue(), &call) != nil ||
 			!bytesEqual(call.GetOwnerAddress(), owner) || call.GetCallValue() != 0 || call.GetCallTokenValue() != 0 || len(call.GetData()) != 68 {
 			return nil, fmt.Errorf("%w: not a TRC-20 transfer", ErrSignerRejected)
+		}
+		if token, err = addrutil.TronAddressFromHash(call.GetContractAddress()); err != nil {
+			return nil, fmt.Errorf("%w: invalid token contract", ErrSignerRejected)
 		}
 		amount = new(big.Int).SetBytes(call.GetData()[36:])
 		// The account hash is the address without its network prefix byte. A
@@ -332,7 +341,7 @@ func (o signingOrder) signTron(raw json.RawMessage) ([]byte, error) {
 		}
 		amount = big.NewInt(transfer.GetAmount())
 	}
-	if err := o.approve(amount); err != nil {
+	if err := o.approve(amount, token); err != nil {
 		return nil, err
 	}
 	seed, err := o.key()
@@ -375,7 +384,11 @@ func (o signingOrder) signSolana(raw json.RawMessage) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := o.approve(new(big.Int).SetUint64(amount)); err != nil {
+	token := ""
+	if o.token {
+		token = p.Mint
+	}
+	if err := o.approve(new(big.Int).SetUint64(amount), token); err != nil {
 		return nil, err
 	}
 	seed, err := o.key()
@@ -457,19 +470,4 @@ func solanaTransferAmount(tx *solana.Transaction, from, to solana.PublicKey, min
 		amount = amount<<8 | uint64(list[0].data[i])
 	}
 	return amount, nil
-}
-
-// ParseSignerLimits reads "chain_id=raw_amount" pairs separated by commas.
-func ParseSignerLimits(value string) (map[constants.ChainID]*big.Int, error) {
-	limits := make(map[constants.ChainID]*big.Int)
-	for _, pair := range strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == ' ' }) {
-		chain, raw, ok := strings.Cut(pair, "=")
-		id, err := strconv.ParseInt(chain, 10, 64)
-		amount, valid := new(big.Int).SetString(raw, 10)
-		if !ok || err != nil || !valid || amount.Sign() <= 0 || !constants.IsSupportedChainID(constants.ChainID(id)) {
-			return nil, errors.New("signer limits must look like 1=1000000000000000000,0=5000000")
-		}
-		limits[constants.ChainID(id)] = amount
-	}
-	return limits, nil
 }

@@ -1,0 +1,105 @@
+<section class="grid gap-4" data-merchant-security>
+  {{template "merchant-notice" .}}
+  <div class="merchant-section-header">
+    <div>
+      <h2>Güvenlik Ayarları</h2>
+      <p>Giriş doğrulamasını yönetin ve hesap hareketlerinizi inceleyin.</p>
+    </div>
+  </div>
+  <div class="withdraw-layout security-layout">
+    <section class="withdraw-box security-main" aria-labelledby="mfa-heading">
+      <header class="security-heading">
+        {{template "panel-icon" "shield"}}
+        <h3 id="mfa-heading">İki adımlı doğrulama <span>(2FA)</span></h3>
+        {{if .Security.Enabled}}<span class="security-state is-enabled">Açık</span>{{else if .Security.SetupToken}}<span class="security-state">Kurulum</span>{{else}}<span class="security-state">Kapalı</span>{{end}}
+      </header>
+      {{if .Security.RecoveryCodes}}
+      <div class="withdraw-step" data-security-private>
+        <h4>Kurtarma kodlarını saklayın</h4>
+        <p>Bu kodlar yalnızca bir kez gösterilir. Telefonunuza erişemediğinizde her kodu bir kez kullanabilirsiniz.</p>
+        <ul class="security-codes">{{range .Security.RecoveryCodes}}<li><code dir="ltr">{{.}}</code></li>{{end}}</ul>
+        <button type="button" class="security-copy" data-copy-value="{{range $i, $code := .Security.RecoveryCodes}}{{if $i}}{{printf "\n"}}{{end}}{{$code}}{{end}}">
+          {{template "panel-icon" "copy"}}<span data-copy-label aria-live="polite">Kodları kopyala</span>
+        </button>
+        <a class="withdraw-submit" href="{{.SecurityPanelURL}}">Kodları kaydettim {{template "panel-icon" "next"}}</a>
+      </div>
+      {{else if .Security.SetupToken}}
+      <form class="withdraw-step" method="post" action="{{.SecurityPanelURL}}" data-security-private>
+        <input type="hidden" name="action" value="enable">
+        <input type="hidden" name="setup_token" value="{{.Security.SetupToken}}">
+        <div class="security-scan">
+          {{if .TOTPQRDataURL}}<img src="{{.TOTPQRDataURL}}" width="176" height="176" alt="Doğrulama uygulaması için kurulum QR kodu">{{end}}
+          <div>
+            <h4>{{if .TOTPQRDataURL}}QR kodunu tarayın{{else}}Kurulum anahtarını girin{{end}}</h4>
+            <p>Doğrulama uygulamanızda yeni bir hesap ekleyin. Kurulumu 10 dakika içinde tamamlayın.</p>
+            <details{{if not .TOTPQRDataURL}} open{{end}}>
+              <summary>Elle kurulum anahtarı</summary>
+              <code dir="ltr" data-setup-key>{{.TOTPSecret}}</code>
+              <button type="button" class="security-copy" data-copy-value="{{.TOTPSecret}}">{{template "panel-icon" "copy"}}<span data-copy-label aria-live="polite">Anahtarı kopyala</span></button>
+            </details>
+          </div>
+        </div>
+        <div class="transfer-entry">
+          <label for="enable-otp">Uygulamadaki 6 haneli kod</label>
+          <input id="enable-otp" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000" required>
+        </div>
+        <div class="withdraw-actions">
+          <a href="{{.SecurityPanelURL}}">Vazgeç</a>
+          <button type="submit" class="withdraw-submit">Doğrula ve aç</button>
+        </div>
+      </form>
+      {{else if .Security.Enabled}}
+      <p>Hesabınıza giriş yaparken doğrulama uygulamanızdan bir kod istenir.</p>
+      <div class="security-method">{{template "panel-icon" "key"}}<div><h4>Kurtarma kodları</h4><p>{{if .Security.Remaining}}{{.Security.Remaining}} kullanılmamış kodunuz var.{{else}}Kullanılmamış kodunuz kalmadı.{{end}}</p></div></div>
+      <details class="security-disable"{{if .Security.DisableOpen}} open{{end}}>
+        <summary>İki adımlı doğrulamayı kapat</summary>
+        <form class="withdraw-step" method="post" action="{{.SecurityPanelURL}}">
+          <input type="hidden" name="action" value="disable">
+          <p>Kapatırsanız girişte ikinci bir kod istenmez. Kurtarma kodlarınız geçersiz olur.</p>
+          <div class="transfer-entry">
+            <label for="disable-otp">Doğrulama veya kurtarma kodu</label>
+            <input id="disable-otp" name="code" type="text" autocomplete="one-time-code" spellcheck="false" autocapitalize="off" placeholder="Kullanılmamış bir kod girin" minlength="6" maxlength="48" required>
+          </div>
+          <button class="withdraw-submit" type="submit">Doğrula ve kapat</button>
+        </form>
+      </details>
+      {{else}}
+      <p>Giriş yaparken hesabınızı doğrulama uygulamanızın ürettiği 6 haneli kodla koruyun.</p>
+      <div class="security-method">
+        {{template "panel-icon" "phone"}}
+        <div><h4>Doğrulama uygulaması</h4><p>Google Authenticator, Microsoft Authenticator veya TOTP destekleyen bir uygulama kullanın.</p></div>
+      </div>
+      <form class="withdraw-step" method="post" action="{{.SecurityPanelURL}}">
+        <input type="hidden" name="action" value="setup">
+        {{if and .Security.Reauthenticate (not .Security.PasswordLogin)}}
+          {{if .Security.ProviderReady}}
+          <p class="withdraw-hint">{{template "panel-icon" "info"}}Kuruluma devam etmek için aynı kurumsal hesapla kimliğinizi doğrulayın.</p>
+          <button type="submit" class="withdraw-submit">{{.OIDCProvider}} ile doğrula {{template "panel-icon" "next"}}</button>
+          {{else}}
+          <p class="withdraw-hint">{{template "panel-icon" "info"}}Kuruluma devam etmek için yeniden giriş yapın.</p>
+          {{end}}
+          {{if .Security.LegacyLogin}}<a class="security-login" href="{{.LoginURL}}">Başka bir yöntemle giriş yap</a>{{else if not .Security.ProviderReady}}<a class="security-login" href="{{.LoginURL}}">Giriş ekranına dön</a>{{end}}
+        {{else}}
+          {{if .Security.Reauthenticate}}
+          <div class="transfer-entry">
+            <label for="current-password">Mevcut şifreniz</label>
+            <input id="current-password" name="password" type="password" autocomplete="current-password" placeholder="Şifrenizi girin" required>
+          </div>
+          {{end}}
+          <button type="submit" class="withdraw-submit">2FA kurulumunu başlat {{template "panel-icon" "next"}}</button>
+        {{end}}
+      </form>
+      {{end}}
+    </section>
+    <aside class="withdraw-box withdraw-recent security-session">
+      <header><h3>Mevcut oturum</h3>{{template "panel-icon" "user"}}</header>
+      <dl>
+        <div><dt>Hesap</dt><dd>{{.MerchantName}}</dd></div>
+        <div><dt>E-posta</dt><dd>{{.MerchantEmail}}</dd></div>
+        {{if not .Security.LegacyLogin}}<div><dt>Giriş yöntemi</dt><dd>{{if .Security.PasswordLogin}}E-posta ve şifre{{else}}{{.OIDCProvider}}{{end}}</dd></div>{{end}}
+        {{if .Security.SessionExpiry}}<div><dt>Oturum bitişi</dt><dd>{{.Security.SessionExpiry}}</dd></div>{{end}}
+      </dl>
+      <a class="withdraw-history" href="{{.ActivityAuditURL}}">Hesap hareketleri {{template "panel-icon" "next"}}</a>
+    </aside>
+  </div>
+</section>

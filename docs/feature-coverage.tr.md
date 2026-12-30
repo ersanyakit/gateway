@@ -23,7 +23,7 @@ WooCommerce için mağazaya ayrı alan adı açın ve `payment:create` ile `read
 | `/funds/mass-payouts`, `/funds/partner-payouts` | Her alıcı için ayrı `POST /api/v1/payout/create` talebi ve ayrı takip gerekir. Tek istekte toplu ödeme API’si veya haricî sıfır ücretli ortak ağı yoktur. |
 | `/funds/custody`, `/funds/customer-operations` | Hazine ve müşteri işlemleri ekranlarında bakiyeleri, siparişleri ve talepleri inceleyin. Transfer ve iadeler ilgili yetki, imza ve onay adımlarına bağlıdır. |
 | `/currencies`, `/currencies/stablecoins` | Kayıtlı etkin varlık ve ağ eşleşmelerini listeler. İkinci sayfa USDT ve USDC ile sınırlıdır. Siparişteki son seçenekleri ödeme ekranından doğrulayın. |
-| `/pricing`, `/affiliate`, `/currencies/listing` | Girilen oranla ağ masrafları hariç tahmini net tutar hesaplanır. Ortaklık ve listeleme formları inceleme talebi açar. Otomatik komisyon, hakediş veya token listeleme sağlamaz. |
+| `/pricing`, `/affiliate`, `/currencies/listing` | Fiyat sayfası yöneticinin belirlediği ödeme, çekim ve iade komisyonlarını gösterir ve net tutarı hesaplar. Ortaklık ve listeleme formları inceleme talebi açar. Ortaklara otomatik hakediş veya token listeleme sağlamaz. |
 | `/help/status`, `/help/contact` | Ödeme bağlantısı veya takip koduyla ilgili oturumu açın. İletişim formu, yönetici ve operatörlerin `/admin/support` üzerinden inceleyebildiği bir kayıt oluşturur. Mesaja anahtar, parola veya kurtarma sözcükleri eklemeyin. |
 | `/solutions`, `/help/guides`, `/help/support`, `/blog` | Sektör sayfaları ve rehberler mevcut araçların kullanımını açıklar. Bir sektörün listelenmesi hizmet onayı, lisans, kimlik veya yaş doğrulama, dolandırıcılık taraması ya da otomatik risk değerlendirmesi sağlamaz. |
 

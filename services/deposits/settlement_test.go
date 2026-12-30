@@ -3,6 +3,7 @@ package deposits_test
 import (
 	"context"
 	"fmt"
+	"math/big"
 	"strings"
 	"testing"
 	"time"
@@ -232,10 +233,13 @@ func testRegisteredAssetSettlement(t *testing.T, checkout bool) {
 				t.Fatalf("payment status=%s amount=%s", stored.Status, stored.MatchedAmountRaw)
 			}
 			chain := *payment.SelectedChainID
+			// The customer pays the full price. The merchant receives it less commission.
+			net, _ := new(big.Int).SetString(payment.ExpectedAmountRaw, 10)
+			net.Sub(net, models.PlatformFeeRaw(payment.ExpectedAmountRaw, models.DefaultPlatformFeeBps))
 			for _, row := range balances {
 				if row.Account == models.LedgerAccountMerchantAvailable && row.ChainID == int64(chain) &&
 					row.Symbol == payment.SelectedSymbol && row.Decimals == payment.SelectedDecimals &&
-					tokenKey(chain, row.Token) == tokenKey(chain, payment.SelectedToken) && row.BalanceRaw == payment.ExpectedAmountRaw {
+					tokenKey(chain, row.Token) == tokenKey(chain, payment.SelectedToken) && row.BalanceRaw == net.String() {
 					return
 				}
 			}

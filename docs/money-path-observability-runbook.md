@@ -12,7 +12,6 @@ This runbook defines the baseline signals for controlled production operation. I
 - `gateway_withdrawal_backlog` by status.
 - `gateway_refund_backlog` by status.
 - `gateway_reconciliation_jobs` by unresolved status.
-- `gateway_deposit_watch_age_seconds` by chain: time since the background watcher last looked up an address successfully.
 - `gateway_chain_last_processed_block`, `gateway_chain_last_confirmed_block`, and `gateway_chain_state_age_seconds`. These come from the former block scanner and no longer advance.
 - `gateway_provider_health`, `gateway_provider_latest_height`, `gateway_provider_lag_blocks`, `gateway_provider_response_latency_ms`, `gateway_provider_consecutive_failures`, and `gateway_provider_failover_decision`.
 - `gateway_wallet_address_lookup_rows` by chain.
@@ -28,7 +27,7 @@ Controlled-beta alert rules:
 
 - Provider health: alert when any production chain has no healthy selected provider for 5 minutes.
 - Gateway down: alert when the metrics endpoint is unreachable for 2 minutes.
-- Deposit watch: alert when a chain had no successful address lookup for 10 minutes or provider lag exceeds configured stale lag for 5 minutes.
+- `GatewayProviderLag` alerts when provider lag exceeds 25 blocks for 5 minutes. Long intervals without address lookups are normal when no checkout is open.
 - Webhooks: alert on any `dead_letter` delivery or failed deliveries increasing for 10 minutes.
 - Money outbox: alert when `pending` or `processing` backlog grows for 10 minutes.
 - Withdrawals/refunds: alert when `processing` rows remain for more than one finality window.
@@ -68,15 +67,13 @@ Baseline dashboard panels are documented in `docs/money-path-dashboard.md`. The 
 
 - Check `systemctl status gateway gateway-signer postgresql` and the last log lines.
 - Run `./gateway -check-production`. It names a missing setting, an old schema or an unreachable signer.
-- Payments sent during the outage are found after the restart if they are still inside the provider's lookup window. After more than 30 minutes, reconcile the affected period by transaction hash.
+- After a restart, an eligible checkout resumes address checks when the pay page reconnects or reopens. Reconcile missed transfers and static deposits by transaction hash through the portal or signed `POST /api/v1/transaction/rescan`.
 
 ### Chain Lag Or Provider Outage
 
-- For `GatewayDepositWatchStale`, look for `background deposit watch chain=` in the log and check the address index and RPC settings of that chain.
-
+- For a missing payment, confirm the pay page is open with the correct network and asset. Look for `checkout address lookup chain=` in the log and check that network's address index and RPC settings.
 - Check `gateway_provider_health` and selected provider labels.
 - Confirm `PROVIDER_FAILOVER_STRATEGY`.
-- Review chain listener logs by request id and chain id.
 - If provider heads disagree, keep withdrawals paused for that chain until the canonical head is clear.
 
 ### Webhook Backlog Or Dead-Letter

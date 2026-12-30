@@ -29,6 +29,7 @@ type outboundTransfer struct {
 	hash, from, to, token string
 	amount                *big.Int
 	asset                 asset.Asset
+	networkFee            *big.Int // nil when the provider did not report it
 }
 
 func transactionHashesEqual(chainID constants.ChainID, left, right string) bool {
@@ -126,6 +127,13 @@ func (s *Service) VerifyOutbound(ctx context.Context, chainID constants.ChainID,
 			FromAddress: from, ToAddress: to, Amount: amount.String(), Symbol: info.GetSymbol(), Token: tx.Token,
 			Decimals: info.GetDecimals(), LogIndex: tx.LogIndex, Status: status, FinalizedAt: &now,
 			EventType: event.Type, Confirmations: event.Confirmations, ConfirmationsRequired: event.ConfirmationsRequired,
+		}
+		fee := want.networkFee
+		if chainID == constants.Bitcoin {
+			fee = event.NetworkFee
+		}
+		if native, ok := s.Registry.GetNative(chainID); ok && fee != nil {
+			match.NetworkFee = &models.NetworkFee{AmountRaw: fee.String(), Symbol: native.GetSymbol(), Decimals: native.GetDecimals()}
 		}
 	}
 	if match == nil {

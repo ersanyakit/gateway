@@ -289,6 +289,28 @@ func Artifacts() []Artifact {
 			VerificationQuery: "database.VerifySchema checks checkout_pending_transfers and checkout_pending_until on payment_sessions.",
 			Verify:            "Run go test -count=1 ./services/dbmigrations ./services/database ./repositories ./services/txrescan.",
 		},
+		{
+			ID:                "202612300020_platform_fees",
+			Models:            []any{&models.PlatformFeeSetting{}, &models.LedgerEntry{}},
+			Summary:           "Store platform fee rates and post commissions and network fees to the ledger.",
+			ForwardPlan:       "Use GORM to create platform_fee_settings, then rebuild the ledger_entries checks to accept the new entry types and account.",
+			LockImpact:        "Rebuilding the checks locks ledger_entries while existing rows are validated.",
+			Backfill:          "None. Default rates apply until an administrator saves others, and earlier transactions are not charged.",
+			Rollback:          "Set all rates to zero before reverting. Keep the table, the entries and the extended checks: older versions reject no existing row.",
+			VerificationQuery: "database.VerifySchema checks platform_fee_settings and the current ledger check version.",
+			Verify:            "Run go test -count=1 ./services/dbmigrations ./services/database ./repositories.",
+		},
+		{
+			ID:                "202612300021_merchant_totp",
+			Models:            []any{&models.Merchant{}},
+			Summary:           "Support optional two-factor authentication for merchant accounts.",
+			ForwardPlan:       "Use GORM to add the encrypted TOTP secret, last accepted time step, session epoch and recovery code hashes to merchants.",
+			LockImpact:        "Adding the four columns requires a schema lock on merchants.",
+			Backfill:          "Existing accounts start with empty secret and recovery hashes and zero counters. Enrollment requires the merchant to verify a code.",
+			Rollback:          "Preserve the columns and encryption key. Keep merchant sign-in disabled if the previous version cannot enforce two-factor authentication for enrolled accounts.",
+			VerificationQuery: "database.VerifySchema checks totp_secret, totp_last_step, totp_epoch and totp_recovery_hashes on merchants.",
+			Verify:            "Run the migration and schema tests. Verify password and OIDC sign-in for a test merchant before and after enrollment.",
+		},
 	}
 }
 

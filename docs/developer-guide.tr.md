@@ -103,7 +103,7 @@ Uygulama başlangıcı `main.go` üzerinden ilerler:
 - `routes.NewRouter`; Fiber app, repository'ler, servisler, chain factory, asset registry, payment hub, portallar, `/api/v1`, metrics, Swagger ve docs route'larını kurar.
 - `services/database.Migrate`, production dışındaki ortamlarda startup migration çalıştırır; production'da schema doğrular.
 - Worker supervisor periodic worker'ları başlatır.
-- Gateway veritabanındaki eksik adresleri tamamlar ve her ağ için bir ödeme izleyicisi başlatır. İzleyici açık ödeme ekranlarını sık, ekranı kapalı ödemeleri, yeni kapanmış ödemeleri ve statik adresleri arka planda daha seyrek sorgular. Başlangıçta tüm zincir taranmaz.
+- Gateway veritabanındaki eksik adresleri tamamlar ve her ağ için bir ödeme izleyicisi kaydeder. İzleyici yalnızca açık ödeme ekranında seçilen adresi ve varlığı sorgular. Seçim değişince, son sekme kapanınca veya ödeme kesin sonuca ulaşınca takip durur. Statik adrese gelen veya gözden kaçan transferleri işlem kimliğiyle sorgulayın.
 - Uygulama ilk yönetici hesabını hazırlar ve HTTP sunucusunu başlatır.
 
 Ana composition root `application.CORE` objesidir. Yeni paylaşılan bağımlılıklar gizli package global'larıyla değil composition root ve `api/routes/routes.go` üzerinden bağlanmalıdır.

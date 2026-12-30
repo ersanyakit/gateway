@@ -1,26 +1,19 @@
 <section class="admin-vscode-page grid gap-4" aria-labelledby="support-title">
-  <header class="admin-workbench-header rounded-3xl border border-line bg-white p-4">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h1 id="support-title" class="m-0 text-xl font-bold text-ink">Destek talepleri</h1>
-        <p class="mt-1 text-sm text-muted">{{if .Closed}}Kapatılan{{else}}Yanıt bekleyen{{end}} talep sayısı {{.AdminPagination.Total}}</p>
-      </div>
-      <a class="inline-flex min-h-10 items-center rounded-xl border border-line px-4 text-sm font-semibold text-ink" href="/admin">Yönetime dön</a>
-    </div>
-  </header>
   <div class="admin-shell">
-    <div class="admin-activitybar" aria-hidden="true"><span class="admin-activity-dot is-active"></span></div>
-    <aside class="panel-tree admin-tree" aria-label="Destek menüsü">
-      {{template "dealer/partials/tree_header" .}}
-      <nav id="panel-tree-links" class="tree-body" aria-label="Talep durumu">
-        <a class="tree-item" href="/admin/support" {{if not .Closed}}aria-current="page"{{end}}><img src="/assets/illustrations/support.avif" width="24" height="24" alt=""><span>Açık talepler</span></a>
-        <a class="tree-item" href="/admin/support?status=closed" {{if .Closed}}aria-current="page"{{end}}><img src="/assets/illustrations/confirmations.avif" width="24" height="24" alt=""><span>Kapatılanlar</span></a>
-        <p class="tree-empty" role="status" hidden>Sonuç bulunamadı.</p>
-      </nav>
-    </aside>
+    {{template "admin-tree-menu" .}}
     <div class="admin-main" data-panel="support">
-      {{if .Success}}<p role="status" class="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-700">{{.Success}}</p>{{end}}
-      {{if .Error}}<p role="alert" class="rounded-xl bg-red-50 p-4 text-sm text-red-700">{{.Error}}</p>{{end}}
+      {{template "merchant-notice" .}}
+      <header class="panel-top">
+        <div class="panel-heading">
+          <h1 id="support-title" class="panel-title">Destek talepleri</h1>
+          <p>{{if .Closed}}Kapatılan{{else}}Yanıt bekleyen{{end}} talep sayısı · {{.AdminPagination.Total}}</p>
+        </div>
+        <a class="merchant-row-button" href="/admin">Yönetime dön</a>
+      </header>
+      <nav class="support-tabs" aria-label="Talep durumu">
+        <a href="/admin/support" {{if not .Closed}}aria-current="page"{{end}}>Açık talepler</a>
+        <a href="/admin/support?status=closed" {{if .Closed}}aria-current="page"{{end}}>Kapatılanlar</a>
+      </nav>
       {{range .Requests}}
       <article class="min-w-0 rounded-3xl border border-line bg-white p-4">
         <header class="flex flex-wrap items-center justify-between gap-3">
@@ -39,7 +32,10 @@
         {{end}}
       </article>
       {{else}}
-      <p class="rounded-3xl border border-line bg-white p-4 text-sm text-muted">{{if .Closed}}Kapatılan talep yok.{{else}}Açık talep yok.{{end}}</p>
+      <div class="support-empty rounded-3xl">
+        <img src="/assets/illustrations/support.avif" width="64" height="64" alt="">
+        <strong>{{if .Closed}}Kapatılan talep yok.{{else}}Açık talep yok.{{end}}</strong>
+      </div>
       {{end}}
       {{if gt .AdminPagination.TotalPages 1}}{{template "pg" .AdminPagination}}{{end}}
     </div>

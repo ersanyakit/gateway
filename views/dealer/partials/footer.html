@@ -54,6 +54,12 @@
         <a href="/help/contact?lang={{$lang}}">{{if $tr}}İletişim{{else}}Contact us{{end}}</a>
       </nav>
     </div>
+    <dl class="footer-fees" aria-label="{{if $tr}}Komisyonlar{{else}}Fees{{end}}">
+      <div><dt>{{if $tr}}Ödeme komisyonu{{else}}Payment fee{{end}}</dt><dd>{{.PlatformFees.Payment $lang}}</dd></div>
+      <div><dt>{{if $tr}}Çekim komisyonu{{else}}Withdrawal fee{{end}}</dt><dd>{{.PlatformFees.Withdrawal $lang}}</dd></div>
+      <div><dt>{{if $tr}}İade komisyonu{{else}}Refund fee{{end}}</dt><dd>{{.PlatformFees.Refund $lang}}</dd></div>
+      <div><dt>{{if $tr}}Çekim ve iadede ağ ücreti{{else}}Network fee on withdrawals and refunds{{end}}</dt><dd>{{if $tr}}Bizden{{else}}On us{{end}}</dd></div>
+    </dl>
     <div class="footer-base">
       <span>© Gateway</span>
       {{if .HasSession}}<a href="{{.LogoutURL}}">{{if $tr}}Çıkış{{else}}Log out{{end}}</a>{{end}}

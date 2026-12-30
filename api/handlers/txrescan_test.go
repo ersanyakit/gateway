@@ -54,32 +54,33 @@ func TestTxRescanMessages(t *testing.T) {
 	if txRescanRequestTimeout != 90*time.Second {
 		t.Fatalf("txRescanRequestTimeout = %s, want 90s", txRescanRequestTimeout)
 	}
-	if got := txRescanSuccessMessage(&txrescan.Result{Chain: "ethereum", Events: 2}); got != "ethereum tx yeniden tarandı: 2 event işlendi." {
+	if got := txRescanSuccessMessage(&txrescan.Result{ChainID: constants.Ethereum, Events: 2}); got != "Ethereum ağında 2 transfer kontrol edildi." {
 		t.Fatalf("success message = %q", got)
 	}
 	got := txRescanSuccessMessage(&txrescan.Result{
-		Chain:                "tron",
+		ChainID:              constants.TRON,
 		Events:               1,
 		DepositsMatched:      1,
 		TransactionsRecorded: 1,
 		DepositsFinalized:    1,
+		PaymentsSettled:      1,
 	})
-	want := "tron tx yeniden tarandı: 1 event işlendi, 1 deposit eşleşti, 1 transaction kaydedildi, 1 deposit finalize oldu."
+	want := "TRON ağında 1 transfer kontrol edildi. 1 transfer kayıtlı bir cüzdanla eşleşti. 1 işlem kaydedildi. 1 transfer kesinleşti. 1 ödeme tamamlandı."
 	if got != want {
 		t.Fatalf("detailed success message = %q, want %q", got, want)
 	}
-	got = txRescanSuccessMessage(&txrescan.Result{Chain: "chiliz", Events: 1, DepositsUnmatched: 1})
-	want = "chiliz tx yeniden tarandı: 1 event işlendi, 1 tx wallet eşleşmedi; deposit yazılmadı."
+	got = txRescanSuccessMessage(&txrescan.Result{ChainID: constants.Chiliz, Events: 1, DepositsUnmatched: 1})
+	want = "Chiliz ağında 1 transfer kontrol edildi. 1 transfer kayıtlı bir cüzdanla eşleşmediği için bakiyeye eklenmedi."
 	if got != want {
 		t.Fatalf("unmatched success message = %q, want %q", got, want)
 	}
 	tests := map[error]string{
-		txrescan.ErrTransactionNotFound:        "Tx blockchain üzerinde bulunamadı.",
-		txrescan.ErrUnauthorizedTx:             "Bu tx üye işyeri wallet adresleriyle eşleşmiyor.",
-		txrescan.ErrUnsupportedChain:           "Bu blockchain için rescan desteklenmiyor.",
-		context.DeadlineExceeded:               "Rescan zaman aşımına uğradı. İstek gönderildi ancak blockchain RPC yanıtı süresi doldu; tamamlandığı doğrulanamadı. Biraz sonra tekrar dene.",
-		context.Canceled:                       "Rescan tamamlanmadan iptal edildi. İşlemin tamamlandığı doğrulanamadı.",
-		errors.New("private upstream failure"): "İşlem yeniden taranamadı. Lütfen daha sonra tekrar deneyin.",
+		txrescan.ErrTransactionNotFound:        "İşlem seçilen ağda bulunamadı. Ağı ve işlem kimliğini kontrol edin.",
+		txrescan.ErrUnauthorizedTx:             "Bu işlemde hesaba eklenebilecek bir transfer bulunamadı. Alıcı adresini ve varlığı kontrol edin.",
+		txrescan.ErrUnsupportedChain:           "Bu ağda işlem kontrolü desteklenmiyor.",
+		context.DeadlineExceeded:               "Süre dolduğu için işlem sonucu doğrulanamadı. Biraz sonra tekrar deneyin.",
+		context.Canceled:                       "Kontrol iptal edildi. İşlem sonucu doğrulanamadı.",
+		errors.New("private upstream failure"): "İşlem kontrol edilemedi. Lütfen daha sonra tekrar deneyin.",
 	}
 	for err, expected := range tests {
 		if got := txRescanErrorMessage(err); got != expected {
@@ -87,7 +88,7 @@ func TestTxRescanMessages(t *testing.T) {
 		}
 	}
 	wrappedTimeout := errors.New("chiliz https://rpc.chiliz.com request failed: timeout: context deadline exceeded")
-	want = "Rescan zaman aşımına uğradı. İstek gönderildi ancak blockchain RPC yanıtı süresi doldu; tamamlandığı doğrulanamadı. Biraz sonra tekrar dene."
+	want = "Süre dolduğu için işlem sonucu doğrulanamadı. Biraz sonra tekrar deneyin."
 	if got := txRescanErrorMessage(wrappedTimeout); got != want {
 		t.Fatalf("wrapped timeout message = %q, want %q", got, want)
 	}

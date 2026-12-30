@@ -12,6 +12,8 @@ const (
 	OutboundResourceWithdrawal = "withdrawal"
 	OutboundResourceRefund     = "refund"
 	OutboundResourceSweepJob   = "sweep_job"
+	// Native coin sent from the reserve so a deposit wallet can pay token gas.
+	OutboundResourceGasPrefund = "gas_prefund"
 )
 
 const (

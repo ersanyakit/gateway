@@ -26,11 +26,12 @@ func TestIntegrationGuideMatchesEpic1PartnerContract(t *testing.T) {
 	requireContains(t, paymentSection, `"deposit_address"`)
 	requireContains(t, paymentSection, "Idempotency-Key")
 	requireContains(t, paymentSection, "409")
-	requireContains(t, paymentSection, "in the background at longer intervals")
+	requireContains(t, paymentSection, "Closing the last tab stops automatic address checks")
+	requireContains(t, paymentSection, "reopen the page to resume verification")
 	requireNotContains(t, paymentSection, `"success": true`)
 
 	staticSection := markdownSection(guide, "## Create Static Deposit Address", "## Create Wallet Provider Wallet")
-	for _, token := range []string{`"product_id"`, `"chain_id"`, `"token"`, `"created_at"`, "domain/product/user/asset", "Static addresses are checked in the background", "POST /api/v1/transaction/rescan"} {
+	for _, token := range []string{`"product_id"`, `"chain_id"`, `"token"`, `"created_at"`, "domain/product/user/asset", "Static addresses receive no automatic checks", "POST /api/v1/transaction/rescan"} {
 		requireContains(t, staticSection, token)
 	}
 
@@ -143,7 +144,9 @@ func TestChainFactBoundaryDocumentsCheckoutWatch(t *testing.T) {
 	}
 	doc := string(docBytes)
 	for _, token := range []string{
-		"while the hosted pay page is open", "needs no browser",
+		"while the hosted pay page is open",
+		"Closed checkouts, static addresses and standalone wallets receive no automatic address checks",
+		"Closing the last tab stops these checks",
 		"X-Checkout-Watch: 1",
 		"no global block scanner",
 		"no persistent cursor",

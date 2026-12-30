@@ -1,6 +1,6 @@
 # Deposit Finality Boundary
 
-The deposit watcher verifies the selected address and asset, with or without an open payment page. The deposit service commits the verified receipt and settlement together. Deposit processing consumes durable chain facts during single-transaction recovery and retries.
+An open payment page triggers checks for the selected address and asset. Closing the last tab stops those checks. For a missed transfer or a static address, submit the known transaction hash for verification. The deposit service commits the verified receipt and settlement together. Deposit processing consumes durable chain facts during single-transaction recovery and retries.
 
 ## Lifecycle
 
