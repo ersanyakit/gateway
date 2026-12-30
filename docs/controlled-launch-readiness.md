@@ -26,7 +26,7 @@ Pilot limits:
 
 Additional required evidence:
 
-- External signer mode is implemented and tested; process-memory software signing is not used.
+- External signer mode is implemented and tested locally. Before launch, verify watch-only address derivation and transaction signing with the target custody service on each enabled chain. Record the results and keep software signing disabled in production.
 - Versioned GORM migration evidence is current through `GATEWAY_DB_MIGRATION_VERSION`.
 - Money-path SLOs, alerts, and runbooks are reviewed.
 - Backup/restore drill is completed.
@@ -55,4 +55,6 @@ Additional required evidence:
 
 ## Current Status
 
-As of this artifact, the platform can be evaluated for controlled beta evidence only. Production payment gateway, wallet-provider custody, and exchange-grade tracking remain blocked by external signer implementation, operational drills, compliance scope, archive/quorum provider strategy, and scale benchmarks.
+The gateway's external signer implementation includes an HTTP custody adapter and signing requests for EVM, Bitcoin, Solana and TRON. Local tests cover the adapter protocol and policy. A successful health check alone cannot establish that the deployed provider can sign for each enabled chain.
+
+The platform can be evaluated for controlled beta evidence only. Production payment gateway, wallet-provider custody, and exchange-grade tracking remain blocked pending deployment-specific signer verification, operational drills, compliance scope, archive/quorum provider strategy, and scale benchmarks.

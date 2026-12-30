@@ -1298,8 +1298,8 @@ func TestEmbeddedMigrationArtifactsAreValid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("latest migration id: %v", err)
 	}
-	if latest != "202612300017_support_inbox" {
-		t.Fatalf("latest migration id = %q, want support inbox migration", latest)
+	if latest != "202612300019_checkout_pending_transfers" {
+		t.Fatalf("latest migration id = %q, want checkout pending transfers migration", latest)
 	}
 }
 
@@ -1336,6 +1336,94 @@ func TestApplyGORMMigrationsUpgradesPartialSchema(t *testing.T) {
 	}
 	if err := VerifySchema(ctx, db); err != nil {
 		t.Fatalf("verify upgraded schema: %v", err)
+	}
+}
+
+func TestApplyGORMMigrationsAddsNullableCheckoutColumns(t *testing.T) {
+	db := testdb.Open(t)
+	ctx := t.Context()
+	if err := ApplyGORMMigrations(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	for _, column := range []struct{ field, name string }{
+		{"CheckoutIP", "checkout_ip"},
+		{"CheckoutCountryCode", "checkout_country_code"},
+		{"CheckoutPendingTransfers", "checkout_pending_transfers"},
+		{"CheckoutPendingUntil", "checkout_pending_until"},
+	} {
+		field, name := column.field, column.name
+		if err := db.Migrator().DropColumn(&models.PaymentSession{}, field); err != nil {
+			t.Fatal(err)
+		}
+		if err := VerifySchema(ctx, db); err == nil || !strings.Contains(err.Error(), "payment_sessions."+field+" is missing") {
+			t.Fatalf("expected missing %s column, got %v", field, err)
+		}
+		if err := ApplyGORMMigrations(ctx, db); err != nil {
+			t.Fatalf("restore %s: %v", field, err)
+		}
+		col, err := keyColumn(db, &models.PaymentSession{}, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if field == "CheckoutPendingTransfers" && !strings.EqualFold(col.DatabaseTypeName(), "text") {
+			t.Fatalf("payment_sessions.%s must store JSON in text, got %s", name, col.DatabaseTypeName())
+		}
+		if nullable, ok := col.Nullable(); !ok || !nullable {
+			t.Fatalf("payment_sessions.%s must allow NULL for historical rows", name)
+		}
+	}
+}
+
+func TestCheckoutPendingTransfersUpgradePreservesExistingSessions(t *testing.T) {
+	db := testdb.Open(t)
+	ctx := t.Context()
+	if err := ApplyGORMMigrations(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"CheckoutPendingTransfers", "CheckoutPendingUntil"} {
+		if err := db.Migrator().DropColumn(&models.PaymentSession{}, field); err != nil {
+			t.Fatal(err)
+		}
+	}
+	merchant := models.Merchant{ID: uuid.New(), Name: "Migration", Email: "migration@example.test"}
+	domain := models.Domain{ID: uuid.New(), MerchantID: merchant.ID, DomainURL: "example.test", HDAccountID: 1}
+	wallet := models.Wallet{ID: uuid.New(), MerchantID: merchant.ID, DomainID: domain.ID, HDAccountID: 1, HDAddressId: 1}
+	for _, row := range []any{&merchant, &domain, &wallet} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	session := models.PaymentSession{
+		ID: uuid.New(), SessionToken: "existing", OrderID: "before-upgrade",
+		MerchantID: merchant.ID, DomainID: domain.ID, WalletID: wallet.ID,
+		Amount: "1", Currency: "USD", Status: models.PaymentStatusAwaitingPayment,
+	}
+	if err := db.Omit("CheckoutPendingTransfers", "CheckoutPendingUntil").Create(&session).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyGORMMigrations(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	var got models.PaymentSession
+	if err := db.Where(clause.Eq{Column: "checkout_pending_transfers", Value: nil}).
+		Where(clause.Eq{Column: "checkout_pending_until", Value: nil}).
+		First(&got, session.ID).Error; err != nil {
+		t.Fatalf("historical payment must retain NULL pending fields: %v", err)
+	}
+	if got.Status != session.Status || got.OrderID != session.OrderID {
+		t.Fatal("upgrade changed the historical payment")
+	}
+	until := time.Now().UTC().Truncate(time.Second).Add(time.Hour)
+	pending := []models.CheckoutPendingTransfer{{TxHash: "tx", LogIndex: "0", AmountRaw: "100", ConfirmationsRequired: 3}}
+	if err := db.Model(&got).Updates(models.PaymentSession{CheckoutPendingTransfers: pending, CheckoutPendingUntil: &until}).Error; err != nil {
+		t.Fatal(err)
+	}
+	var restored models.PaymentSession
+	if err := db.First(&restored, session.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(restored.CheckoutPendingTransfers, pending) || restored.CheckoutPendingUntil == nil || !restored.CheckoutPendingUntil.Equal(until) {
+		t.Fatal("pending references or deadline did not survive a database round trip")
 	}
 }
 

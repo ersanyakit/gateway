@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "slot": 487562116,
+  "meta": {
+    "err": null,
+    "fee": 5,
+    "preBalances": [100, 0, 20, 20],
+    "postBalances": [53, 42, 20, 20],
+    "preTokenBalances": [
+      {"accountIndex": 2, "owner": "sender", "mint": "test-mint", "uiTokenAmount": {"amount": "100", "decimals": 6}},
+      {"accountIndex": 3, "owner": "recipient", "mint": "test-mint", "uiTokenAmount": {"amount": "0", "decimals": 6}}
+    ],
+    "postTokenBalances": [
+      {"accountIndex": 2, "owner": "sender", "mint": "test-mint", "uiTokenAmount": {"amount": "25", "decimals": 6}},
+      {"accountIndex": 3, "owner": "recipient", "mint": "test-mint", "uiTokenAmount": {"amount": "75", "decimals": 6}}
+    ]
+  },
+  "transaction": {
+    "signatures": ["test-v1-signature"],
+    "message": {
+      "transactionConfig": {"computeUnitLimit": 30000, "heapSize": null, "loadedAccountsDataSizeLimit": 200000, "priorityFee": null},
+      "accountKeys": [
+        {"pubkey": "sender", "signer": true, "source": "transaction"},
+        {"pubkey": "recipient", "signer": false, "source": "transaction"},
+        {"pubkey": "sender-token", "signer": false, "source": "transaction"},
+        {"pubkey": "recipient-token", "signer": false, "source": "transaction"}
+      ],
+      "instructions": [
+        {"program": "system", "programId": "11111111111111111111111111111111", "parsed": {
+          "type": "transfer", "info": {"source": "sender", "destination": "recipient", "lamports": 42}
+        }},
+        {"program": "spl-token", "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "parsed": {
+          "type": "transfer", "info": {"source": "sender-token", "destination": "recipient-token", "amount": "75"}
+        }}
+      ]
+    }
+  }
+}

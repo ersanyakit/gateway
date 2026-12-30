@@ -32,6 +32,43 @@ func TestPaginationURLPreservesExistingQuery(t *testing.T) {
 	}
 }
 
+func TestDealerPaginationWhenFilteredPageDisappears(t *testing.T) {
+	const base = "/admin/merchants/abc?tab=payments&status=pending"
+	last := dealerPaginationView(2, 25, 26, base)
+	if last.OutOfRange || last.From != 26 || last.To != 26 {
+		t.Fatalf("valid last page = %+v", last)
+	}
+	empty := dealerPaginationView(1, 25, 0, base)
+	if empty.OutOfRange || empty.HasPrev || empty.HasNext {
+		t.Fatalf("empty first page = %+v", empty)
+	}
+	for _, tc := range []struct {
+		page  int
+		total int64
+		prev  string
+	}{{2, 25, "1"}, {5, 26, "2"}, {2, 0, "1"}} {
+		got := dealerPaginationView(tc.page, 25, tc.total, base)
+		if !got.OutOfRange || got.Page != tc.page || got.From != 0 || got.To != 0 || got.HasNext ||
+			!got.HasPrev || got.PrevURL != base+"&page="+tc.prev+"&limit=25" {
+			t.Fatalf("unexpected unavailable page = %+v", got)
+		}
+	}
+
+	for name, path := range map[string]string{"pg": "admin_dashboard.html", "merchant-page-summary": "dashboard.html"} {
+		tmpl, err := template.ParseFiles("../../views/dealer/" + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var output strings.Builder
+		if err := tmpl.ExecuteTemplate(&output, name, dealerPaginationView(2, 25, 25, base)); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(output.String(), "Bu sayfada kayıt yok") || strings.Contains(output.String(), "2/1") {
+			t.Errorf("%s rendered an invalid range: %s", name, output.String())
+		}
+	}
+}
+
 func TestCanonicalHiddenChainsNormalizesAliasesAndDeduplicates(t *testing.T) {
 	got, err := canonicalHiddenChains("Ethereum, bsc, ETH, TRON Nile Testnet")
 	if err != nil {
@@ -1502,10 +1539,8 @@ func TestMerchantActivityPanelUsesServerPaginationInsteadOfClientDatatables(t *t
 		"Yeni transferler önce",
 		"<th>Ağ</th>",
 		`colspan="7"`,
-		`?status=underpaid`,
-		`?status=overpaid`,
-		`?status=partial_paid`,
-		`?status=awaiting_payment`,
+		`{{range .PaymentFilters}}`,
+		`{{.ActivityPaymentsURL}}?status=canceled`,
 		`<span class="merchant-status-pill {{.StatusClass}}" title="{{.Status}}">{{.StatusLabel}}</span>`,
 		"<th>Webhook</th>",
 		"<th>Durum</th>",
@@ -1553,6 +1588,7 @@ func TestPaymentStatusPresentationCoversMerchantEvidenceStates(t *testing.T) {
 		{models.PaymentStatusPending, "Asset bekliyor", "is-warning"},
 		{models.PaymentStatusPaid, "Ödendi", "is-success"},
 		{models.PaymentStatusExpired, "Süre doldu", "is-danger"},
+		{models.PaymentStatusCanceled, "İptal", "is-danger"},
 		{models.PaymentStatusFailed, "Hatalı", "is-danger"},
 		{models.PaymentStatusUnderpaid, "Eksik ödeme", "is-warning"},
 		{models.PaymentStatusOverpaid, "Fazla ödeme", "is-warning"},
@@ -2057,7 +2093,7 @@ func TestAdminDashboardPaginatesStandaloneAdminLists(t *testing.T) {
 	manageAdmins := extractHandlerFunctionBody(t, source, "HandleAdminManageAdmins")
 	for _, required := range []string{
 		"adminDashboardPageParams(c)",
-		"adminHeaderStatsFor(c.Context(), deps).applyTo(&data)",
+		"adminHeaderStatsFor(c, deps).applyTo(&data)",
 		"data.AdminMerchants = paginateViewSlice(adminViews, page, limit)",
 		`dealerPaginationView(page, limit, int64(len(adminViews)), "/admin/admins")`,
 	} {
@@ -2068,8 +2104,8 @@ func TestAdminDashboardPaginatesStandaloneAdminLists(t *testing.T) {
 
 	dashboard := extractHandlerFunctionBody(t, source, "HandleAdminDashboard")
 	for _, required := range []string{
-		"deps.PaymentRepo.ListPage(c.Context(), page, limit)",
-		`dealerPaginationView(page, limit, total, "/admin/payments")`,
+		"deps.PaymentRepo.ListPageByStatus(c.Context(), data.PaymentStatusFilter, page, limit)",
+		`dealerPaginationView(page, limit, total, paymentHistoryURL("/admin/payments", data.PaymentStatusFilter, uuid.Nil))`,
 		"data.AdminVaults = paginateViewSlice(vaultViews, page, limit)",
 		`dealerPaginationView(page, limit, int64(len(vaultViews)), "/admin/vault")`,
 		"deps.OutboundPolicyRepo.ListWhitelistPage(c.Context(), page, limit)",

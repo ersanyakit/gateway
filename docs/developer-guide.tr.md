@@ -103,7 +103,8 @@ Uygulama başlangıcı `main.go` üzerinden ilerler:
 - `routes.NewRouter`; Fiber app, repository'ler, servisler, chain factory, asset registry, payment hub, portallar, `/api/v1`, metrics, Swagger ve docs route'larını kurar.
 - `services/database.Migrate`, production dışındaki ortamlarda startup migration çalıştırır; production'da schema doğrular.
 - Worker supervisor periodic worker'ları başlatır.
-- Address index load, admin bootstrap, chain infrastructure ve HTTP server başlar.
+- Gateway yerel cüzdan dizinini yükler ve her ağ için bir ödeme izleyicisi kaydeder. Yalnız ödeme ekranındaki bağlantı veya bağlantı kesildiğinde gelen tek seferlik istek seçili cüzdanı sorgular. Başlangıçta tüm zincir taranmaz.
+- Uygulama ilk yönetici hesabını hazırlar ve HTTP sunucusunu başlatır.
 
 Ana composition root `application.CORE` objesidir. Yeni paylaşılan bağımlılıklar gizli package global'larıyla değil composition root ve `api/routes/routes.go` üzerinden bağlanmalıdır.
 
@@ -125,7 +126,7 @@ Mevcut package sınırlarını takip edin:
 | Merchant/admin/checkout UI | `views/`, `views/assets/` |
 | OpenAPI çıktısı | `docs/swagger.yaml`, `docs/swagger.json`, `docs/docs.go` |
 
-Para hareketi değişikliklerinde `docs/module-boundaries.md` içindeki sahiplik kuralları korunmalıdır. Chain listener'lar sadece fact kaydeder; payment, ledger balance, webhook veya sweep state'ini doğrudan değiştirmez. Deposit, payment, ledger, outbound, webhook ve reconciliation sınırları servis, repository, worker command veya money event üzerinden geçilmelidir.
+Para hareketlerinde `docs/module-boundaries.md` ve [ödeme takibi kurallarını](chain-fact-boundary.md) izleyin. `services/txrescan` içindeki adres sorgusu aday işlem kimliklerini döndürür. `ProcessCheckoutDeposit` çağrısından önce işlemi ve gerekli onay sayısını ağ sağlayıcısından doğrulayın. Yatırma servisi işlem kanıtını ve mali kayıtları birlikte kaydeder. Bildirimleri veritabanı işlemi tamamlanınca gönderir. Bilinen bir işlem kimliğini ayrıca yeniden sorgulayabilirsiniz.
 
 ## Sık Yapılan Değişiklikler
 
@@ -175,7 +176,7 @@ Bu test projeye ait kodda doğrudan SQL çalıştıran çağrıları, sorgu meti
 1. Chain ID, isim, logo slug ve testnet sınıflandırmasını `constants/chains.go` içine ekleyin.
 2. `blockchain/chains/` altında chain implementasyonunu yazıp ortak chain interface'ini sağlayın.
 3. Chain'i alias'larıyla birlikte `application/configuration/chains.go` içinde kaydedin.
-4. Listener varsa RPC env handling ve listener start-block policy desteğini ekleyin.
+4. `services/txrescan` içinde yalnızca seçili alıcı ve varlığa yönelik sınırlı sorgular ekleyin. Sağlayıcı ayarlarını tanımlayın. Filtreleri, iptali, onayları, tekrarlı istekleri ve atlanan işlemlerin kurtarılmasını test edin. Ödeme takibi blok arşivine veya tarama kontrol noktalarına yazmamalıdır.
 5. Native asset ve token deployment kayıtlarını `application/configuration/assets.go` içine ekleyin.
 6. Chain discovery ve address validation için route/API/readiness/test kapsamı ekleyin.
 7. UI logo kullanacaksa static chain/coin asset'lerini ekleyin.
@@ -252,7 +253,7 @@ go vet ./...
 
 - Server'ı `-tags walletcorefallback` ile çalıştırmayın; `main.go` fallback server run'larını yalnızca dar debug override ile kabul eder.
 - Production custody için `SIGNER_MODE=software` kullanmayın. Production signing KMS, HSM, MPC veya Vault gibi external signer mode arkasında kalmalıdır.
-- Chain listener içine money-path state change eklemeyin.
+- Adres sorgulayan işlevler ödeme veya defter kaydı yazmamalıdır.
 - Bir repository erişilebilir diye handler içinden cross-module tablo güncellemesi yazmayın.
 - Payment, payout, refund, sweep, webhook veya ledger işlerinde idempotency'yi bypass etmeyin.
 - Mutating partner API route'larında HMAC signing, timestamp check, API scope, IP allowlist veya replay protection davranışını zayıflatmayın.

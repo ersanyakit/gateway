@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -110,6 +111,30 @@ func (r *PaymentRepo) Create(ctx context.Context, session *models.PaymentSession
 	return r.db.WithContext(ctx).Create(session).Error
 }
 
+// RecordCheckoutOrigin atomically claims a missing origin on an open checkout.
+// Use a narrow table update because ordinary PaymentSession saves cannot write
+// these fields. Recording a visit must not advance the payment's UpdatedAt.
+func (r *PaymentRepo) RecordCheckoutOrigin(ctx context.Context, id uuid.UUID, ip, countryCode string) (bool, error) {
+	ip = strings.TrimSpace(ip)
+	if ip == "" {
+		return false, nil
+	}
+	addr, err := netip.ParseAddr(ip)
+	if id == uuid.Nil || err != nil || addr.Zone() != "" {
+		return false, gorm.ErrInvalidData
+	}
+	countryCode = strings.ToUpper(strings.TrimSpace(countryCode))
+	if countryCode != "" && (len(countryCode) != 2 || countryCode[0] < 'A' || countryCode[0] > 'Z' || countryCode[1] < 'A' || countryCode[1] > 'Z') {
+		return false, gorm.ErrInvalidData
+	}
+	result := r.db.WithContext(ctx).Table("payment_sessions").
+		Where(eq("id", id)).
+		Where(clause.Or(eq("checkout_ip", nil), comparison{trimmed("checkout_ip"), opEqual, ""})).
+		Where(openCheckout(time.Now())).
+		UpdateColumns(map[string]any{"checkout_ip": addr.Unmap().String(), "checkout_country_code": countryCode})
+	return result.RowsAffected > 0, result.Error
+}
+
 func (r *PaymentRepo) FindByToken(ctx context.Context, token string) (*models.PaymentSession, error) {
 	var session models.PaymentSession
 	err := r.db.WithContext(ctx).
@@ -191,21 +216,34 @@ func (r *PaymentRepo) List(ctx context.Context, limit int) ([]models.PaymentSess
 }
 
 func (r *PaymentRepo) ListPage(ctx context.Context, page, limit int) ([]models.PaymentSession, int64, error) {
+	return r.ListPageByStatus(ctx, "", page, limit)
+}
+
+// ListPageByStatus is the administrator's cross-merchant view.
+func (r *PaymentRepo) ListPageByStatus(ctx context.Context, status string, page, limit int) ([]models.PaymentSession, int64, error) {
+	return paymentSessionPage(r.db.WithContext(ctx), status, page, limit, 50)
+}
+
+func paymentSessionPage(base *gorm.DB, status string, page, limit, defaultLimit int) ([]models.PaymentSession, int64, error) {
 	if page < 1 {
 		page = 1
 	}
 	if limit < 1 || limit > 200 {
-		limit = 50
+		limit = defaultLimit
 	}
+	if status != "" {
+		base = base.Where(eq("status", status))
+	}
+	base = base.Model(&models.PaymentSession{}).Session(&gorm.Session{})
 	var total int64
-	if err := r.db.WithContext(ctx).Model(&models.PaymentSession{}).Count(&total).Error; err != nil {
+	if err := base.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	var sessions []models.PaymentSession
-	err := r.db.WithContext(ctx).
+	err := base.
 		Preload("Merchant").
 		Preload("Domain").
-		Order(desc("created_at")).
+		Order(desc("created_at")).Order(desc("id")).
 		Limit(limit).Offset((page - 1) * limit).
 		Find(&sessions).Error
 	return sessions, total, err
@@ -243,29 +281,27 @@ func (r *PaymentRepo) ListByMerchant(ctx context.Context, merchantID uuid.UUID, 
 }
 
 func (r *PaymentRepo) ListByMerchantPage(ctx context.Context, merchantID uuid.UUID, status string, page, limit int) ([]models.PaymentSession, int64, error) {
-	if page < 1 {
-		page = 1
+	return paymentSessionPage(r.db.WithContext(ctx).Where(eq("merchant_id", merchantID)), status, page, limit, 20)
+}
+
+func (r *PaymentRepo) merchantProductPayments(ctx context.Context, merchantID, productID uuid.UUID) (*gorm.DB, error) {
+	if merchantID == uuid.Nil || productID == uuid.Nil {
+		return nil, gorm.ErrInvalidData
 	}
-	if limit < 1 || limit > 200 {
-		limit = 20
-	}
-	base := r.db.WithContext(ctx).Where(eq("merchant_id", merchantID))
-	if status != "" {
-		base = base.Where(eq("status", status))
-	}
-	var total int64
-	if err := base.Model(&models.PaymentSession{}).Count(&total).Error; err != nil {
+	// A direct invoice may reuse the same product_id. Only a reusable payment
+	// link records a product snapshot, even after the link is deactivated.
+	return r.db.WithContext(ctx).
+		Where(eq("merchant_id", merchantID)).
+		Where(eq("product_id", productID.String())).
+		Where(ne("product_snapshot", nil)), nil
+}
+
+func (r *PaymentRepo) ListByMerchantProductPage(ctx context.Context, merchantID, productID uuid.UUID, status string, page, limit int) ([]models.PaymentSession, int64, error) {
+	base, err := r.merchantProductPayments(ctx, merchantID, productID)
+	if err != nil {
 		return nil, 0, err
 	}
-	var sessions []models.PaymentSession
-	err := base.
-		Preload("Merchant").
-		Preload("Domain").
-		Order(desc("created_at")).
-		Limit(limit).
-		Offset((page - 1) * limit).
-		Find(&sessions).Error
-	return sessions, total, err
+	return paymentSessionPage(base, status, page, limit, 20)
 }
 
 func (r *PaymentRepo) ListByDomainPage(ctx context.Context, merchantID, domainID uuid.UUID, status string, page, limit int) ([]models.PaymentSession, int64, error) {
@@ -297,15 +333,26 @@ func (r *PaymentRepo) FindByOrderIDForDomain(ctx context.Context, merchantID, do
 }
 
 func (r *PaymentRepo) StatsByMerchant(ctx context.Context, merchantID uuid.UUID) (map[string]int64, error) {
+	return paymentSessionStats(r.db.WithContext(ctx).Where(eq("merchant_id", merchantID)))
+}
+
+func (r *PaymentRepo) StatsByMerchantProduct(ctx context.Context, merchantID, productID uuid.UUID) (map[string]int64, error) {
+	base, err := r.merchantProductPayments(ctx, merchantID, productID)
+	if err != nil {
+		return nil, err
+	}
+	return paymentSessionStats(base)
+}
+
+func paymentSessionStats(base *gorm.DB) (map[string]int64, error) {
 	type row struct {
 		Status string
 		Count  int64
 	}
 	var rows []row
-	err := r.db.WithContext(ctx).
+	err := base.
 		Model(&models.PaymentSession{}).
 		Clauses(project(field("status"), rowCount("count"))).
-		Where(eq("merchant_id", merchantID)).
 		Group("status").
 		Scan(&rows).Error
 	if err != nil {
@@ -477,9 +524,11 @@ func (r *PaymentRepo) Expire(ctx context.Context, token string) (*models.Payment
 		}
 
 		updates := map[string]any{
-			"status":        models.PaymentStatusExpired,
-			"webhook_event": constants.WebhookEventPaymentExpired,
-			"updated_at":    now,
+			"status":                     models.PaymentStatusExpired,
+			"checkout_pending_until":     nil,
+			"checkout_pending_transfers": nil,
+			"webhook_event":              constants.WebhookEventPaymentExpired,
+			"updated_at":                 now,
 		}
 		if paymentWebhookEventChanged(session.WebhookEvent, constants.WebhookEventPaymentExpired) {
 			addPaymentWebhookDeliveryReset(updates)
@@ -501,6 +550,7 @@ func (r *PaymentRepo) Expire(ctx context.Context, token string) (*models.Payment
 			}
 		}
 		session.Status = models.PaymentStatusExpired
+		session.CheckoutPendingUntil, session.CheckoutPendingTransfers = nil, nil
 		resetPaymentWebhookDeliveryStateOnEventChange(&session, constants.WebhookEventPaymentExpired)
 		session.WebhookEvent = constants.WebhookEventPaymentExpired
 		session.UpdatedAt = now
@@ -514,7 +564,7 @@ func (r *PaymentRepo) Expire(ctx context.Context, token string) (*models.Payment
 }
 
 func paymentSessionCanExpire(session models.PaymentSession, now time.Time) bool {
-	if models.IsDonationLinkType(session.LinkType) || session.ExpiresAt == nil || !now.After(*session.ExpiresAt) {
+	if session.AwaitingCheckoutConfirmations(now) || models.IsDonationLinkType(session.LinkType) || session.ExpiresAt == nil || !now.After(*session.ExpiresAt) {
 		return false
 	}
 	if session.Status == models.PaymentStatusPartialPaid {
@@ -584,6 +634,9 @@ func (r *PaymentRepo) MarkFailedForTest(ctx context.Context, sessionID uuid.UUID
 }
 
 func paymentSessionAllowsAdminTestFailure(session models.PaymentSession) bool {
+	if session.AwaitingCheckoutConfirmations(time.Now()) {
+		return false
+	}
 	if session.Status == models.PaymentStatusAwaitingPayment {
 		return true
 	}
@@ -591,6 +644,9 @@ func paymentSessionAllowsAdminTestFailure(session models.PaymentSession) bool {
 }
 
 func paymentSessionBlocksCancel(session models.PaymentSession) bool {
+	if session.AwaitingCheckoutConfirmations(time.Now()) {
+		return true
+	}
 	if session.TxHash != nil && strings.TrimSpace(*session.TxHash) != "" || session.TxUniqueHash != nil || session.ConfirmedAt != nil || session.PaidAt != nil {
 		return true
 	}
@@ -799,6 +855,7 @@ func (r *PaymentRepo) restoreReorgedPaymentAllocation(ctx context.Context, alloc
 		if decision.Status == models.PaymentStatusPaid {
 			session.PaidAt = &now
 		}
+		consumeCheckoutConfirmation(&session, txModel)
 		session.ConfirmedAt = txModel.FinalizedAt
 		session.ConfirmationsRequired = txModel.ConfirmationsRequired
 		if paymentMatchDecisionShouldSetTerminalTx(decision) {
@@ -1066,6 +1123,7 @@ func (r *PaymentRepo) applyPaymentMatchDecision(ctx context.Context, sessionID u
 		if decision.Status == models.PaymentStatusPaid {
 			matchedSession.PaidAt = &now
 		}
+		consumeCheckoutConfirmation(&matchedSession, txModel)
 		matchedSession.ConfirmedAt = txModel.FinalizedAt
 		matchedSession.ConfirmationsRequired = txModel.ConfirmationsRequired
 		if paymentMatchDecisionShouldSetTerminalTx(decision) {
@@ -1387,7 +1445,7 @@ func (r *PaymentRepo) aggregatePaymentMatchDecisionForSession(ctx context.Contex
 	if !paymentSessionDepositAddressMatchesTransaction(session, txModel, deposit) {
 		return paymentMatchDecision{}, nil
 	}
-	if !models.IsDonationLinkType(session.LinkType) && (session.Status == models.PaymentStatusExpired || (!now.IsZero() && session.ExpiresAt != nil && now.After(*session.ExpiresAt))) {
+	if paymentTransferTooLate(session, txModel, now) {
 		return paymentMatchDecision{
 			Status:           models.PaymentStatusExpired,
 			Outcome:          models.PaymentOutcomeExpiredAfterDeposit,
@@ -1456,7 +1514,7 @@ func paymentMatchDecisionForSession(session models.PaymentSession, txModel model
 	if !paymentSessionAssetMatchesTransaction(session, txModel) {
 		return failedPaymentMatchDecision(txModel, models.PaymentOutcomeWrongAsset, "deposit asset does not match selected checkout asset"), true
 	}
-	if !models.IsDonationLinkType(session.LinkType) && (session.Status == models.PaymentStatusExpired || (!now.IsZero() && session.ExpiresAt != nil && now.After(*session.ExpiresAt))) {
+	if paymentTransferTooLate(session, txModel, now) {
 		return paymentMatchDecision{
 			Status:           models.PaymentStatusExpired,
 			Outcome:          models.PaymentOutcomeExpiredAfterDeposit,
@@ -2151,6 +2209,7 @@ func (r *PaymentRepo) MarkExpiredSessionsWithMerchants(ctx context.Context) (int
 			Model(&models.PaymentSession{}).
 			Select("id", "merchant_id", "selected_chain_id", "deposit_address", "webhook_event").
 			Where(expirablePayment()).
+			Where(noCheckoutHold(now)).
 			Where(ne("link_type", models.PaymentLinkTypeDonation)).
 			Where(ne("expires_at", nil)).
 			Where(lt("expires_at", now))
@@ -2180,9 +2239,11 @@ func (r *PaymentRepo) MarkExpiredSessionsWithMerchants(ctx context.Context) (int
 		if err := tx.Model(&models.PaymentSession{}).
 			Where(in("id", ids)).
 			Updates(map[string]interface{}{
-				"status":        models.PaymentStatusExpired,
-				"webhook_event": constants.WebhookEventPaymentExpired,
-				"updated_at":    now,
+				"status":                     models.PaymentStatusExpired,
+				"checkout_pending_until":     nil,
+				"checkout_pending_transfers": nil,
+				"webhook_event":              constants.WebhookEventPaymentExpired,
+				"updated_at":                 now,
 			}).Error; err != nil {
 			return err
 		}
@@ -2216,12 +2277,25 @@ func newPaymentSessionToken() (string, error) {
 }
 
 func selectablePayment(now time.Time) clause.Expression {
-	return clause.And(clause.Or(eq("matched_amount_raw", nil), eq("matched_amount_raw", ""), eq("matched_amount_raw", "0")),
-		eq("paid_at", nil), eq("confirmed_at", nil), eq("tx_unique_hash", nil), clause.Or(eq("tx_hash", nil), eq("tx_hash", "")), clause.Or(
-			clause.And(in("status", []string{models.PaymentStatusPending, models.PaymentStatusAwaitingPayment}),
-				clause.Or(eq("expires_at", nil), gte("expires_at", now), eq("link_type", models.PaymentLinkTypeDonation))),
-			clause.And(eq("status", models.PaymentStatusExpired), eq("link_type", models.PaymentLinkTypeDonation)),
-		))
+	// Aggregate payments can stay open after a first contribution, but their
+	// asset selection is already locked.
+	return clause.And(openCheckout(now), noCheckoutHold(now), ne("status", models.PaymentStatusPartialPaid))
+}
+
+func openCheckout(now time.Time) clause.Expression {
+	return clause.And(eligibleCheckout(), clause.Or(eq("expires_at", nil), gte("expires_at", now), eq("link_type", models.PaymentLinkTypeDonation)))
+}
+
+func eligibleCheckout() clause.Expression {
+	confirmedPartial := clause.And(
+		eq("status", models.PaymentStatusPartialPaid), eq("payment_outcome", models.PaymentOutcomePartialAggregating),
+		eq("settlement_policy", models.PaymentSettlementPolicyAggregate),
+	)
+	return clause.And(
+		eq("paid_at", nil), clause.Or(eq("confirmed_at", nil), confirmedPartial), eq("tx_unique_hash", nil), clause.Or(eq("tx_hash", nil), eq("tx_hash", "")),
+		clause.Or(eq("status", models.PaymentStatusPartialPaid), eq("matched_amount_raw", nil), eq("matched_amount_raw", ""), eq("matched_amount_raw", "0")),
+		clause.Or(expirablePayment(), clause.And(eq("status", models.PaymentStatusExpired), eq("link_type", models.PaymentLinkTypeDonation))),
+	)
 }
 
 func expirablePayment() clause.Expression {

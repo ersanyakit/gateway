@@ -1,40 +1,41 @@
-# Chain Fact Boundary
+# Checkout deposit discovery and chain facts
 
-Chain indexers produce durable chain facts only for confirmed, positive inbound transfers whose recipient is a registered platform wallet address and whose asset is registered. Unowned addresses, outbound transfers, pending/failed/unknown-status observations, zero-value events, unknown tokens, same-merchant custody movements, and unrelated chain activity are discarded before database persistence. A complete in-memory wallet index is required; listeners fail closed when it is unavailable. Indexers do not mark payments paid, post ledger entries, enqueue webhooks, or create sweep jobs directly from listener observation.
+## When a wallet is watched
 
-Bitcoin candidates retain every input address so a platform input cannot hide behind another first input. Solana SPL candidates resolve token-account owner, mint, program, and decimals from strict pre/post token-balance metadata; incomplete or conflicting metadata is skipped instead of being treated as native SOL.
+Gateway starts an idle `CheckoutWatcher` for each registered chain. Automatic discovery runs only while the hosted pay page is open with a selected network, deposit address and asset. The checkout WebSocket subscribes to that selection. Tabs on the same server share a watch for the same session and selection. If the socket is unavailable, a pay-page request to `/checkout/:token/status.json` with `X-Checkout-Watch: 1` requests one check. An ordinary status request only reads the payment state and can process expiry.
 
-## Block Storage
+The watcher reloads the stored session before a check. The last socket disconnecting ends the subscription. A changed selection, cancellation or final outcome also stops that watch. Discovery ends at the original payment deadline. Reopening an eligible checkout resumes checks. Creating an invoice, issuing a static address or opening a dashboard does not start a watch.
 
-The scanner calls `ObserveScannedBlock` to reconcile known canonical evidence without inserting unrelated block history. Scanning progress and parent continuity remain in `ChainState` checkpoints. After ownership and asset filtering, `EnsureOwnedBlock` creates the first durable block evidence needed by a deposit; delayed observations cannot replace an existing height's canonical or reorged evidence. Replacement blocks at previously recorded heights remain persisted even when the replacement has no owned transfers, so orphan corrections are preserved. Explicit rescan and transaction creation retain their canonical reconciliation paths.
+There is no global block scanner. Checkout discovery maintains no persistent cursor and inserts no rows into `blocks` or `chain_states`. It can read a provider's head and check the block or slot containing a candidate transaction. A verified receipt retains its block number and hash. Existing historical data and independent recovery paths are preserved.
 
-This bounds new block rows to platform-related evidence and its corrections rather than total chain activity. It does not delete historical rows or reclaim existing table/index/WAL disk space. The historical cause of a large database must be established from table/index sizes and operating evidence, not inferred from a now-empty database.
+## Provider requests
 
-## Fact Identity
+Each check considers up to 10 distinct candidate hashes. Queries use the server's stored payment selection. Providers see the public address and relevant token or mint. Use trusted endpoints for both discovery and verification.
 
-Each eligible owned inbound transfer/log is recorded with a stable event id:
+| Network | Candidate lookup | Optional discovery override |
+| --- | --- | --- |
+| Bitcoin | First page of Esplora address transactions, confirmed positive outputs only | `CHAIN_0_WATCH_INDEX_URL` ending in the Esplora API base, usually `/api` |
+| TRON and Nile | TronGrid-compatible incoming account transactions or TRC-20 transfers filtered by contract | `CHAIN_99999998_WATCH_INDEX_URL` or `CHAIN_99999997_WATCH_INDEX_URL` at the service root, before `/v1` |
+| Solana | Finalized signatures for the SOL address or up to 10 token accounts owned by that address for the selected SPL mint | Use the regular `SOLANA_RPC_URLS` or `CHAIN_99999999_RPC_URLS` |
+| Ethereum, Base, Arbitrum, BNB Chain, Unichain and Avalanche | SQD Portal dataset filtered by destination for direct native transfers, or by contract and recipient topic for token logs | `CHAIN_<id>_WATCH_INDEX_URL` at the dataset root, such as `https://portal.sqd.dev/datasets/ethereum-mainnet` |
+| Chiliz and Spicy | Blockscout account API using `txlist` or `tokentx` for the selected address | `CHAIN_88888_WATCH_INDEX_URL` or `CHAIN_88882_WATCH_INDEX_URL` including the API path, usually `/api` |
 
-- `chain_id`
-- normalized transaction hash
-- log index or chain-equivalent identifier
+By default, ERC-20 discovery first tries `eth_getLogs` on the chain RPC with the selected contract, `Transfer` signature and recipient topic. A provider error can trigger a lookup on the corresponding address index. Setting `CHAIN_<id>_WATCH_RPC_URL` pins token discovery to that single RPC. Setting only `CHAIN_<id>_WATCH_INDEX_URL` sends both native and token discovery to that index. With both set, the dedicated RPC handles tokens and the index handles native transfers. These settings leave transaction verification on the chain's regular providers.
 
-The event id deduplicates repeated listener observations and gives downstream deposit, payment, ledger, webhook, and reconciliation consumers idempotent input.
+EVM log and SQD queries estimate a recent window from session creation and cap it at 10,000 blocks. If SQD truncates its response, a single additional filtered request can cover up to the latest 96 blocks. A gap can remain between the two pages. Other chains also use limited address history. A busy wallet, provider outage, rate limit, indexing delay or closed browser can leave a payment undiscovered. Automatic discovery does not cover internal native transfers through smart contracts or deposits to standalone static addresses.
 
-## Required Metadata
+## Confirmation and storage
 
-Chain facts include chain id, block or slot height, block hash where available, transaction hash, log index or equivalent, observed address, direction, asset token/symbol/decimals, raw amount, event type, and finality metadata.
+Index responses and balance changes cannot authorize credit. The verifier fetches the transaction from the selected network, checks its success, recipient, registered asset, positive raw amount, ownership, canonical evidence and required confirmations. It excludes transfers between wallets of the same merchant. Bitcoin checks all input addresses. SPL verification checks token-account ownership, mint, token program and decimals.
 
-## Progress And Start Behavior
+When the verifier sees an included transfer with at least one confirmation before expiry, it can reserve the transaction hash, log index, raw amount and required confirmation count on the payment session. Pending transactions in the mempool do not qualify. The page indicates that confirmation is in progress and disables cancellation and asset changes. This step creates no deposit or credit. Single payments reserve one transfer. Aggregate sessions can reserve up to ten transfers and continue discovery until the original deadline.
 
-Listeners use explicit start block or slot configuration when provided. Current configuration keys are:
+For up to 24 hours after that deadline, an open checkout can recheck only those reserved transfers. The verifier fetches each transaction directly, checks its inclusion time against the original payment window and verifies the transfer again. Closing the page stops these checks. Reopening it within the grace period resumes verification without extending either deadline. If a transfer disappears or remains unconfirmed beyond the grace period, normal expiry applies. Reconcile any missing funds by hash.
 
-- `CHAIN_<id>_START_BLOCK`
-- `<CHAIN_NAME>_START_BLOCK`
-- `START_BLOCK_<CHAIN_NAME>`
-- `CHAIN_START_BLOCK_DEFAULT`
+The deposit service rechecks the payment and its selection under lock. The inbox, verified `chain_facts` receipt, transaction, deposit, ledger entries, matching payment outcome and applicable outbox events commit together. Settlement notifications follow the commit. For aggregate payments, each finalized installment reduces the amount due. When the payment URI supports amounts, the QR code uses the remainder while the session is still payable.
 
-Default safe/latest startup is not historical backfill. It is a pilot guard against unsafe broad scanning, not evidence that old deposits were scanned. Range replay/backfill remains an operator recovery capability to implement and test separately.
+The event ID combines `chain_id`, normalized transaction hash and log index or chain equivalent. A receipt includes the observed address, direction, block or slot, block hash, token or mint, symbol, decimals, raw amount, event type and finality metadata. Reprocessing must be a no-op by event ID or return a conflict. It must never duplicate a credit or webhook event.
 
-## Recovery Rule
+## Recovery by transaction hash
 
-If processing fails after a fact is observed, retrying the same observation must no-op by event id or report a conflict without causing duplicate payment, ledger, webhook, or sweep mutation.
+For a missing payment, first check the network, destination, asset, hash, confirmations and payment status. Reopen the pay page if the session is still payable. For a known transaction use the portal rescan action or signed `POST /api/v1/transaction/rescan` with the `transaction:rescan` scope, network and transaction hash. This operation can run with no open checkout and can record canonical block evidence. It does not restart a background scanner or bypass ownership, finality or payment rules. Internal transfers require appropriate provider support, such as EVM transaction traces. Verify the resulting payment and ledger state before fulfillment.

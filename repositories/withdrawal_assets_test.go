@@ -87,6 +87,15 @@ func checkWithdrawalLifecycle(t *testing.T, db *gorm.DB, item asset.Asset, outco
 
 	const reviewer = "admin@example.test"
 	const hash = "test-broadcast"
+	assertOutbound := func(status string, final bool) {
+		t.Helper()
+		var out models.OutboundTransaction
+		check(tx.First(&out, eq("resource_id", request.ID)).Error)
+		if out.Status != status || out.TxHash != hash || out.Attempts != 1 || out.BroadcastedAt == nil ||
+			(out.FinalizedAt != nil) != final || out.NextRunAt != nil || out.LockedUntil != nil {
+			t.Fatalf("expected %s without a pending retry, got %+v", status, out)
+		}
+	}
 	finish := func() error { return requests.MarkRejected(ctx, request.ID, reviewer, "rejected") }
 	if outcome != models.WithdrawalStatusRejected {
 		approved, outbound, err := requests.ApproveForOutbound(ctx, request.ID, reviewer, ledger, queue)
@@ -104,6 +113,12 @@ func checkWithdrawalLifecycle(t *testing.T, db *gorm.DB, item asset.Asset, outco
 		check(queue.MarkBroadcasted(ctx, outbound.ID, hash))
 		check(requests.RecordBroadcast(ctx, request.ID, reviewer, hash))
 		check(requests.RecordBroadcast(ctx, request.ID, reviewer, hash))
+		assertOutbound(models.OutboundStatusBroadcasted, false)
+		processing, err := requests.Find(ctx, request.ID)
+		check(err)
+		if processing.Status != models.WithdrawalStatusProcessing || processing.TxHash != hash || processing.BroadcastedAt == nil || processing.FinalizedAt != nil {
+			t.Fatalf("broadcast must await finality: %+v", processing)
+		}
 		requireRecordCount(t, tx, &models.MoneyEventOutbox{}, eq("event_id", request.ID.String()+":"+constants.WebhookEventPayoutBroadcastV1), 1)
 		assertBalance("75", "25")
 		if outcome == models.WithdrawalStatusFinalized {
@@ -129,11 +144,15 @@ func checkWithdrawalLifecycle(t *testing.T, db *gorm.DB, item asset.Asset, outco
 	entry := models.LedgerEntryTypeWithdrawalRelease
 	if outcome == models.WithdrawalStatusFinalized {
 		check(queue.MarkResourceFinalized(ctx, models.OutboundResourceWithdrawal, request.ID))
+		assertOutbound(models.OutboundStatusFinalized, true)
 		entry = models.LedgerEntryTypeWithdrawalDebit
 		assertBalance("75", "0")
 	} else {
 		if outcome == models.WithdrawalStatusFailed {
 			check(queue.MarkResourceTerminalFailed(ctx, models.OutboundResourceWithdrawal, request.ID, errors.New("failed")))
+			assertOutbound(models.OutboundStatusFailed, true)
+		} else {
+			requireRecordCount(t, tx, &models.OutboundTransaction{}, eq("resource_id", request.ID), 0)
 		}
 		assertBalance("100", "0")
 	}

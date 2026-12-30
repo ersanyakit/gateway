@@ -52,6 +52,8 @@ const (
 )
 
 type Service struct {
+	// Set only on a private copy while verifying a checkout candidate.
+	checkout            *models.PaymentSession
 	Chains              *blockchain.ChainFactory
 	Registry            *asset.Registry
 	Bus                 *dispatcher.Dispatcher
@@ -62,6 +64,7 @@ type Service struct {
 	WalletRepo          *repositories.WalletRepo
 	PaymentRepo         *repositories.PaymentRepo
 	LedgerRepo          *repositories.LedgerRepo
+	SweepJobRepo        *repositories.SweepJobRepo
 	MoneyEventInboxRepo *repositories.MoneyEventInboxRepo
 	Confirmations       depositsvc.ConfirmationRequirementFunc
 	NotifyMerchant      func(uuid.UUID)
@@ -685,6 +688,7 @@ func (s *Service) depositProcessor() *depositsvc.Service {
 		PaymentRepo:         s.PaymentRepo,
 		OnPaymentChanged:    s.OnPaymentChanged,
 		LedgerRepo:          s.LedgerRepo,
+		SweepJobRepo:        s.SweepJobRepo,
 		MoneyEventInboxRepo: inboxRepo,
 	}, s.Confirmations)
 }
@@ -876,12 +880,15 @@ func (s *Service) scanEVMTransaction(ctx context.Context, chain blockchain.Chain
 	if err != nil {
 		return nil, fmt.Errorf("%w: EVM transaction value: %v", ErrIncompleteProviderResponse, err)
 	}
-	if outbound != nil {
-		if tx.ChainID == "" {
-			if err := s.evmRPC(ctx, chain, "eth_chainId", []any{}, &tx.ChainID); err != nil {
-				return nil, err
-			}
+	if (s.checkout != nil || outbound != nil) && tx.ChainID == "" {
+		if err := s.evmRPC(ctx, chain, "eth_chainId", []any{}, &tx.ChainID); err != nil {
+			return nil, err
 		}
+	}
+	if s.checkout != nil && hexToDec(tx.ChainID) != strconv.FormatInt(int64(chain.ChainID()), 10) {
+		return nil, fmt.Errorf("%w: EVM transaction chain differs from checkout", ErrIncompleteProviderResponse)
+	}
+	if outbound != nil {
 		if err := outbound.checkEVM(tx, value); err != nil {
 			return nil, err
 		}
@@ -985,6 +992,19 @@ func (s *Service) scanEVMTransaction(ctx context.Context, chain blockchain.Chain
 	if outbound != nil {
 		return events, nil
 	}
+	// A matching top-level payment or ERC-20 transfer is already proven
+	// by the transaction and receipt. Only check traces for a native payment
+	// that was not sent directly to the checkout address.
+	if payment := s.checkout; payment != nil {
+		if txRescanPtrString(payment.SelectedToken) != "" {
+			return events, nil
+		}
+		for _, event := range events {
+			if matchesCheckout(*payment, event) {
+				return events, nil
+			}
+		}
+	}
 	internalEvents, err := s.scanEVMInternalTransfers(ctx, chain, tx, receipt, blockNumber, blockHash, parentHash, status, confirmations, confirmationsRequired, native.GetSymbol(), native.GetDecimals())
 	if err != nil {
 		return nil, err
@@ -1010,6 +1030,12 @@ func (s *Service) verifyEVMCanonicalBlock(ctx context.Context, chain blockchain.
 	}
 	if strings.TrimSpace(block.ParentHash) == "" || strings.EqualFold(strings.TrimSpace(block.ParentHash), strings.TrimSpace(block.Hash)) {
 		return "", fmt.Errorf("%w: canonical EVM block has invalid parent identity", ErrIncompleteProviderResponse)
+	}
+	if s.checkout != nil {
+		seconds, err := strconv.ParseInt(hexToDec(block.Timestamp), 10, 64)
+		if err != nil || !s.inCheckoutWindow(seconds) {
+			return "", ErrTransactionNotFound
+		}
 	}
 	for _, candidate := range block.Transactions {
 		if strings.EqualFold(strings.TrimSpace(candidate), strings.TrimSpace(txHash)) {
@@ -1321,6 +1347,9 @@ func (s *Service) scanBitcoin(ctx context.Context, chain blockchain.Chain, hash 
 	if tx.Status == nil {
 		return nil, fmt.Errorf("%w: Bitcoin transaction %s omitted status", ErrIncompleteProviderResponse, tx.TxID)
 	}
+	if !s.inCheckoutWindow(tx.Status.BlockTime) {
+		return nil, ErrTransactionNotFound
+	}
 	if len(tx.Vin) == 0 || len(tx.Vout) == 0 {
 		return nil, fmt.Errorf("%w: Bitcoin transaction %s omitted inputs or outputs", ErrIncompleteProviderResponse, tx.TxID)
 	}
@@ -1485,11 +1514,14 @@ func (s *Service) scanSolanaTransaction(ctx context.Context, chain blockchain.Ch
 	var blockTx *solanaBlockTx
 	if err := s.solanaRPC(ctx, chain, "getTransaction", []any{
 		hash,
-		map[string]any{"encoding": "jsonParsed", "commitment": "finalized", "maxSupportedTransactionVersion": 0},
+		map[string]any{"encoding": "jsonParsed", "commitment": "finalized", "maxSupportedTransactionVersion": solanaMaxSupportedTransactionVersion},
 	}, &blockTx); err != nil {
 		return nil, err
 	}
 	if blockTx == nil || len(blockTx.Transaction.Signatures) == 0 {
+		return nil, ErrTransactionNotFound
+	}
+	if !s.inCheckoutWindow(blockTx.BlockTime) {
 		return nil, ErrTransactionNotFound
 	}
 	if blockTx.Transaction.Signatures[0] != strings.TrimSpace(hash) {
@@ -1624,7 +1656,7 @@ func (s *Service) solanaCanonicalBlockHash(ctx context.Context, chain blockchain
 			"commitment":                     "finalized",
 			"transactionDetails":             "signatures",
 			"rewards":                        false,
-			"maxSupportedTransactionVersion": 0,
+			"maxSupportedTransactionVersion": solanaMaxSupportedTransactionVersion,
 		},
 	}, &block); err != nil {
 		return "", fmt.Errorf("load canonical Solana slot %d: %w", slot, err)
@@ -1871,7 +1903,12 @@ func (s *Service) scanTronTransaction(ctx context.Context, chain blockchain.Chai
 	if err := json.Unmarshal(info, &infoObj); err != nil {
 		return nil, fmt.Errorf("decode TRON transaction info: %w", err)
 	}
-	if outbound == nil && infoObj.InternalTransactions == nil {
+	if !s.inCheckoutWindow(infoObj.BlockTimestamp / 1000) {
+		return nil, ErrTransactionNotFound
+	}
+	// A direct transfer or TRC20 receipt can be verified independently
+	// of the optional list of internal transfers.
+	if s.checkout == nil && outbound == nil && infoObj.InternalTransactions == nil {
 		return nil, fmt.Errorf("%w: TRON transaction info omitted internal_transactions completeness evidence", ErrIncompleteProviderResponse)
 	}
 	if strings.TrimSpace(txObj.TxID) == "" || !strings.EqualFold(strings.TrimSpace(txObj.TxID), strings.TrimSpace(hash)) {
@@ -2842,6 +2879,7 @@ type evmTx struct {
 }
 
 type evmBlock struct {
+	Timestamp    string   `json:"timestamp"`
 	Number       string   `json:"number"`
 	Hash         string   `json:"hash"`
 	ParentHash   string   `json:"parentHash"`
@@ -2898,6 +2936,7 @@ type btcTx struct {
 }
 
 type btcStatus struct {
+	BlockTime   int64  `json:"block_time"`
 	BlockHeight int64  `json:"block_height"`
 	BlockHash   string `json:"block_hash"`
 	Confirmed   bool   `json:"confirmed"`
@@ -2920,11 +2959,33 @@ type btcVout struct {
 	ScriptPubKeyType string `json:"scriptpubkey_type"`
 }
 
+// V1 retains the jsonParsed account keys and instructions. Its new
+// message.transactionConfig contains resource limits, not transfer amounts.
+const solanaMaxSupportedTransactionVersion = 1
+
+type solanaTransactionVersion int8
+
+func (v *solanaTransactionVersion) UnmarshalJSON(raw []byte) error {
+	switch string(raw) {
+	case `"legacy"`:
+		*v = -1
+	case "0":
+		*v = 0
+	case "1":
+		*v = 1
+	default:
+		return fmt.Errorf("%w: unsupported Solana transaction version", ErrIncompleteProviderResponse)
+	}
+	return nil
+}
+
 type solanaBlockTx struct {
-	Slot        int64             `json:"slot"`
-	Blockhash   string            `json:"blockhash"`
-	Meta        *solanaTxMeta     `json:"meta"`
-	Transaction solanaTransaction `json:"transaction"`
+	BlockTime   int64                    `json:"blockTime"`
+	Version     solanaTransactionVersion `json:"version"`
+	Slot        int64                    `json:"slot"`
+	Blockhash   string                   `json:"blockhash"`
+	Meta        *solanaTxMeta            `json:"meta"`
+	Transaction solanaTransaction        `json:"transaction"`
 }
 
 type solanaBlockIdentity struct {
@@ -3024,6 +3085,7 @@ type tronTx struct {
 }
 
 type tronInfo struct {
+	BlockTimestamp       int64                     `json:"blockTimeStamp"`
 	ID                   string                    `json:"id"`
 	BlockNumber          int64                     `json:"blockNumber"`
 	Result               string                    `json:"result"`

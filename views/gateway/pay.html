@@ -27,17 +27,25 @@
         {{end}}
         <div class="crypto-flex-between crypto-align-start crypto-payment-summary-bar">
           <div>
-            <p class="crypto-label">{{if .CheckoutState.Payable}}{{if .IsDonation}}{{.Locale.Text.sendChosen}}{{else}}{{.Locale.Text.sendExact}}{{end}}{{else}}{{.Locale.Text.paymentStatus}}{{end}}</p>
-            <div class="crypto-send-amount">{{if .CheckoutState.Payable}}{{if .IsDonation}}{{.Locale.Text.chosenAmount}} {{.Session.SelectedSymbol}}{{else}}<bdi dir="ltr">{{.AmountDisplay}}</bdi>{{end}}{{else}}{{.StatusTitle}}{{end}}</div>
+            {{if not .CheckoutState.Terminal}}
+            <div data-payable-action{{if not .CheckoutState.Payable}} hidden{{end}}>
+              <p class="crypto-label">{{if .IsDonation}}{{.Locale.Text.sendChosen}}{{else}}{{.Locale.Text.sendExact}}{{end}}</p>
+              <div class="crypto-send-amount">{{if .IsDonation}}{{.Locale.Text.chosenAmount}} {{.Session.SelectedSymbol}}{{else}}<bdi dir="ltr" data-amount-display>{{.AmountDisplay}}</bdi>{{end}}</div>
+            </div>
+            {{end}}
+            <div id="selectedMethod"{{if .CheckoutState.Payable}} hidden{{end}}>
+              <p class="crypto-label">{{.Locale.Text.paymentMethod}}</p>
+              <div class="crypto-send-amount"><bdi dir="ltr">{{.Session.SelectedSymbol}} · {{.ChainName}}</bdi></div>
+            </div>
             <p class="crypto-muted">{{.Locale.Text.order}} <bdi>{{.Session.OrderID}}</bdi>{{if not .IsDonation}} · <bdi dir="ltr">{{.Session.Amount}} {{.Session.Currency}}</bdi>{{end}}</p>
           </div>
           {{if .IsDonation}}
-          <div class="crypto-timer crypto-no-expiry">
+          <div class="crypto-timer crypto-no-expiry" data-payable-action{{if not .CheckoutState.Payable}} hidden{{end}}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M8 12c1.4-2 2.7-3 4-3s2.6 1 4 3c-1.4 2-2.7 3-4 3s-2.6-1-4-3z"></path></svg>
             <span>{{.Locale.Text.noExpiry}}</span>
           </div>
           {{else}}
-          <div class="crypto-timer" data-countdown-unix="{{.ExpiresAtUnix}}">
+          <div class="crypto-timer" data-countdown-unix="{{.ExpiresAtUnix}}" data-payable-action{{if not .CheckoutState.Payable}} hidden{{end}}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M12 6v6l4 2"></path></svg>
             <span>--:--</span>
           </div>
@@ -56,18 +64,18 @@
         </section>
 
         {{if and (not .CheckoutState.Terminal) (not .IsDonation)}}
-        <div class="crypto-progress-bar" data-payable-action><span data-progress-fill data-countdown-unix="{{.ExpiresAtUnix}}"></span></div>
+        <div class="crypto-progress-bar" data-payable-action{{if not .CheckoutState.Payable}} hidden{{end}}><span data-progress-fill data-countdown-unix="{{.ExpiresAtUnix}}"></span></div>
         {{end}}
 
       </div>
 
-      <div class="crypto-payment-pane">
+      <div class="crypto-payment-pane"{{if not .CheckoutState.Terminal}} data-payable-action{{if not .CheckoutState.Payable}} hidden{{end}}{{end}}>
         {{if not .CheckoutState.Terminal}}
-        <section class="crypto-payment-board" data-payable-action>
+        <section class="crypto-payment-board">
           <div class="crypto-payment-qr-pane">
             <section class="crypto-qr-wrap">
               <div class="crypto-qr-outer">
-                <img src="{{.QRCodeURL}}" width="272" height="272" alt="{{.Locale.Text.qr}}">
+                <img id="paymentQR" data-qr-url="{{.QRCodeURL}}"{{if .CheckoutState.Payable}} src="{{.QRCodeURL}}"{{end}} width="272" height="272" alt="{{.Locale.Text.qr}}">
                 {{if .SelectedAssetLogoURL}}
                   <span class="crypto-qr-logo"><img src="{{.SelectedAssetLogoURL}}" alt="{{.Session.SelectedSymbol}}"></span>
                 {{else}}
@@ -97,12 +105,12 @@
             <section class="crypto-copy-section">
               <div class="crypto-copy-header">
                 <p class="crypto-label">{{.Locale.Text.exactAmount}}</p>
-                <button class="crypto-copy-btn" type="button" data-copy-value="{{.AmountDisplay}}">
+                <button class="crypto-copy-btn" type="button" data-copy-target="amountDue">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
                   {{.Locale.Text.copy}}
                 </button>
               </div>
-              <code class="crypto-copy-value no-bg">{{.AmountDisplay}}</code>
+              <code class="crypto-copy-value no-bg" id="amountDue" data-amount-display>{{.AmountDisplay}}</code>
             </section>
             {{end}}
 
@@ -110,29 +118,31 @@
               <summary>{{.Locale.Text.uri}}</summary>
               <div class="crypto-copy-header">
                 <span></span>
-                <button class="crypto-copy-btn" type="button" data-copy-value="{{.PaymentURI}}">
+                <button class="crypto-copy-btn" type="button" data-copy-target="paymentURI">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
                   {{.Locale.Text.copy}}
                 </button>
               </div>
-              <code class="crypto-copy-value">{{.PaymentURI}}</code>
+              <code class="crypto-copy-value" id="paymentURI">{{.PaymentURI}}</code>
             </details>
           </div>
         </section>
 
-        <section class="crypto-warning" data-payable-action>
+        <section class="crypto-warning">
           <span>!</span>
           <p>{{range .Locale.Warning .Session.SelectedSymbol .ChainName}}{{if .Emphasis}}<strong dir="ltr">{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{end}}</p>
         </section>
 
-        <div class="crypto-actions" data-payable-action>
+        <div class="crypto-actions">
           <button class="crypto-primary-btn" type="button" data-copy-target="depositAddress">{{.Locale.Text.copyAddress}}</button>
+          {{if and .CheckoutState.Payable (not .AggregatePartial)}}
           <form method="post" action="{{.ChangeAssetURL}}">
             <button class="crypto-ghost-btn" type="submit">{{.Locale.Text.changeAsset}}</button>
           </form>
           <form method="post" action="{{.CancelURL}}" data-cancel-checkout>
             <button class="crypto-ghost-btn" type="submit">{{.Locale.Text.cancel}}</button>
           </form>
+          {{end}}
         </div>
         {{else}}
         <section class="crypto-summary-card">
@@ -168,7 +178,12 @@
     function setPaymentAvailability(isPayable, isTerminal) {
       isPayable = isPayable === true;
       isTerminal = isTerminal === true;
+      var qr = document.getElementById("paymentQR");
+      if (isPayable && !isTerminal && qr && !qr.hasAttribute("src")) {
+        qr.src = qr.dataset.qrUrl + "?v=" + Date.now();
+      }
       document.body.classList.toggle("checkout-terminal", isTerminal);
+      document.getElementById("selectedMethod").hidden = isPayable && !isTerminal;
       document.querySelectorAll("[data-payable-action]").forEach(function (action) {
         action.hidden = !isPayable || isTerminal;
       });
@@ -199,6 +214,23 @@
       var isPayable = data.payable === true;
       paymentFinished = isTerminal || data.paid === true;
       if (paymentFinished) window.clearTimeout(statusTimer);
+      if (data.status === "partial_paid" && isPayable && !isTerminal) {
+        // The socket contains state only. Never reveal the old full amount
+        // while waiting for the server's remaining amount and wallet URI.
+        if (!data.amount_display || !data.payment_uri) {
+          setPaymentAvailability(false, false);
+          return false;
+        }
+        var uri = document.getElementById("paymentURI");
+        if (uri.textContent !== data.payment_uri) {
+          document.getElementById("paymentQR").removeAttribute("src");
+          uri.textContent = data.payment_uri;
+        }
+        document.querySelectorAll("[data-amount-display]").forEach(function (node) {
+          node.textContent = data.amount_display;
+        });
+        document.querySelectorAll(".crypto-actions form").forEach(function (form) { form.remove(); });
+      }
       setPaymentAvailability(isPayable, isTerminal);
       if (data.paid) {
         setPaymentStatus(
@@ -269,18 +301,22 @@
       return false;
     }
 
-    (function connectPaymentSocket() {
-      if (paymentFinished || !("WebSocket" in window)) return;
+    var paymentSocket = null;
+    var pageClosed = false;
+    function connectPaymentSocket() {
+      if (pageClosed || paymentSocket || paymentFinished || !("WebSocket" in window)) return;
       var wsURL = (window.location.protocol === "https:" ? "wss://" : "ws://") + window.location.host + "/checkout/{{.Session.SessionToken}}/ws";
       var socket;
       try {
         socket = new WebSocket(wsURL);
+        paymentSocket = socket;
       } catch (error) {
         window.setTimeout(connectPaymentSocket, 3000);
         return;
       }
 
       socket.addEventListener("message", function (event) {
+        if (pageClosed || socket !== paymentSocket) return;
         try {
           var data = JSON.parse(event.data);
           // Discard polls started before this pushed state. Re-read once after
@@ -288,7 +324,7 @@
           ++statusVersion;
           if (handlePaymentPayload(data)) {
             socket.close();
-          } else if (data.event === "payment.connected") {
+          } else if (data.event === "payment.connected" || data.status === "partial_paid") {
             pollStatus();
           } else {
             scheduleStatusPoll();
@@ -297,28 +333,32 @@
       });
 
       socket.addEventListener("close", function () {
-        if (paymentFinished) return;
-        setPaymentStatus(
-          "offline",
-          "{{.Locale.Text.reconnecting}}",
-          "{{.Locale.Text.checking}}",
-          false
-        );
+        if (socket !== paymentSocket) return;
+        paymentSocket = null;
+        if (pageClosed || paymentFinished) return;
+        if (document.getElementById("statusLabel").dataset.checkoutStatus !== "confirming") {
+          setPaymentStatus(
+            "offline",
+            "{{.Locale.Text.reconnecting}}",
+            "{{.Locale.Text.checking}}",
+            false
+          );
+        }
         window.setTimeout(connectPaymentSocket, 3000);
       });
-    })();
-
+    }
     function scheduleStatusPoll() {
       window.clearTimeout(statusTimer);
-      if (!paymentFinished) statusTimer = window.setTimeout(pollStatus, 5000);
+      if (!pageClosed && !paymentFinished) statusTimer = window.setTimeout(pollStatus, 5000);
     }
 
     async function pollStatus() {
-      if (paymentFinished) return;
+      if (pageClosed || paymentFinished) return;
       window.clearTimeout(statusTimer);
       var version = ++statusVersion;
       try {
-        var response = await fetch("/checkout/{{.Session.SessionToken}}/status.json", { cache: "no-store" });
+        var headers = paymentSocket && paymentSocket.readyState === WebSocket.OPEN ? {} : { "X-Checkout-Watch": "1" };
+        var response = await fetch("/checkout/{{.Session.SessionToken}}/status.json", { cache: "no-store", headers: headers });
         var data = await response.json();
         if (version === statusVersion) handlePaymentPayload(data);
       } catch (e) {}
@@ -328,11 +368,32 @@
     document.addEventListener("visibilitychange", function () {
       if (!document.hidden) pollStatus();
     });
-    window.addEventListener("online", pollStatus);
-    window.addEventListener("pageshow", function (event) {
-      if (event.persisted) pollStatus();
+    document.addEventListener("checkout:deadline", function () {
+      if (paymentFinished || pageClosed) return;
+      setPaymentAvailability(false, false);
+      pollStatus();
     });
-    pollStatus();
+    window.addEventListener("online", pollStatus);
+    window.addEventListener("pagehide", function () {
+      pageClosed = true;
+      ++statusVersion;
+      window.clearTimeout(statusTimer);
+      if (paymentSocket) paymentSocket.close();
+      paymentSocket = null;
+    });
+    function startPaymentUpdates() {
+      connectPaymentSocket();
+      // A connected socket immediately delivers a snapshot. Give the handshake
+      // one poll interval before asking the HTTP fallback to check the wallet.
+      if (paymentSocket) scheduleStatusPoll();
+      else pollStatus();
+    }
+    window.addEventListener("pageshow", function (event) {
+      if (!event.persisted) return;
+      pageClosed = false;
+      startPaymentUpdates();
+    });
+    startPaymentUpdates();
   </script>
 </body>
 </html>

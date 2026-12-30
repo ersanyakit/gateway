@@ -4,7 +4,7 @@ Dil: [English](README.md) | **Türkçe**
 
 Gateway, Go ile geliştirilmiş bir **B2B crypto payment gateway**, **kripto ödeme geçidi** ve **wallet-provider altyapısıdır**. Merchant'ların kripto para ile ödeme almasını, geliştiricilerin kullanıcı bazlı çok zincirli cüzdan adresleri üretmesini ve wallet/exchange tarzı ürünlerin deposit, payment, payout, refund, sweep, webhook, ledger ve reconciliation akışlarını tek para çekirdeği üzerinden yönetmesini sağlar.
 
-Proje sadece bir checkout sayfası değildir. Hosted checkout, static deposit address, merchant API, HMAC-signed webhooks, blockchain listeners, ledger-backed balances, finality gates, sweep operations, refund/payout workflows, provider health ve production readiness kontrollerini aynı Go uygulaması içinde birleştirir. Uygulama Go Fiber v3, GORM, PostgreSQL, Trust Wallet Core, Tailwind CSS ve server-rendered merchant/admin/checkout ekranları üzerine kuruludur.
+Gateway, hosted checkout, static deposit address, merchant API, HMAC-signed webhooks, ödeme adresi takibi, ledger-backed balances, finality gates, sweep operations, refund/payout workflows, provider health ve production readiness kontrollerini aynı Go uygulaması içinde birleştirir. Uygulama Go Fiber v3, GORM, PostgreSQL, Trust Wallet Core, Tailwind CSS ve server-rendered merchant/admin/checkout ekranları üzerine kuruludur.
 
 Kapsadığı ana arama niyetleri: `crypto payment gateway`, `multi-chain payment gateway`, `cryptocurrency payment processor`, `wallet provider API`, `merchant crypto checkout`, `static deposit address`, `blockchain payment gateway`, `HMAC webhook payment API`, `Go payment gateway`, `PostgreSQL ledger reconciliation`.
 
@@ -21,7 +21,7 @@ Eski `/merchant.create` işlemi parolaları küçük harfe dönüştürüyordu. 
 Gateway, merchant ve wallet ekiplerinin kripto para ödeme altyapısını sıfırdan kurmak zorunda kalmadan kontrollü şekilde canlıya çıkabilmesi için tasarlanmıştır:
 
 - Merchant'lar için hosted checkout, invoice/payment link, static deposit address ve `/api/v1` merchant API sağlar.
-- Bitcoin, Ethereum, TRON, Solana, Avalanche, BNB Chain, Base, Arbitrum, Unichain ve Chiliz ağlarında adres üretimi, adres doğrulama, transfer/sweep hazırlığı ve listener altyapısını bir araya getirir.
+- Bitcoin, Ethereum, TRON, Solana, Avalanche, BNB Chain, Base, Arbitrum, Unichain ve Chiliz ağlarında adres üretimi, adres doğrulama, transfer/sweep hazırlığı ve ödeme adresi takibini bir araya getirir.
 - API key, API secret, HMAC imza, timestamp kontrolü, permission scope, IP allowlist ve idempotency ile entegrasyon sözleşmesini güçlendirir.
 - On-chain transaction event'lerini durable chain fact, deposit processing, finality gate, ledger posting, payment matching ve money event outbox akışına bağlar.
 - Merchant sistemlerine imzalı webhook event'leri gönderir; başarısız delivery kayıtlarını retry/replay ve operator diagnostics yüzeyleriyle yönetir.
@@ -32,8 +32,8 @@ Gateway, merchant ve wallet ekiplerinin kripto para ödeme altyapısını sıfı
 
 | Problem | Gateway'in Çözümü | Sonuç |
 | --- | --- | --- |
-| Merchant kripto ödeme almak istiyor ama her chain için ayrı checkout, wallet, listener ve webhook yazmak istemiyor. | Hosted checkout, payment session, static deposit address, merchant API ve multi-chain asset registry tek üründe birleşir. | Merchant entegrasyonu daha hızlı ve daha az hataya açık olur. |
-| Kullanıcı bazlı deposit adreslerini manuel üretmek ve izlemek operasyonel risk yaratıyor. | Trust Wallet Core tabanlı HD wallet/address üretimi, address lookup, blockchain listener ve deposit lifecycle servisleri kullanılır. | Kullanıcı/adres eşleşmesi ve ödeme takibi sistematik hale gelir. |
+| Merchant kripto ödeme almak istiyor ama her chain için ayrı checkout, cüzdan, işlem doğrulama ve webhook yazmak istemiyor. | Hosted checkout, payment session, static deposit address, merchant API ve multi-chain asset registry tek üründe birleşir. | Merchant entegrasyonu daha hızlı ve daha az hataya açık olur. |
+| Her kullanıcıya ait yatırma adresini elle üretmek ve izlemek hata riski taşır. | Trust Wallet Core cüzdan adreslerini türetir. Üye işyeri, bildiği işlem kimliğini doğrulama için iletebilir. | Gateway, para yatırma kaydından önce cüzdanın kime ait olduğunu denetler. |
 | On-chain ödeme geldi mi, kaç confirmation aldı, eksik/fazla ödendi mi soruları belirsiz kalıyor. | Payment session, expected amount, asset/chain eşleşmesi, finality worker ve payment status event'leri kullanılır. | Payment status merchant, admin ve webhook tarafında izlenebilir olur. |
 | Network retry'ları aynı order için birden fazla payment yaratabiliyor. | `Idempotency-Key` desteği request payload fingerprint'i ile birlikte çalışır. | Client retry güvenli hale gelir; duplicate invoice riski azalır. |
 | Webhook callback'leri düşerse merchant sistemi para olaylarını kaçırabiliyor. | Durable webhook delivery kayıtları, HMAC signature, retry, replay ve diagnostics yüzeyleri bulunur. | Merchant callback akışı denetlenebilir ve tekrar oynatılabilir olur. |
@@ -57,7 +57,7 @@ Gateway, merchant ve wallet ekiplerinin kripto para ödeme altyapısını sıfı
 - Admin paneli: merchant, withdrawal, refund, sweep, webhook replay, recovery ve admin kullanıcı yönetimi
 - `/api/v1` merchant API: API key, Bearer token, HMAC request signing, permission scopes ve IP allowlist
 - Idempotent payment creation ve duplicate request koruması
-- Blockchain listener worker'ları: Bitcoin, EVM family, Solana ve TRON event ingestion
+- Ödeme sayfası açıkken Bitcoin, EVM, Solana ve TRON ağlarında seçili adresin takibi
 - Durable chain fact, deposit fact processing, transaction finality ve payment matching
 - Webhook delivery, retry, replay, diagnostics ve imzalı callback event'leri
 - Exact EVM/Solana şemalarıyla statik HTTP kaynakları ve dinamik hosted checkout ödemeleri için opt-in x402 v2 seller middleware'i
@@ -98,11 +98,29 @@ Desteklenen ağlar:
 3. Merchant `/api/v1/payment/create`, hosted checkout veya panel üzerinden invoice/payment session oluşturur.
 4. Kullanıcı checkout ekranında desteklenen ağ ve varlığı seçer.
 5. Gateway ödeme oturumu için deposit address, expected amount, QR code ve realtime status kanalı üretir.
-6. Blockchain listener worker'ları ilgili ağları izler ve on-chain event'leri durable chain fact olarak kaydeder.
-7. Deposit fact worker address ownership, chain, asset, amount ve finality bilgilerini eşleştirir.
+6. Ödeme sayfası açık kaldığı sürece Gateway yalnızca seçilen adrese ve varlığa gelen transferleri sorgular.
+7. Gateway işlemi, alıcıyı, varlığı, tutarı, cüzdanın kime ait olduğunu ve gerekli onay sayısını ağ üzerinden doğrular.
 8. Payment session beklenen tutar ve asset ile eşleştiğinde payment status güncellenir; underpaid, overpaid, partial paid veya succeeded event'leri üretilebilir.
 9. Ledger entry, deposit lifecycle, sweep/refund/payout job ve money event outbox akışları idempotent şekilde ilerler.
 10. Webhook notifier merchant callback adresine imzalı event gönderir; başarısız denemeler retry/replay kuyruğunda yönetilir.
+
+### Ödemeler ne zaman takip edilir?
+
+Onaylar tamamlanana kadar ödeme sayfasını açık tutun. Aynı sunucuda aynı ödeme ve varlık için açılan sekmeler tek bir adres izleyicisini paylaşır. Son sekme kapanınca izleme durur. Ödeme hâlâ açıksa sayfayı yeniden açtığınızda son hareketler tekrar kontrol edilir. İptal ve kesin sonuç takibi bitirir. Varlık değiştiğinde yeni ödeme ekranı açılınca yeni adres ve varlık izlenir.
+
+Parçalı ödemeye izin verildiğinde, onayı tamamlanan her transferden sonra form kalan tutarı gösterir. Tutarı destekleyen QR kodları da güncellenir. Ödeme süresi dolunca yeni transfer kabul edilmez. Süre dolmadan en az bir ağ onayı alan ve açık ödeme ekranında doğrulanan işlemlerin kalan onayları 24 saate kadar kontrol edilebilir. Ekranı kapatırsanız kontrol durur, yeniden açarsanız devam eder. Henüz bloka girmemiş işlemler bu ek süreden yararlanamaz.
+
+Gateway ödeme takibi için tüm zinciri taramaz, blok arşivi tutmaz ve taramanın kaldığı yeri kaydetmez. Sağlayıcı, sorgulanan açık cüzdan adresini görür. Her kontrolde en fazla 10 farklı işlem kimliği incelenir. Sağlayıcı gecikmesi, sorgu sınırları veya sınırlı işlem geçmişi nedeniyle eski bir ödeme gözden kaçabilir. Otomatik takip doğrudan gönderilen ağ parasını ve desteklenen token transferlerini kapsar. Akıllı sözleşme içinden gönderilen ağ parası ve bağımsız statik cüzdanlar otomatik izlenmez.
+
+Görünmeyen bir ödeme veya statik cüzdana gelen bir transfer için işlem kimliğini panelde yeniden sorgulayın. API kullanıyorsanız `transaction:rescan` yetkisiyle imzalı `POST /api/v1/transaction/rescan` isteği gönderin. Bu işlem yalnızca verilen transferi inceler ve ilgili bloğun doğrulama bilgisini kaydedebilir. Siparişi teslim etmeden önce ödeme sonucunu kontrol edin. [Sağlayıcılar, sorgu sınırları ve kurtarma](docs/chain-fact-boundary.md)
+
+### Ödeme sayfasını açan ziyaretçinin IP adresi ve ülkesi
+
+Ödeme bağlantısında ve ödeme formunda, oturum açıkken tespit edilen ilk ziyaretçi IP’si kaydedilir. API ile ödeme oluştururken mağaza sunucusunun IP’si kaydedilmez. İptal edilen ödemelerde de mağaza ve yönetici panellerinde adres görünür. Ülke ağ adresinden tahmin edilir. Yerel adresler için ülke gösterilmez. IP kaydı olmayan kapanmış ödemeler boş kalır.
+
+Gateway varsayılan olarak doğrudan bağlantının adresini kullanır. Ters proxy kullanıyorsanız `CHECKOUT_TRUSTED_PROXY_CIDRS` değerine yalnızca yönettiğiniz proxy adreslerini CIDR biçiminde, virgülle ayırarak yazın. Her proxy kendisine bağlanan adresi `X-Forwarded-For` sonuna eklemeli veya bu başlığı silip `X-Real-IP` değerini yeniden yazmalıdır. Gateway adres listesini sağdan sola okur ve güvenilen proxy’ler dışındaki ilk adresi kullanır.
+
+Ülke sorgusu yerel olarak [iploc](https://github.com/phuslu/iploc) ile yapılır. Verileri yenilemek için modülü güncelleyip uygulamayı yeniden derleyin. Ürün, [IP2Location](https://www.ip2location.com/) tarafından [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) ile sunulan [IP2Location LITE verilerini](https://lite.ip2location.com/database/ip-country) içerir.
 
 ## Product Readiness
 
@@ -154,7 +172,7 @@ Geliştirici odaklı katkı ve genişletme notları [Geliştirici Rehberi](docs/
 - Node.js ve npm (Tailwind CSS çıktısını üretmek için)
 - Git submodule desteği ve Trust Wallet Core kaynak kodu
 - Trust Wallet Core native library build'i (CGo, clang/cmake ve `scripts/build_wallet_core.sh`)
-- Chain listener'ların sağlıklı çalışması için ilgili ağlara RPC erişimi
+- Her ağ için RPC ve adres sorgu servisine erişim
 
 ## Kurulum
 
@@ -233,7 +251,7 @@ ALLOW_AUTOMIGRATE_IN_PRODUCTION=false
 SIGNER_MODE=software
 ALLOW_SOFTWARE_SIGNER_IN_PRODUCTION=false
 METRICS_BEARER_TOKEN=
-PROVIDER_HEALTH_INTERVAL=1m
+# PROVIDER_HEALTH_INTERVAL=1m
 PROVIDER_HEALTH_TIMEOUT=8s
 PROVIDER_HEALTH_STALE_LAG_BLOCKS=3
 PROVIDER_FAILOVER_STRATEGY=prefer_healthy
@@ -319,14 +337,14 @@ Zorunlu veya kritik değişkenler:
 | `ALLOW_PRIVATE_WEBHOOK_URLS` | Lokal geliştirmede `localhost`, `127.0.0.1` veya özel ağ IP'lerine webhook göndermeye izin verir. `APP_ENV=production` iken dikkate alınmaz. |
 | `ALLOW_AUTOMIGRATE_IN_PRODUCTION` | Varsayılan `false`. `APP_ENV=production` iken startup `AutoMigrate` çalışmaz; schema harici/versioned migration süreciyle yönetilmelidir. Sadece kontrollü bakım penceresinde geçici `true` yapılmalıdır. |
 | `GATEWAY_DB_MIGRATION_VERSION` | Production readiness için uygulanmış son versioned GORM migration artifact id'si. `APP_ENV=production` altında `services/dbmigrations.LatestID()` ile eşleşmelidir. |
-| `ADDRESS_INDEX_PRELOAD_LIMIT` | Chain listener'ların ihtiyaç duyduğu eksiksiz ve otoritatif cüzdan-adres index'ini yüklemek için unset bırakın (varsayılan `-1`). `0` dahil herhangi bir sonlu limit index'i non-authoritative tutar; listener'lar event başına DB sorgusu yapmak veya hatalı ownership eşleşmesi riski almak yerine fail-closed kalır. |
+| `ADDRESS_INDEX_PRELOAD_LIMIT` | Kayıtlı tüm cüzdan adreslerini belleğe yüklemek için boş bırakın (varsayılan `-1`). Eksik adres dizini uygulamanın başlamasını engeller. Bu işlem zincirdeki tüm adresleri sorgulamaz. |
 | `SIGNER_MODE` | `software`, `kms`, `hsm`, `mpc`, `vault` veya external custody modu. `software` sadece development içindir; production signing ve watch-only address derivation aktif external custody adapter olmadan hard-fail eder. |
 | `ALLOW_SOFTWARE_SIGNER_IN_PRODUCTION` | Legacy risk marker. `true` olsa bile `APP_ENV=production` altında software signing'e izin vermez ve production readiness'ı geçirmez. |
 | `METRICS_BEARER_TOKEN` | `/metrics` Prometheus endpoint'i için bearer token. `APP_ENV=production` iken zorunludur; boş bırakılırsa endpoint 503 döner. |
-| `PROVIDER_HEALTH_INTERVAL` | Provider health worker periyodu. Varsayılan `1m`. |
+| `PROVIDER_HEALTH_INTERVAL` | Üretimde sağlayıcılar normalde dakikada bir kontrol edilir. Geliştirmede düzenli kontrolleri açmak için bir aralık, `PROVIDER_HEALTH_REQUIRE_HASH=1` veya `PROVIDER_FAILOVER_STRATEGY=fail_closed` ayarlayın. Rezerv kontrolleri ve çekim doğrulaması bağımsız çalışır. |
 | `PROVIDER_HEALTH_TIMEOUT` | Tek provider probe timeout değeri. Varsayılan `8s`. |
 | `PROVIDER_HEALTH_STALE_LAG_BLOCKS` | Aynı chain içindeki referans head'e göre stale/degraded sayılacak blok/slot farkı. Varsayılan `3`. |
-| `PROVIDER_FAILOVER_STRATEGY` | `observe` varsayılanı sadece raporlar. `prefer_healthy` sağlıklı provider'ları `RPCs()` sıralamasında öne alır. `fail_closed` ileride production degraded-mode politikaları için explicit strateji değeridir. |
+| `PROVIDER_FAILOVER_STRATEGY` | `observe` yalnızca raporlar. `prefer_healthy` sağlıklı sağlayıcıları `RPCs()` sıralamasında öne alır. `fail_closed` seçimi geliştirme ortamında da periyodik sağlık kontrollerini açar. |
 | `PROVIDER_HEALTH_REQUIRE_HASH` | `true` ise hash kanıtı olmayan provider snapshot'ları degraded işaretlenir. Bazı chain ailelerinde hash kanıtı bu hikayede unavailable kalabilir. |
 | `PORTAL_JWT_SECRET` | Merchant/admin portal mutasyon JWT imzalama secret'ı. Production'da stabil olmalıdır. Yoksa `DEALER_SESSION_SECRET`, `SESSION_SECRET` veya `MASTER_KEY` fallback kullanılır. |
 | `DEALER_SESSION_SECRET` / `SESSION_SECRET` | Merchant/admin session imzalama fallback secret'ları. Production'da rastgele runtime secret'a düşülmemelidir. |
@@ -362,7 +380,7 @@ Opsiyonel servis değişkenleri:
 | `WEBHOOK_RETRY_BACKOFF_MAX` | Webhook retry exponential backoff üst sınırı. |
 | `WEBHOOK_DELIVERY_CLAIM_TIMEOUT` | Claimed webhook delivery kilit timeout'u. |
 | `TRANSACTION_FINALITY_INTERVAL` | Pending transaction finality worker aralığı. Varsayılan: `20s`. |
-| `DEPOSIT_FACT_INTERVAL` | Deposit fact processing worker aralığı. Varsayılan: `10s`. |
+| `DEPOSIT_FACT_INTERVAL` | Kayıtlı yatırma işlemlerinin işlenme aralığıdır. Varsayılan `10s`. Açık ödeme ekranındaki adres takibi ayrı çalışır. |
 | `SWEEP_JOB_INTERVAL` | Sweep worker aralığı. Varsayılan: `15s`. |
 | `SWEEP_JOB_LOCK_TIMEOUT` | Sweep job lock timeout'u. Minimum execution timeout altında verilirse güvenli minimuma çekilir. |
 | `SWEEP_PREFUND_RETRY_AFTER` | Sweep prefund başarısızlığı sonrası retry bekleme süresi. Varsayılan: `10m`. |
@@ -374,10 +392,8 @@ Opsiyonel servis değişkenleri:
 | `FINALITY_CONFIRMATIONS_DEFAULT` | Genel confirmation fallback değeri. |
 | `CHAIN_<id>_CONFIRMATIONS` | Chain ID bazlı confirmation override. |
 | `<CHAIN_NAME>_CONFIRMATIONS` | Chain slug bazlı confirmation override. Örnek: `ETHEREUM_CONFIRMATIONS`. |
-| `CHAIN_<id>_START_BLOCK` | Listener başlangıç block/slot override'u. |
-| `<CHAIN_NAME>_START_BLOCK` | Chain slug bazlı listener başlangıç override'u. Örnek: `ETHEREUM_START_BLOCK`. |
-| `START_BLOCK_<CHAIN_NAME>` | Alternatif listener başlangıç override'u. |
-| `CHAIN_START_BLOCK_DEFAULT` | Tüm chain'ler için default başlangıç block/slot değeri. |
+| `CHAIN_<id>_WATCH_INDEX_URL` | Bitcoin için Esplora API adresi, TRON için TronGrid kök adresi, Chiliz için Blockscout API adresi, diğer EVM ağları için SQD veri kümesi adresi. Solana normal RPC bağlantısını kullanır. |
+| `CHAIN_<id>_WATCH_RPC_URL` | ERC-20 aramasını tek bir `eth_getLogs` sağlayıcısıyla sınırlar. Yalnız özel indeks tanımlanırsa EVM ağında hem token hem ağ parası o indekste aranır. İşlem doğrulaması normal ağ sağlayıcılarını kullanır. |
 | `COINGECKO_BASE_URL` | CoinGecko API adresi. Varsayılan: `https://api.coingecko.com/api/v3`. |
 | `COINGECKO_CACHE_TTL` | Fiyat cache süresi. |
 | `COINGECKO_RATE_LIMIT_COOLDOWN` | CoinGecko rate limit sonrası bekleme süresi. |
@@ -401,16 +417,14 @@ RPC değişkenleri:
 | `<CHAIN_NAME>_RPC_URLS` | Virgülle ayrılmış RPC listesi. Örnek: `ETHEREUM_RPC_URLS`. |
 | `CHAIN_<id>_RPC_URLS` | Chain ID bazlı RPC listesi. Örnek: `CHAIN_1_RPC_URLS`. |
 | `BSC_RPC_URLS`, `BINANCE_RPC_URLS` | BNB Chain alias RPC değişkenleri. |
-| `BITCOIN_RPC_URLS` / `CHAIN_0_RPC_URLS` | Bitcoin endpoint listesi. Listener bu chain RPC URL'lerinden UniSat Open API, Bitcoin Core JSON-RPC ve Esplora uyumlu API tiplerini otomatik ayırır. |
+| `BITCOIN_RPC_URLS` / `CHAIN_0_RPC_URLS` | Bitcoin sağlayıcıları. Adres ve işlem sorguları için Esplora uyumlu bir API ekleyin. |
 | `TRON_JSONRPC_URLS` | TRON JSON-RPC endpoint listesi. |
 | `TRON_HTTP_ENDPOINT` / `TRON_HTTP_ENDPOINTS` | TRON HTTP API endpoint ayarları. |
-| `TRON_GRPC_ENDPOINT` / `TRON_GRPC_ENDPOINTS` | TRON listener gRPC endpoint ayarları. |
+| `TRON_GRPC_ENDPOINT` / `TRON_GRPC_ENDPOINTS` | Sağlayıcı sağlık kontrollerinde kullanılan TRON gRPC adresleri. |
 | `TRON_TESTNET_JSONRPC_URLS` | TRON Nile testnet JSON-RPC endpoint listesi. Shasta veya başka bir TRON testnet için override edilebilir. |
 | `TRON_TESTNET_HTTP_ENDPOINT` / `TRON_TESTNET_HTTP_ENDPOINTS` | TRON Nile testnet HTTP API endpoint ayarları. Shasta veya başka bir TRON testnet için override edilebilir. |
-| `TRON_TESTNET_GRPC_ENDPOINT` / `TRON_TESTNET_GRPC_ENDPOINTS` | TRON Nile testnet listener gRPC endpoint ayarları. Shasta veya başka bir TRON testnet için override edilebilir. |
+| `TRON_TESTNET_GRPC_ENDPOINT` / `TRON_TESTNET_GRPC_ENDPOINTS` | Sağlayıcı sağlık kontrollerinde kullanılan TRON test ağı gRPC adresleri. |
 | `TRON_PRO_API_KEY` | TRON API erişimi için opsiyonel anahtar. |
-| `REQUIRE_EVM_TRACE` | `true` ise EVM listener trace bağımlılığını zorunlu kılar. |
-| `DEBUG_EVM_TRACE` | `true` ise EVM trace debug loglarını açar. |
 
 Gas, fee, sweep ve prefund ayarları:
 
@@ -502,7 +516,7 @@ Network, payment link üzerindeki ayrı bir ayar değildir; checkout formunda se
 
 `X402_ROUTES`, gateway tarafından gerçekten kayıt edilmiş genel route'ları göstermelidir. Birden fazla genel route virgül, noktalı virgül veya satır sonuyla ayrılabilir. Payment-link checkout route'u otomatik mount edilir ve linkteki x402 ayarıyla kontrol edilir. Genel çoklu-network kaynaklarda `X402_NETWORKS` CAIP-2 formatında yazılmalı; alıcılar farklıysa `X402_PAY_TO_SOLANA_<genesis-hash>` gibi network özel adres kullanılmalıdır.
 
-Middleware varsayılan olarak startup sırasında facilitator'ın desteklediği scheme listesini senkronize eder; facilitator'ın sağladığı Solana fee-payer metadata'sı için bu gereklidir. Startup'ın facilitator'a bağlanmaması gerekiyorsa ve kullanılan network'ler bu metadata'ya ihtiyaç duymuyorsa `X402_SYNC_FACILITATOR_ON_START=false` yapılabilir. Request-time verify ve settlement yine ayarlı facilitator üzerinden yürür. x402 açıkken konfigürasyon geçersizse middleware eklenmez ve hata loglanır. Genel x402 settlement'ları doğrudan resource-server settlement'ıdır; checkout modundaki transferler session'ın üretilmiş deposit adresine gider ve mevcut chain listener/reconciliation akışı tarafından ilgili `PaymentSession` ile eşleştirilir.
+Middleware varsayılan olarak startup sırasında facilitator'ın desteklediği scheme listesini senkronize eder; facilitator'ın sağladığı Solana fee-payer metadata'sı için bu gereklidir. Startup'ın facilitator'a bağlanmaması gerekiyorsa ve kullanılan network'ler bu metadata'ya ihtiyaç duymuyorsa `X402_SYNC_FACILITATOR_ON_START=false` yapılabilir. Request-time verify ve settlement yine ayarlı facilitator üzerinden yürür. x402 açıkken konfigürasyon geçersizse middleware eklenmez ve hata loglanır. Genel x402 ödemeleri doğrudan kaynak sunucusuna gider. Ödeme formundaki transferler oturumun yatırma adresine gönderilir. Ödeme sayfası açılmadıysa işlem kimliğini panelden veya API üzerinden doğrulayın.
 
 Legacy/internal command endpoint örnekleri:
 
@@ -702,11 +716,11 @@ Uygulama başlarken şu arka plan süreçlerini başlatır:
 - Deposit fact processing worker
 - Pending transaction finality worker
 - Ledger/reserve reconciliation worker
-- Bitcoin, Ethereum/EVM, Solana ve TRON listener worker'ları
+- Her ağ için ödeme sayfası açılana kadar bekleyen bir adres izleyicisi
 
-Listener'lar aday transaction event'lerini dispatcher üzerinden publish eder. Durable `chain_facts` yazimindan once subscriber; asset'in kayitli oldugunu ve transferin confirmed, pozitif, eksiksiz platform wallet index'indeki bir `To` adresine geldigini dogrular; ayni merchant'in custody adresleri arasindaki hareketleri ve eksik token kimliklerini atlar. Bitcoin'de tum input adresleri kontrol edilir; Solana SPL token-account adresleri strict transaction metadata uzerinden ana sahip adresine eslenir. Eksiksiz address index hazir degilse chain listener'lar fail-closed kalir. Deposit worker eski fact'ler transaction veya ledger state'ine ulasmadan once asset ve internal-transfer kontrollerini tekrarlar. Listener path'i payment'i paid yapmaz, ledger entry yazmaz, webhook enqueue etmez ve sweep job yaratmaz. Finality gate tamamlaninca deposit fact worker transaction/deposit lifecycle'ini, ledger posting, payment matching ve money event outbox akisini idempotent sekilde ilerletir.
+Ödeme sayfasının WebSocket bağlantısı açıkken servis seçili adresi normalde beş saniyede bir kontrol eder. Sağlayıcı hatalarında sorgu aralığı uzar. Bağlantı koparsa sayfa durum isteğiyle tek seferlik kontrol başlatabilir. Gerekli onaylara ulaşan transfer doğrulandıktan sonra yatırma ve ödeme kayıtları birlikte işlenir. Panel ve ödeme sayfası güncellemeleri veritabanı işlemi tamamlanınca gönderilir. Kayıtlı işlemlerin işlenmesi, çekim doğrulaması, mutabakat ve sağlayıcı sağlığı ayrı çalışır.
 
-Canlı ortamda gateway ve wallet provider hazırlığını doğrulamak için `GET /api/v1/common/readiness` kullanılmalıdır. Endpoint DB erişimini, production migration politikasını ve `GATEWAY_DB_MIGRATION_VERSION` kanıtını, signer üretim kapısını, backlog/drift durumunu, tüm chain kayıtlarını, listener worker kayıtlarını, Trust Wallet Core HD wallet türetmesini ve son provider health snapshot'larını kontrol eder; eksik veya bozuk bağımlılık varsa `503` döner. Provider health worker raw RPC URL'leri saklamaz veya readiness/metric çıktısına yazmaz.
+Canlı ortamda gateway ve wallet provider hazırlığını doğrulamak için `GET /api/v1/common/readiness` kullanılmalıdır. Endpoint DB erişimini, production migration politikasını ve `GATEWAY_DB_MIGRATION_VERSION` kanıtını, signer üretim kapısını, backlog/drift durumunu, tüm chain kayıtlarını, kayıtlı ağ işçilerini, Trust Wallet Core HD wallet türetmesini ve son provider health snapshot'larını kontrol eder; eksik veya bozuk bağımlılık varsa `503` döner. Provider health worker raw RPC URL'leri saklamaz veya readiness/metric çıktısına yazmaz. Bir işçinin çalışıyor olması, adres sağlayıcısının son işlemleri dizine eklediğini garanti etmez.
 
 Prometheus uyumlu operasyon metrikleri için `GET /metrics` kullanılabilir. Endpoint money event outbox backlog, webhook delivery backlog, sweep job backlog, withdrawal/refund backlog, reconciliation drift, chain worker count, chain state block/slot, provider health/lag/latency/failover, wallet address lookup row count, migration/signer readiness ve external signer adapter readiness gauge'larını döndürür. `APP_ENV=production` altında `Authorization: Bearer <METRICS_BEARER_TOKEN>` zorunludur. Runbook: `docs/money-path-observability-runbook.md`.
 
@@ -773,7 +787,7 @@ Yeni chain eklemek için:
 1. `blockchain/chains/` altında chain implementasyonunu ekleyin veya mevcut EVM-compatible yapıyı kullanın.
 2. Chain ID ve slug bilgisini `constants/chains.go` dosyasına ekleyin.
 3. Chain'i `application/configuration/chains.go` içindeki factory'ye register edin.
-4. Gerekirse listener worker seçimini `main.go` içinde doğrulayın.
+4. `services/txrescan` içinde yalnız seçilen alıcıya yönelik sınırlı sorgu ekleyin. İşlem doğrulaması, onay sayısı ve iptal akışını test edin.
 5. İlgili coin görselini `static/chains/` altına ekleyin.
 
 Yeni token eklemek için:

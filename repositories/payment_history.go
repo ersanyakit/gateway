@@ -60,7 +60,7 @@ func (f PaymentHistoryFilter) apply(db *gorm.DB) *gorm.DB {
 func effectivePaymentStatus(now time.Time) clause.Expression {
 	donation := eq("link_type", models.PaymentLinkTypeDonation)
 	selected := clause.And(ne("selected_chain_id", nil), nonBlank("selected_symbol"), nonBlank("deposit_address"))
-	expired := clause.And(expirablePayment(), ne("link_type", models.PaymentLinkTypeDonation), lt("expires_at", now))
+	expired := clause.And(expirablePayment(), noCheckoutHold(now), ne("link_type", models.PaymentLinkTypeDonation), lt("expires_at", now))
 	return chooseValue(clause.And(donation, eq("status", models.PaymentStatusExpired)),
 		chooseValue(selected, models.PaymentStatusAwaitingPayment, models.PaymentStatusPending),
 		chooseValue(expired, models.PaymentStatusExpired, column("status")))

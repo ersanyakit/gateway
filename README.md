@@ -4,7 +4,7 @@ Language: **English** | [Türkçe](README.tr.md)
 
 Gateway is a Go-based **B2B crypto payment gateway**, **multi-chain cryptocurrency payment processor**, and **wallet-provider infrastructure platform**. It helps merchants accept crypto payments, lets developers generate user-level multi-chain wallet addresses, and gives wallet or exchange-style products a shared money core for deposits, payments, payouts, refunds, sweeps, webhooks, ledgers, and reconciliation.
 
-This project is not just a hosted checkout page. It combines hosted checkout, static deposit addresses, a merchant API, HMAC-signed webhooks, blockchain listeners, ledger-backed balances, finality gates, sweep operations, refund and payout workflows, provider health checks, and production readiness controls in one Go application. The stack is built with Go Fiber v3, GORM, PostgreSQL, Trust Wallet Core, Tailwind CSS, and server-rendered merchant, admin, invoice, and checkout views.
+Gateway combines hosted checkout, static deposit addresses, a merchant API, HMAC-signed webhooks, checkout address monitoring, ledger-backed balances, finality gates, sweep operations, refund and payout workflows, provider health checks, and production readiness controls in one Go application. The stack is built with Go Fiber v3, GORM, PostgreSQL, Trust Wallet Core, Tailwind CSS, and server-rendered merchant, admin, invoice, and checkout views.
 
 Primary search intent covered by this README: `crypto payment gateway`, `multi-chain payment gateway`, `cryptocurrency payment processor`, `wallet provider API`, `merchant crypto checkout`, `static deposit address`, `blockchain payment gateway`, `HMAC webhook payment API`, `Go payment gateway`, `PostgreSQL ledger reconciliation`.
 
@@ -18,10 +18,10 @@ Legacy `/merchant.create` registrations lowercased passwords before hashing. Aff
 
 ## What Does Gateway Do?
 
-Gateway is designed for merchant, wallet, and exchange-style teams that need crypto payment infrastructure without building every chain, wallet, listener, ledger, and webhook component from scratch.
+Gateway is designed for merchant, wallet, and exchange-style teams that need crypto payment infrastructure without building every chain, wallet, payment verification, ledger, and webhook component from scratch.
 
 - Provides hosted checkout, invoice/payment links, static deposit addresses, and a `/api/v1` merchant API.
-- Brings together address generation, address validation, transfer/sweep preparation, and listener infrastructure for Bitcoin, Ethereum, TRON, Solana, Avalanche, BNB Chain, Base, Arbitrum, Unichain, and Chiliz.
+- Brings together address generation, address validation, transfer/sweep preparation, and checkout address monitoring for Bitcoin, Ethereum, TRON, Solana, Avalanche, BNB Chain, Base, Arbitrum, Unichain, and Chiliz.
 - Hardens the integration contract with API keys, API secrets, HMAC signatures, timestamp checks, permission scopes, IP allowlists, and idempotency.
 - Connects on-chain transaction events to durable chain facts, deposit processing, finality gates, ledger posting, payment matching, and a money event outbox.
 - Sends signed webhook events to merchant systems and manages failed delivery records with retry, replay, and operator diagnostics surfaces.
@@ -32,8 +32,8 @@ Gateway is designed for merchant, wallet, and exchange-style teams that need cry
 
 | Problem | Gateway Solution | Result |
 | --- | --- | --- |
-| Merchants want to accept crypto payments without building a separate checkout, wallet, listener, and webhook stack for every chain. | Hosted checkout, payment sessions, static deposit addresses, merchant API, and a multi-chain asset registry are built into one product. | Merchant integration becomes faster and less error-prone. |
-| User-level deposit addresses are risky to generate and track manually. | Trust Wallet Core-based HD wallet/address generation, address lookup, blockchain listeners, and deposit lifecycle services are used together. | User/address matching and payment tracking become systematic. |
+| Merchants want to accept crypto payments without building a separate checkout, wallet, payment verification, and webhook stack for every chain. | Hosted checkout, payment sessions, static deposit addresses, merchant API, and a multi-chain asset registry are built into one product. | Merchant integration becomes faster and less error-prone. |
+| User-level deposit addresses are risky to generate and track manually. | Trust Wallet Core derives addresses for each wallet. A merchant can submit a known transaction hash for verification. | The gateway checks wallet ownership before crediting a deposit. |
 | Teams cannot clearly answer whether an on-chain payment arrived, how many confirmations it has, or whether it was underpaid or overpaid. | Payment sessions, expected amounts, asset/chain matching, finality workers, and payment status events are used. | Payment state is visible to merchants, admins, and webhook consumers. |
 | Network retries can create duplicate payments for the same order. | `Idempotency-Key` support works with request payload fingerprints. | Client retries become safer and duplicate invoice risk is reduced. |
 | Merchant systems can miss money events when webhook callbacks fail. | Durable webhook delivery records, HMAC signatures, retry, replay, and diagnostics surfaces are provided. | Merchant callback delivery can be inspected and replayed. |
@@ -57,7 +57,7 @@ Gateway is designed for merchant, wallet, and exchange-style teams that need cry
 - Admin panel for merchants, withdrawals, refunds, sweeps, webhook replay, recovery, and admin users
 - `/api/v1` merchant API with API key, bearer token, HMAC request signing, permission scopes, and IP allowlists
 - Idempotent payment creation and duplicate request protection
-- Blockchain listener workers for Bitcoin, EVM-family chains, Solana, and TRON
+- Address lookups for open Bitcoin, EVM, Solana and TRON checkouts
 - Durable chain facts, deposit fact processing, transaction finality, and payment matching
 - Webhook delivery, retry, replay, diagnostics, and signed callback events
 - Opt-in x402 v2 seller middleware for static HTTP resources and dynamic hosted checkout payments using exact EVM/Solana schemes
@@ -98,11 +98,29 @@ Example registered assets:
 3. The merchant creates an invoice/payment session through `/api/v1/payment/create`, hosted checkout, or the portal.
 4. The customer selects a supported network and asset on the checkout screen.
 5. Gateway creates the deposit address, expected amount, QR code, and realtime status channel for the payment session.
-6. Blockchain listener workers watch their networks and store on-chain events as durable chain facts.
-7. The deposit fact worker matches address ownership, chain, asset, amount, and finality state.
+6. While the pay page is open, the gateway looks up incoming transfers for the selected address and asset.
+7. The gateway independently verifies the transaction, destination, asset, amount, wallet ownership and required confirmations.
 8. When the payment session matches the expected amount and asset, payment status is updated. Underpaid, overpaid, partial paid, or succeeded events can be emitted.
 9. Ledger entries, deposit lifecycle, sweep/refund/payout jobs, and money event outbox flows progress idempotently.
 10. The webhook notifier sends a signed event to the merchant callback URL. Failed attempts are managed through retry and replay.
+
+### When deposit detection runs
+
+Keep the payment page open through confirmation. Tabs with the same payment selection share a subscription on each server. Closing the last tab ends the watch. Reopening a payable checkout checks recent activity again. Cancellation and a final outcome end tracking. A customer changing assets starts a new watch when the new pay page opens.
+
+For aggregate payments, each finalized installment reduces the amount shown on the form and in QR codes that support amounts. The payment deadline stops new transfers. If the open page verified an included transfer with at least one confirmation before the deadline, it can recheck that transaction for up to 24 more hours. Reopen the page to resume those checks. A mempool transaction alone does not qualify.
+
+There is no global chain scan, persistent scan cursor or block archive for checkout. Address providers see the public address being checked. Each check considers up to 10 candidate hashes. Provider delays, rate limits and bounded history can hide an older transfer. Automatic lookup covers direct native payments and supported token transfers. It excludes internal native transfers through contracts and standalone static wallets.
+
+For a missed transfer or a standalone wallet, submit the known hash in the portal or use signed `POST /api/v1/transaction/rescan` with the `transaction:rescan` scope. The operation checks that one transaction and can record canonical block evidence. Confirm the payment outcome before fulfillment. See [checkout discovery, providers and recovery](docs/chain-fact-boundary.md).
+
+### Checkout visitor IP and country
+
+Payment links and hosted checkout sessions record the first available visitor IP while the payment is open. Creating a payment through the API does not record the merchant server's IP. The merchant and admin panels keep showing this address after cancellation. A country is an estimate based on the network address. Private and loopback addresses have no country. Closed payments without a recorded IP remain blank.
+
+By default Gateway uses the direct connection. Behind a reverse proxy, set `CHECKOUT_TRUSTED_PROXY_CIDRS` to a comma-separated list of the proxy addresses in CIDR notation. Only include proxies you control. Each proxy must append its peer to `X-Forwarded-For` or remove that header and overwrite `X-Real-IP`. Gateway reads the chain from right to left until the first untrusted address.
+
+Country lookup runs locally with [iploc](https://github.com/phuslu/iploc). Update the module and rebuild to refresh the data. This product includes [IP2Location LITE data](https://lite.ip2location.com/database/ip-country) available from [IP2Location](https://www.ip2location.com/) under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 
 ## Product Readiness
 
@@ -154,7 +172,7 @@ Developer-focused contribution and extension notes live in [Developer Guide](doc
 - Node.js and npm, used for Tailwind CSS output
 - Git submodule support and Trust Wallet Core source code
 - Native Trust Wallet Core library build, including CGo, clang/cmake, and `scripts/build_wallet_core.sh`
-- RPC access for the networks that should be monitored by chain listeners
+- Access to the chain RPC and the address index for each enabled network
 
 ## Installation
 
@@ -233,7 +251,7 @@ ALLOW_AUTOMIGRATE_IN_PRODUCTION=false
 SIGNER_MODE=software
 ALLOW_SOFTWARE_SIGNER_IN_PRODUCTION=false
 METRICS_BEARER_TOKEN=
-PROVIDER_HEALTH_INTERVAL=1m
+# PROVIDER_HEALTH_INTERVAL=1m
 PROVIDER_HEALTH_TIMEOUT=8s
 PROVIDER_HEALTH_STALE_LAG_BLOCKS=3
 PROVIDER_FAILOVER_STRATEGY=prefer_healthy
@@ -319,14 +337,14 @@ Required or critical variables:
 | `ALLOW_PRIVATE_WEBHOOK_URLS` | Allows webhook delivery to `localhost`, `127.0.0.1`, or private network IPs during local development. Ignored when `APP_ENV=production`. |
 | `ALLOW_AUTOMIGRATE_IN_PRODUCTION` | Default is `false`. Startup `AutoMigrate` does not run in production unless this is temporarily enabled in a controlled maintenance window. |
 | `GATEWAY_DB_MIGRATION_VERSION` | Evidence of the latest applied versioned GORM migration artifact. In production, it must match `services/dbmigrations.LatestID()`. |
-| `ADDRESS_INDEX_PRELOAD_LIMIT` | Leave unset (default `-1`) to preload the complete authoritative wallet-address index required by chain listeners. Any finite limit, including `0`, keeps the index non-authoritative and chain listeners fail closed instead of querying the database per event or risking false ownership matches. |
+| `ADDRESS_INDEX_PRELOAD_LIMIT` | Leave unset (default `-1`) to load all local wallet addresses. An incomplete ownership index prevents startup. This preload does not query every address on-chain. |
 | `SIGNER_MODE` | `software`, `kms`, `hsm`, `mpc`, `vault`, or another external custody mode. `software` is for development only; production signing and watch-only address derivation fail closed without an active external custody adapter. |
 | `ALLOW_SOFTWARE_SIGNER_IN_PRODUCTION` | Legacy risk marker. Even if `true`, software signing is not allowed under `APP_ENV=production` and does not pass production readiness. |
 | `METRICS_BEARER_TOKEN` | Bearer token for the `/metrics` Prometheus endpoint. Required in production; if empty, the endpoint returns `503`. |
-| `PROVIDER_HEALTH_INTERVAL` | Provider health worker interval. Default: `1m`. |
+| `PROVIDER_HEALTH_INTERVAL` | Periodic probes run in production, normally every `1m`. In development they are off unless you set an interval, `PROVIDER_HEALTH_REQUIRE_HASH=1` or `PROVIDER_FAILOVER_STRATEGY=fail_closed`. Reserve checks and withdrawal verification run independently. |
 | `PROVIDER_HEALTH_TIMEOUT` | Timeout for a single provider probe. Default: `8s`. |
 | `PROVIDER_HEALTH_STALE_LAG_BLOCKS` | Block/slot lag threshold used to mark a provider stale/degraded relative to the reference head in the same chain. Default: `3`. |
-| `PROVIDER_FAILOVER_STRATEGY` | `observe` only reports. `prefer_healthy` moves healthy providers earlier in `RPCs()`. `fail_closed` is an explicit strategy value for future production degraded-mode policies. |
+| `PROVIDER_FAILOVER_STRATEGY` | `observe` only reports. `prefer_healthy` moves healthy providers earlier in `RPCs()`. `fail_closed` also enables periodic health checks in development. |
 | `PROVIDER_HEALTH_REQUIRE_HASH` | If `true`, provider snapshots without hash evidence are marked degraded. Hash evidence may remain unavailable for some chain families. |
 | `PORTAL_JWT_SECRET` | JWT signing secret for merchant/admin portal mutations. Must be stable in production. Falls back to `DEALER_SESSION_SECRET`, `SESSION_SECRET`, or `MASTER_KEY` when missing. |
 | `DEALER_SESSION_SECRET` / `SESSION_SECRET` | Fallback secrets for merchant/admin session signing. Production must not fall back to random runtime secrets. |
@@ -362,7 +380,7 @@ Optional service variables:
 | `WEBHOOK_RETRY_BACKOFF_MAX` | Maximum duration for webhook retry exponential backoff. |
 | `WEBHOOK_DELIVERY_CLAIM_TIMEOUT` | Timeout for claimed webhook delivery locks. |
 | `TRANSACTION_FINALITY_INTERVAL` | Pending transaction finality worker interval. Default: `20s`. |
-| `DEPOSIT_FACT_INTERVAL` | Deposit fact processing worker interval. Default: `10s`. |
+| `DEPOSIT_FACT_INTERVAL` | Processing interval for stored deposit facts, default `10s`. Active checkout lookups run independently. |
 | `SWEEP_JOB_INTERVAL` | Sweep worker interval. Default: `15s`. |
 | `SWEEP_JOB_LOCK_TIMEOUT` | Sweep job lock timeout. Values below the minimum execution timeout are raised to the safe minimum. |
 | `SWEEP_PREFUND_RETRY_AFTER` | Wait time before retrying a failed sweep prefund. Default: `10m`. |
@@ -374,10 +392,8 @@ Optional service variables:
 | `FINALITY_CONFIRMATIONS_DEFAULT` | Default confirmation fallback. |
 | `CHAIN_<id>_CONFIRMATIONS` | Chain ID-specific confirmation override. |
 | `<CHAIN_NAME>_CONFIRMATIONS` | Chain slug-specific confirmation override. Example: `ETHEREUM_CONFIRMATIONS`. |
-| `CHAIN_<id>_START_BLOCK` | Listener start block/slot override by chain ID. |
-| `<CHAIN_NAME>_START_BLOCK` | Listener start override by chain slug. Example: `ETHEREUM_START_BLOCK`. |
-| `START_BLOCK_<CHAIN_NAME>` | Alternative listener start override. |
-| `CHAIN_START_BLOCK_DEFAULT` | Default start block/slot for all chains. |
+| `CHAIN_<id>_WATCH_INDEX_URL` | Optional address index for Bitcoin (Esplora API base), TRON (TronGrid root), Chiliz (Blockscout API endpoint) or other EVM networks (SQD dataset root). Solana uses its regular RPC. |
+| `CHAIN_<id>_WATCH_RPC_URL` | Pin ERC-20 discovery to a dedicated `eth_getLogs` endpoint. With only an index override, EVM discovery uses that index for both tokens and native transfers. Verification uses regular chain RPCs. |
 | `COINGECKO_BASE_URL` | CoinGecko API URL. Default: `https://api.coingecko.com/api/v3`. |
 | `COINGECKO_CACHE_TTL` | Price cache duration. |
 | `COINGECKO_RATE_LIMIT_COOLDOWN` | Cooldown after CoinGecko rate limits. |
@@ -401,16 +417,14 @@ RPC variables:
 | `<CHAIN_NAME>_RPC_URLS` | Comma-separated RPC list. Example: `ETHEREUM_RPC_URLS`. |
 | `CHAIN_<id>_RPC_URLS` | Chain ID-specific RPC list. Example: `CHAIN_1_RPC_URLS`. |
 | `BSC_RPC_URLS`, `BINANCE_RPC_URLS` | BNB Chain alias RPC variables. |
-| `BITCOIN_RPC_URLS` / `CHAIN_0_RPC_URLS` | Bitcoin endpoint list. The listener detects UniSat Open API, Bitcoin Core JSON-RPC, and Esplora-compatible APIs from these chain RPC URLs. |
+| `BITCOIN_RPC_URLS` / `CHAIN_0_RPC_URLS` | Bitcoin endpoints. Include an Esplora-compatible API for address and transaction queries. |
 | `TRON_JSONRPC_URLS` | TRON JSON-RPC endpoint list. |
 | `TRON_HTTP_ENDPOINT` / `TRON_HTTP_ENDPOINTS` | TRON HTTP API endpoint settings. |
-| `TRON_GRPC_ENDPOINT` / `TRON_GRPC_ENDPOINTS` | TRON listener gRPC endpoint settings. |
+| `TRON_GRPC_ENDPOINT` / `TRON_GRPC_ENDPOINTS` | TRON gRPC endpoints for provider health checks. |
 | `TRON_TESTNET_JSONRPC_URLS` | TRON Nile testnet JSON-RPC endpoint list. Override this to use Shasta or another TRON testnet. |
 | `TRON_TESTNET_HTTP_ENDPOINT` / `TRON_TESTNET_HTTP_ENDPOINTS` | TRON Nile testnet HTTP API endpoint settings. Override this to use Shasta or another TRON testnet. |
-| `TRON_TESTNET_GRPC_ENDPOINT` / `TRON_TESTNET_GRPC_ENDPOINTS` | TRON Nile testnet listener gRPC endpoint settings. Override this to use Shasta or another TRON testnet. |
+| `TRON_TESTNET_GRPC_ENDPOINT` / `TRON_TESTNET_GRPC_ENDPOINTS` | TRON testnet gRPC endpoints for provider health checks. |
 | `TRON_PRO_API_KEY` | Optional TRON API access key. |
-| `REQUIRE_EVM_TRACE` | Requires EVM listener trace support when `true`. |
-| `DEBUG_EVM_TRACE` | Enables EVM trace debug logs when `true`. |
 
 Gas, fee, sweep, and prefund settings:
 
@@ -502,7 +516,7 @@ The network is derived from the token asset selected in checkout, so there is no
 
 `X402_ROUTES` must point to generic routes that are actually registered by the gateway. Multiple generic routes can be separated with commas, semicolons, or newlines. The payment-link checkout route is mounted automatically and is controlled by the link's x402 setting. Generic multi-network resources use `X402_NETWORKS` in CAIP-2 form and can provide network-specific receivers such as `X402_PAY_TO_SOLANA_<genesis-hash>`.
 
-The middleware synchronizes the facilitator-supported scheme list on startup by default; this is needed for facilitator-provided Solana fee-payer metadata. Set `X402_SYNC_FACILITATOR_ON_START=false` only when startup must not contact the facilitator and the configured networks do not need that metadata. Request-time verification and settlement still use the configured facilitator. If x402 is enabled with invalid configuration, the middleware is not attached and the configuration error is logged. Generic x402 settlements are direct resource-server settlements; checkout-mode transfers go to the session's generated deposit address and are subsequently matched by the existing chain listener/reconciliation flow into that `PaymentSession`.
+The middleware synchronizes the facilitator-supported scheme list on startup by default; this is needed for facilitator-provided Solana fee-payer metadata. Set `X402_SYNC_FACILITATOR_ON_START=false` only when startup must not contact the facilitator and the configured networks do not need that metadata. Request-time verification and settlement still use the configured facilitator. If x402 is enabled with invalid configuration, the middleware is not attached and the configuration error is logged. Generic x402 settlements go directly to the resource server. Checkout transfers use the session’s deposit address. If the pay page stays closed, verify a known transfer using the transaction rescan action.
 
 Legacy/internal command endpoint examples:
 
@@ -702,11 +716,11 @@ The application starts these background processes:
 - Deposit fact processing worker
 - Pending transaction finality worker
 - Ledger/reserve reconciliation worker
-- Bitcoin, Ethereum/EVM, Solana, and TRON listener workers
+- One idle checkout watcher for each registered network
 
-Listeners publish candidate transaction events through the dispatcher. Before a durable `chain_facts` write, the subscriber requires a registered asset and a confirmed, positive transfer to an address in the complete platform wallet index; same-merchant custody transfers and incomplete token identities are ignored. Bitcoin checks every input address, while Solana SPL token accounts are mapped to their base owners from strict transaction metadata. If the complete index is unavailable, chain listeners fail closed. The deposit worker repeats the asset/internal-transfer checks before legacy facts can reach transaction or ledger state. The listener path does not mark payments paid, write ledger entries, enqueue webhooks, or create sweep jobs. After the finality gate passes, the deposit fact worker advances transaction/deposit lifecycle, ledger posting, payment matching, and money event outbox flows idempotently.
+An active checkout normally checks the selected address every five seconds and backs off after provider errors. The WebSocket subscription keeps the watch active. When disconnected, the pay page can request a single check through a status poll. Only a verified transfer meeting the confirmation requirement enters the deposit transaction. Merchant and checkout updates follow a successful commit. Existing fact processing, outbound confirmation, reconciliation and provider health checks run separately.
 
-Use `GET /api/v1/common/readiness` to validate gateway and wallet-provider readiness in live environments. The endpoint checks database access, production migration policy and `GATEWAY_DB_MIGRATION_VERSION` evidence, signer generation gates, backlog/drift state, all chain records, listener worker records, Trust Wallet Core HD wallet derivation, and latest provider health snapshots. It returns `503` when dependencies are missing or broken. Provider health workers do not store raw RPC URLs or expose them through readiness/metric output.
+Use `GET /api/v1/common/readiness` to validate gateway and wallet-provider readiness in live environments. The endpoint checks database access, production migration policy and `GATEWAY_DB_MIGRATION_VERSION` evidence, signer generation gates, backlog/drift state, all chain records, registered chain workers, Trust Wallet Core HD wallet derivation, and latest provider health snapshots. It returns `503` when dependencies are missing or broken. Provider health workers do not store raw RPC URLs or expose them through readiness/metric output. A healthy worker does not guarantee that a particular address index has caught up.
 
 Use `GET /metrics` for Prometheus-compatible operational metrics. The endpoint returns gauges for money event outbox backlog, webhook delivery backlog, sweep job backlog, withdrawal/refund backlog, reconciliation drift, chain worker count, chain state block/slot, provider health/lag/latency/failover, wallet address lookup row count, migration/signer readiness, and external signer adapter readiness. In production, `Authorization: Bearer <METRICS_BEARER_TOKEN>` is required. Runbook: `docs/money-path-observability-runbook.md`.
 
@@ -773,7 +787,7 @@ To add a new chain:
 1. Add a chain implementation under `blockchain/chains/` or use the existing EVM-compatible implementation.
 2. Add chain ID and slug information to `constants/chains.go`.
 3. Register the chain in the factory inside `application/configuration/chains.go`.
-4. Validate listener worker selection in `main.go` if needed.
+4. Implement a bounded lookup for the selected recipient in `services/txrescan` and test transaction verification, confirmation and cancellation.
 5. Add the corresponding chain image under `static/chains/`.
 
 To add a new token:

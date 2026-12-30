@@ -56,8 +56,9 @@ import (
 const dealerSessionCookie = "dealer_session"
 const adminSessionCookie = "admin_session"
 const (
-	adminSessionEmailLocal = "admin_session_email"
-	adminSessionRoleLocal  = "admin_session_role"
+	adminSessionEmailLocal   = "admin_session_email"
+	adminSessionRoleLocal    = "admin_session_role"
+	adminSessionExpiresLocal = "admin_session_expires"
 )
 const adminPendingTOTPCookie = "admin_totp_pending" // temp: holds admin ID awaiting 2FA
 const adminSetupTOTPCookie = "admin_totp_setup"     // temp: holds admin ID during TOTP setup
@@ -254,14 +255,16 @@ type DealerPageData struct {
 	AdminTestDepositURL    string
 	WithdrawalCount        int
 
-	WalletSearch        string
-	PaymentStatusFilter string
-	ProductsTab         string
-	ActivityTab         string
-	PaymentStats        map[string]int64
-	HideTestnets        bool
-	HiddenChains        string
-	RescanChains        []DealerRescanChainOption
+	WalletSearch         string
+	PaymentStatusFilter  string
+	ProductsTab          string
+	ActivityTab          string
+	PaymentFilters       []paymentFilterView
+	PaymentProductName   string
+	CanceledPaymentCount int64
+	HideTestnets         bool
+	HiddenChains         string
+	RescanChains         []DealerRescanChainOption
 
 	AdminPagination                 DealerPaginationView
 	AdminMerchantFilter             string
@@ -293,7 +296,6 @@ type DealerPageData struct {
 	AdminMerchantDomainCount        int64
 	AdminMerchantWalletCount        int64
 	AdminMerchantPaymentCount       int64
-	AdminMerchantPaymentStatus      string
 	AdminReadinessReady             bool
 	AdminReadinessCheckedAt         string
 	AdminMetricsSummary             DealerMetricsSummaryView
@@ -498,6 +500,8 @@ type DealerProductView struct {
 }
 
 type DealerPaymentView struct {
+	checkoutOriginView
+	ProductName        string
 	ID                 string
 	ShortID            string
 	OrderID            string
@@ -577,6 +581,7 @@ type DealerPaginationView struct {
 	Limit      int
 	Total      int64
 	TotalPages int
+	OutOfRange bool
 	From       int
 	To         int
 	PrevURL    string
@@ -1336,41 +1341,53 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 				return c.Status(fiber.StatusInternalServerError).Render("dealer/dashboard", data, "dealer/layout")
 			}
 		}
-		paymentStatusFilter := strings.TrimSpace(c.Query("status"))
-		paymentPage := 1
-		paymentLimit := 1
-		paymentPaginationBase := merchantDashboardLinksURL
-		if activePanel == "activity" && activityTab == "payments" {
-			paymentLimit = merchantDashboardPageLimit(c)
+		showPayments := activePanel == "activity" && activityTab == "payments"
+		showLinks := activePanel == "products" && productsTab == "links"
+		var paymentStatus, paymentProductName string
+		var paymentProductID uuid.UUID
+		paymentBase := merchantDashboardActivityPaymentsURL
+		paymentPage, paymentLimit := 1, 1
+		if showPayments || showLinks {
+			paymentStatus = normalizeAdminPaymentStatusFilter(c.Query("status"))
 			paymentPage = max(1, parseQueryInt(c.Query("page"), 1))
-			paymentPaginationBase = activityPaymentPaginationBase(paymentStatusFilter)
-		} else if activePanel == "products" && productsTab == "links" {
-			paymentPage = max(1, parseQueryInt(c.Query("page"), 1))
 			paymentLimit = merchantDashboardPageLimit(c)
-			paymentPaginationBase = merchantDashboardLinksURL
+			if showLinks {
+				paymentBase = merchantDashboardLinksURL
+			}
 		} else if isOverview {
 			paymentLimit = merchantOverviewRecentPayments
-			paymentStatusFilter = ""
+		}
+		if requested := strings.TrimSpace(c.Query("product_id")); showPayments && requested != "" {
+			productID, parseErr := uuid.Parse(requested)
+			if parseErr != nil || productID == uuid.Nil || deps.ProductRepo == nil {
+				return redirectWithError(c, merchantDashboardActivityPaymentsURL, "Ödeme linki bulunamadı.")
+			}
+			product, lookupErr := deps.ProductRepo.FindByID(c.Context(), productID)
+			if lookupErr != nil || product == nil || product.MerchantID != merchant.ID {
+				return redirectWithError(c, merchantDashboardActivityPaymentsURL, "Ödeme linki bulunamadı.")
+			}
+			paymentProductID = productID
+			paymentProductName = emptyDefault(strings.TrimSpace(product.Name), productID.String())
 		}
 		var payments []models.PaymentSession
 		var paymentTotal int64
 		if needsPayments && deps.PaymentRepo != nil {
-			payments, paymentTotal, err = deps.PaymentRepo.ListByMerchantPage(c.Context(), merchant.ID, paymentStatusFilter, paymentPage, paymentLimit)
+			list := func(page int) ([]models.PaymentSession, int64, error) {
+				if paymentProductID != uuid.Nil {
+					return deps.PaymentRepo.ListByMerchantProductPage(c.Context(), merchant.ID, paymentProductID, paymentStatus, page, paymentLimit)
+				}
+				return deps.PaymentRepo.ListByMerchantPage(c.Context(), merchant.ID, paymentStatus, page, paymentLimit)
+			}
+			payments, paymentTotal, err = list(paymentPage)
+			if lastPage := totalPagesFor(paymentTotal, paymentLimit); err == nil && lastPage > 0 && paymentPage > lastPage {
+				paymentPage = lastPage
+				payments, paymentTotal, err = list(paymentPage)
+			}
 			if err != nil {
 				data := dealerPageData("Üye işyeri paneli", "dashboard")
 				fillDealerMerchant(&data, merchant)
 				data.Error = "Ödemeler yüklenemedi."
 				return c.Status(fiber.StatusInternalServerError).Render("dealer/dashboard", data, "dealer/layout")
-			}
-			if lastPage := totalPagesFor(paymentTotal, paymentLimit); lastPage > 0 && paymentPage > lastPage {
-				paymentPage = lastPage
-				payments, paymentTotal, err = deps.PaymentRepo.ListByMerchantPage(c.Context(), merchant.ID, paymentStatusFilter, paymentPage, paymentLimit)
-				if err != nil {
-					data := dealerPageData("Üye işyeri paneli", "dashboard")
-					fillDealerMerchant(&data, merchant)
-					data.Error = "Ödemeler yüklenemedi."
-					return c.Status(fiber.StatusInternalServerError).Render("dealer/dashboard", data, "dealer/layout")
-				}
 			}
 		}
 		var ledgerBalances []repositories.LedgerBalanceRow
@@ -1478,7 +1495,7 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 				return c.Status(fiber.StatusInternalServerError).Render("dealer/dashboard", data, "dealer/layout")
 			}
 		}
-		if isOverview || (activePanel == "activity" && activityTab == "payments") || (activePanel == "products" && productsTab == "links") {
+		if isOverview || showPayments || showLinks {
 			data.Payments = dealerPaymentViews(c, payments)
 		}
 		if needsLedger || isOverview {
@@ -1503,10 +1520,10 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 			usersBaseURL += "?q=" + walletSearch
 		}
 		data.WalletPage = dealerPaginationView(walletPage, walletPageSize, walletTotal, usersBaseURL)
-		data.PaymentPage = dealerPaginationView(paymentPage, paymentLimit, paymentTotal, paymentPaginationBase)
+		data.PaymentPage = dealerPaginationView(paymentPage, paymentLimit, paymentTotal, paymentHistoryURL(paymentBase, paymentStatus, paymentProductID))
 		data.TransactionPage = dealerPaginationView(depositPage, depositLimit, depositTotal, transactionPaginationBase)
 		data.AuditPage = dealerPaginationView(auditPage, auditLimit, auditTotal, merchantDashboardActivityAuditURL)
-		data.ActivityPaymentPage = dealerPaginationView(paymentPage, paymentLimit, paymentTotal, activityPaymentPaginationBase(paymentStatusFilter))
+		data.ActivityPaymentPage = data.PaymentPage
 		data.ActivityDepositPage = dealerPaginationView(depositPage, depositLimit, depositTotal, merchantDashboardActivityDepositsURL)
 		data.WalletSearch = walletSearch
 		data.WalletCount = int(walletTotal)
@@ -1514,17 +1531,28 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 		data.ProductCount = len(products)
 		data.PaymentCount = int(paymentTotal)
 		data.WithdrawalCount = int(withdrawalCounts[models.WithdrawalStatusPending])
-		data.PaymentStatusFilter = paymentStatusFilter
+		data.PaymentStatusFilter = paymentStatus
+		data.PaymentProductName = paymentProductName
 		data.ProductsTab = productsTab
 		data.ActivityTab = activityTab
 		data.DepositCount = int(depositTotal)
-		if activePanel == "activity" && activityTab == "payments" && deps.PaymentRepo != nil {
-			paymentStats, err := deps.PaymentRepo.StatsByMerchant(c.Context(), merchant.ID)
-			if err != nil {
-				log.Printf("merchant dashboard payment stats merchant_id=%s error=%v", merchant.ID, err)
-			} else {
-				data.PaymentStats = paymentStats
+		if deps.PaymentRepo != nil && (showPayments || showLinks || (activePanel == "activity" && activityTab == "deposits")) {
+			// The tab counts all sessions, even when a status or product narrows the table.
+			stats, statsErr := deps.PaymentRepo.StatsByMerchant(c.Context(), merchant.ID)
+			if statsErr == nil {
+				data.PaymentCount = 0
+				for _, count := range stats {
+					data.PaymentCount += int(count)
+				}
+				data.CanceledPaymentCount = stats[models.PaymentStatusCanceled]
 			}
+			if paymentProductID != uuid.Nil {
+				stats, statsErr = deps.PaymentRepo.StatsByMerchantProduct(c.Context(), merchant.ID, paymentProductID)
+			}
+			if statsErr != nil {
+				log.Printf("merchant dashboard payment stats merchant_id=%s error=%v", merchant.ID, statsErr)
+			}
+			data.PaymentFilters = paymentHistoryFilters(paymentBase, paymentStatus, paymentProductID, stats)
 		}
 		data.HideTestnets = merchant.HideTestnets
 		data.HiddenChains = merchant.HiddenChains
@@ -1561,7 +1589,7 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 		if activePanel == "settings" {
 			data.NetworkCount = len(data.SettingsVisibleChains) + len(data.SettingsHiddenChains)
 		}
-		data.ActivityCount = int(auditTotal + depositTotal + paymentTotal)
+		data.ActivityCount = int(auditTotal+depositTotal) + data.PaymentCount
 		if strings.EqualFold(strings.TrimSpace(c.Get("X-Merchant-Navigation")), "partial") {
 			c.Vary("X-Merchant-Navigation")
 			return c.Render("dealer/dashboard", data)
@@ -2045,6 +2073,7 @@ func HandlePaymentLink(deps DealerDeps) fiber.Handler {
 			Status:          models.PaymentStatusPending,
 			ExpiresAt:       expiresAt,
 		}
+		session.CheckoutIP, session.CheckoutCountryCode = checkoutOrigin(c)
 		if err := persistCheckout(c.Context(), deps.PaymentRepo, nil, session, *wallet, selection, nil); err != nil {
 			log.Printf("payment link checkout failed product=%s error_type=%T", product.ID, err)
 			return renderPaymentLinkError(c, language, "linkCheckoutError")
@@ -2759,7 +2788,7 @@ func HandleAdminManageAdmins(deps DealerDeps) fiber.Handler {
 		}
 		data := adminPageData(adminEmail, "admins")
 		data.AdminPanel = "admins"
-		adminHeaderStatsFor(c.Context(), deps).applyTo(&data)
+		adminHeaderStatsFor(c, deps).applyTo(&data)
 		adminViews := adminListToMerchantViews(admins)
 		data.AdminMerchants = paginateViewSlice(adminViews, page, limit)
 		data.AdminPagination = dealerPaginationView(page, limit, int64(len(adminViews)), "/admin/admins")
@@ -3269,7 +3298,7 @@ func HandleAdminDashboard(deps DealerDeps) fiber.Handler {
 			}
 		}
 
-		adminHeaderStatsFor(c.Context(), deps).applyTo(&data)
+		adminHeaderStatsFor(c, deps).applyTo(&data)
 
 		switch panel {
 		case "merchants":
@@ -3281,12 +3310,13 @@ func HandleAdminDashboard(deps DealerDeps) fiber.Handler {
 			data.AdminPagination = dealerPaginationView(page, limit, total, "/admin/merchants")
 
 		case "payments":
-			rows, total, err := deps.PaymentRepo.ListPage(c.Context(), page, limit)
+			data.PaymentStatusFilter = normalizeAdminPaymentStatusFilter(c.Query("status"))
+			rows, total, err := deps.PaymentRepo.ListPageByStatus(c.Context(), data.PaymentStatusFilter, page, limit)
 			if err != nil {
 				return renderAdminDashboardError(c, data, "Payment listesi okunamadı", err)
 			}
 			data.Payments = dealerPaymentViews(c, rows)
-			data.AdminPagination = dealerPaginationView(page, limit, total, "/admin/payments")
+			data.AdminPagination = dealerPaginationView(page, limit, total, paymentHistoryURL("/admin/payments", data.PaymentStatusFilter, uuid.Nil))
 
 		case "vault":
 			rows, err := deps.LedgerRepo.PlatformBalances(c.Context())
@@ -3587,7 +3617,7 @@ func HandleAdminMerchantDetail(deps DealerDeps) fiber.Handler {
 				data.AdminRole = models.EffectiveAdminRole(admin.Role)
 			}
 		}
-		adminHeaderStatsFor(c.Context(), deps).applyTo(&data)
+		adminHeaderStatsFor(c, deps).applyTo(&data)
 
 		merchantViews := dealerAdminMerchantViews([]models.Merchant{*merchant})
 		if len(merchantViews) > 0 {
@@ -3625,7 +3655,7 @@ func HandleAdminMerchantDetail(deps DealerDeps) fiber.Handler {
 
 		case "payments":
 			statusFilter := normalizeAdminPaymentStatusFilter(c.Query("status"))
-			data.AdminMerchantPaymentStatus = statusFilter
+			data.PaymentStatusFilter = statusFilter
 			rows, total, err := deps.PaymentRepo.ListByMerchantPage(c.Context(), merchantID, statusFilter, page, limit)
 			if err != nil {
 				return renderAdminDashboardError(c, data, "Merchant payment listesi okunamadı", err)
@@ -5579,8 +5609,8 @@ func verifyActiveAdminSession(c fiber.Ctx, adminRepo *repositories.AdminRepo) (s
 		clearAdminSessionCookie(c)
 		return "", "", false
 	}
-	email, err := parseAdminSessionPayload(payload, time.Now())
-	if err != nil || strings.TrimSpace(email) == "" {
+	session, err := parseAdminSessionPayload(payload, time.Now())
+	if err != nil {
 		clearAdminSessionCookie(c)
 		return "", "", false
 	}
@@ -5588,11 +5618,12 @@ func verifyActiveAdminSession(c fiber.Ctx, adminRepo *repositories.AdminRepo) (s
 		clearAdminSessionCookie(c)
 		return "", "", false
 	}
-	admin, err := adminRepo.FindByEmail(c.Context(), email)
+	admin, err := adminRepo.FindByEmail(c.Context(), session.Email)
 	if err != nil || admin == nil || !admin.IsActive {
 		clearAdminSessionCookie(c)
 		return "", "", false
 	}
+	c.Locals(adminSessionExpiresLocal, time.Unix(session.ExpiresAt, 0))
 	return admin.Email, models.EffectiveAdminRole(admin.Role), true
 }
 
@@ -5654,29 +5685,29 @@ func adminSessionPayload(email string, expiresAt time.Time) string {
 	return string(encoded)
 }
 
-func parseAdminSessionPayload(value string, now time.Time) (string, error) {
+func parseAdminSessionPayload(value string, now time.Time) (adminSessionPayloadData, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
-		return "", errors.New("empty admin session")
+		return adminSessionPayloadData{}, errors.New("empty admin session")
 	}
 	if !strings.HasPrefix(value, "{") {
-		return "", errors.New("invalid admin session payload")
+		return adminSessionPayloadData{}, errors.New("invalid admin session payload")
 	}
 	var payload adminSessionPayloadData
 	if err := json.Unmarshal([]byte(value), &payload); err != nil {
-		return "", err
+		return adminSessionPayloadData{}, err
 	}
-	email := strings.ToLower(strings.TrimSpace(payload.Email))
-	if email == "" {
-		return "", errors.New("empty admin email")
+	payload.Email = strings.ToLower(strings.TrimSpace(payload.Email))
+	if payload.Email == "" {
+		return adminSessionPayloadData{}, errors.New("empty admin email")
 	}
 	if payload.ExpiresAt <= 0 {
-		return "", errors.New("missing admin session expiry")
+		return adminSessionPayloadData{}, errors.New("missing admin session expiry")
 	}
 	if !now.Before(time.Unix(payload.ExpiresAt, 0)) {
-		return "", errors.New("expired admin session")
+		return adminSessionPayloadData{}, errors.New("expired admin session")
 	}
-	return email, nil
+	return payload, nil
 }
 
 func adminTempSessionPayload(adminID uuid.UUID, rememberMe bool) string {
@@ -5892,7 +5923,7 @@ func activityDashboardTab(c fiber.Ctx) string {
 	if tab == "" {
 		tab = strings.ToLower(strings.TrimSpace(c.Query("tab")))
 	}
-	if tab == "" && strings.TrimSpace(c.Query("status")) != "" {
+	if tab == "" && (strings.TrimSpace(c.Query("status")) != "" || strings.TrimSpace(c.Query("product_id")) != "") {
 		tab = "payments"
 	}
 	switch tab {
@@ -5932,14 +5963,6 @@ func adminDashboardPageParams(c fiber.Ctx) (int, int) {
 		limit = constants.DEFAULT_LIMIT
 	}
 	return page, limit
-}
-
-func activityPaymentPaginationBase(status string) string {
-	base := merchantDashboardActivityPaymentsURL
-	if status = strings.TrimSpace(status); status != "" {
-		base += "?status=" + url.QueryEscape(status)
-	}
-	return base
 }
 
 func normalizeAdminWithdrawalStatusFilter(status string) string {
@@ -7084,10 +7107,11 @@ func readinessBlockingLabel(blocking bool) string {
 	return "non-blocking"
 }
 
-func adminHeaderStatsFor(ctx context.Context, deps DealerDeps) adminHeaderStats {
+func adminHeaderStatsFor(c fiber.Ctx, deps DealerDeps) adminHeaderStats {
+	ctx := c.Context()
 	now := time.Now()
 	adminHeaderStatsCache.Lock()
-	if now.Before(adminHeaderStatsCache.expiresAt) {
+	if c.Get("X-Admin-Live") != "1" && now.Before(adminHeaderStatsCache.expiresAt) {
 		stats := adminHeaderStatsCache.stats
 		adminHeaderStatsCache.Unlock()
 		return stats
@@ -8157,6 +8181,7 @@ func productDefaultAssetValue(product models.Product) string {
 
 func dealerPaymentViews(c fiber.Ctx, payments []models.PaymentSession) []DealerPaymentView {
 	views := make([]DealerPaymentView, 0, len(payments))
+	now := time.Now()
 	for _, payment := range payments {
 		selectedChain := "-"
 		chainLogoURL := ""
@@ -8184,6 +8209,9 @@ func dealerPaymentViews(c fiber.Ctx, payments []models.PaymentSession) []DealerP
 			domain = shortText(payment.DomainID.String(), 8, 6)
 		}
 		statusLabel, statusClass := paymentStatusPresentation(payment.Status)
+		if payment.AwaitingCheckoutConfirmations(now) {
+			statusLabel, statusClass = "Ağ onayı bekleniyor", "is-info"
+		}
 		webhookStatus := paymentWebhookStatus(payment)
 		txHash := ""
 		if payment.TxHash != nil {
@@ -8193,12 +8221,23 @@ func dealerPaymentViews(c fiber.Ctx, payments []models.PaymentSession) []DealerP
 		if txHash != "" {
 			txHashShort = shortText(txHash, 10, 8)
 		}
+		// Use the name recorded at checkout, even after a link is renamed.
+		var snapshot struct {
+			Name string `json:"name"`
+		}
+		if payment.ProductSnapshot != "" {
+			_ = json.Unmarshal([]byte(payment.ProductSnapshot), &snapshot)
+		}
+		productName := strings.TrimSpace(snapshot.Name)
 		productID := emptyDash(payment.ProductID)
 		userID := emptyDash(payment.UserID)
 		selectedAsset := emptyDash(payment.SelectedSymbol)
+		origin := paymentOriginView(payment)
 		searchText := strings.Join([]string{
+			origin.CheckoutIP, origin.CheckoutCountry, origin.CheckoutCountryCode,
 			payment.ID.String(),
 			payment.OrderID,
+			productName,
 			productID,
 			userID,
 			merchant,
@@ -8218,10 +8257,12 @@ func dealerPaymentViews(c fiber.Ctx, payments []models.PaymentSession) []DealerP
 			invoiceURL,
 		}, " ")
 		views = append(views, DealerPaymentView{
+			checkoutOriginView: origin,
 			ID:                 payment.ID.String(),
 			ShortID:            shortText(payment.ID.String(), 8, 6),
 			OrderID:            payment.OrderID,
 			ProductID:          productID,
+			ProductName:        productName,
 			UserID:             userID,
 			Merchant:           merchant,
 			Domain:             domain,
@@ -8796,9 +8837,12 @@ func dealerPaginationView(page int, limit int, total int64, basePath string) Dea
 		limit = 20
 	}
 	totalPages := totalPagesFor(total, limit)
+	// A live status change can empty the last page. Keep the requested page
+	// and link to a valid one without claiming its rows were fetched.
+	lastPage := max(1, totalPages)
 	from := 0
 	to := 0
-	if total > 0 {
+	if total > 0 && page <= totalPages {
 		from = (page-1)*limit + 1
 		to = page * limit
 		if int64(to) > total {
@@ -8810,13 +8854,14 @@ func dealerPaginationView(page int, limit int, total int64, basePath string) Dea
 		Limit:      limit,
 		Total:      total,
 		TotalPages: totalPages,
+		OutOfRange: page > lastPage,
 		From:       from,
 		To:         to,
 		HasPrev:    page > 1,
 		HasNext:    totalPages > 0 && page < totalPages,
 	}
 	if view.HasPrev {
-		view.PrevURL = paginationURL(basePath, page-1, limit)
+		view.PrevURL = paginationURL(basePath, min(page-1, lastPage), limit)
 	}
 	if view.HasNext {
 		view.NextURL = paginationURL(basePath, page+1, limit)

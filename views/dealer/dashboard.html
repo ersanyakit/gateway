@@ -138,7 +138,7 @@
       <section class="ov-card" aria-labelledby="ov-status-title">
         <h2 id="ov-status-title">Ödeme sonuçları <small>Tüm zamanlar</small></h2>
         <div class="ov-split" aria-hidden="true">{{range .Statuses}}{{if .Count}}<i class="is-{{.Tone}}" style="flex-grow:{{.Count}}"></i>{{end}}{{end}}</div>
-        <ul class="ov-legend">{{range .Statuses}}<li><i class="is-{{.Tone}}" aria-hidden="true"></i><span>{{.Label}}</span><strong>{{.Count}}</strong><em>%{{.Percent}}</em></li>{{end}}</ul>
+        <ul class="ov-legend">{{range .Statuses}}<li><i class="is-{{.Tone}}" aria-hidden="true"></i><span>{{if .URL}}<a href="{{.URL}}">{{.Label}}</a>{{else}}{{.Label}}{{end}}</span><strong>{{.Count}}</strong><em>%{{.Percent}}</em></li>{{end}}</ul>
       </section>
     </div>
     {{else if .Balances}}
@@ -158,9 +158,16 @@
           <tbody>
           {{range .Payments}}
             <tr>
-              <td><strong title="{{.OrderID}}">{{.OrderID}}</strong><small>{{.Domain}}</small></td>
+              <td><strong title="{{.OrderID}}">{{if .ProductName}}{{.ProductName}}{{else}}{{.OrderID}}{{end}}</strong><small>{{if .ProductName}}{{.ShortID}} · {{end}}{{.Domain}}</small></td>
               <td>{{if ne .SelectedAsset "-"}}<span class="ov-asset">{{if .ChainLogoURL}}<img src="{{.ChainLogoURL}}" alt="" width="24" height="24">{{end}}<span>{{.SelectedAsset}}<small>{{.SelectedChain}}</small></span></span>{{else}}<span class="text-muted">Seçilmedi</span>{{end}}</td>
-              <td><span class="merchant-status-pill {{.StatusClass}}">{{.StatusLabel}}</span></td>
+              <td>
+                <span class="merchant-status-pill {{.StatusClass}}">{{.StatusLabel}}</span>
+                <small class="checkout-origin">Ülke
+                  {{block "merchant-checkout-country" .}}
+                  {{if .CheckoutIP}}<span class="checkout-country"{{if .CheckoutCountryCode}} title="{{.CheckoutCountryCode}}"{{end}}>{{if .CheckoutFlag}}<img src="/static/icons/flags/{{.CheckoutFlag}}.svg" width="16" height="16" alt="">{{end}}{{.CheckoutCountry}}</span>{{else}}—{{end}}
+                  {{end}}
+                </small>
+              </td>
               <td><time title="{{.CreatedAt}}">{{.CreatedShort}}</time></td>
               <td>{{.AmountDisplay}}</td>
             </tr>
@@ -544,10 +551,10 @@
           </table>
         </div>
         <div class="merchant-panel-pagination">
-          <span data-merchant-live>{{.AuditPage.From}}–{{.AuditPage.To}} / {{.AuditPage.Total}} kayıt · sayfa {{.AuditPage.Page}}{{if gt .AuditPage.TotalPages 0}}/{{.AuditPage.TotalPages}}{{else}}/1{{end}}</span>
+          <span data-merchant-live>{{block "merchant-page-summary" .AuditPage}}{{if .OutOfRange}}Bu sayfada kayıt yok. Toplam {{.Total}} kayıt.{{else}}{{.From}}–{{.To}} / {{.Total}} kayıt · sayfa {{.Page}}{{if gt .TotalPages 0}}/{{.TotalPages}}{{else}}/1{{end}}{{end}}{{end}}</span>
           <div class="pg" data-merchant-live>
             {{if .AuditPage.HasPrev}}<a href="{{.AuditPage.PrevURL}}">‹ Önceki</a>{{else}}<span class="pg-disabled">‹ Önceki</span>{{end}}
-            {{if gt .AuditPage.TotalPages 1}}{{range .AuditPage.PageURLs}}{{if .Active}}<span class="pg-active">{{.Page}}</span>{{else}}<a href="{{.URL}}">{{.Page}}</a>{{end}}{{end}}{{else}}<span class="pg-active">1</span>{{end}}
+            {{if gt .AuditPage.TotalPages 1}}{{range .AuditPage.PageURLs}}{{if .Active}}<span class="pg-active">{{.Page}}</span>{{else}}<a href="{{.URL}}">{{.Page}}</a>{{end}}{{end}}{{else if not .AuditPage.OutOfRange}}<span class="pg-active">1</span>{{end}}
             {{if .AuditPage.HasNext}}<a href="{{.AuditPage.NextURL}}">Sonraki ›</a>{{else}}<span class="pg-disabled">Sonraki ›</span>{{end}}
           </div>
         </div>
@@ -556,18 +563,20 @@
 
       {{if eq .ActivityTab "payments"}}
       <div class="merchant-products-view" data-products-panel="payments">
+        {{if .PaymentProductName}}
+        <div class="merchant-payment-context">
+          <span>Ödeme linki · <strong>{{.PaymentProductName}}</strong></span>
+          <a href="{{.ActivityPaymentsURL}}">Tüm ödemeleri göster</a>
+        </div>
+        {{end}}
         <div class="admin-data-toolbar merchant-activity-filter-toolbar">
+          {{block "merchant-payment-filters" .}}
           <div class="merchant-status-filter" data-merchant-live>
-            <a class="merchant-row-button {{if eq .PaymentStatusFilter ""}}is-active{{end}}" href="{{.ActivityPaymentsURL}}">Tümü</a>
-            <a class="merchant-row-button {{if eq .PaymentStatusFilter "paid"}}is-active{{end}}" href="{{.ActivityPaymentsURL}}?status=paid">Ödendi{{with index $.PaymentStats "paid"}} <span>{{.}}</span>{{end}}</a>
-            <a class="merchant-row-button {{if eq .PaymentStatusFilter "pending"}}is-active{{end}}" href="{{.ActivityPaymentsURL}}?status=pending">Varlık seçilmedi{{with index $.PaymentStats "pending"}} <span>{{.}}</span>{{end}}</a>
-            <a class="merchant-row-button {{if eq .PaymentStatusFilter "awaiting_payment"}}is-active{{end}}" href="{{.ActivityPaymentsURL}}?status=awaiting_payment">Ödeme bekliyor{{with index $.PaymentStats "awaiting_payment"}} <span>{{.}}</span>{{end}}</a>
-            <a class="merchant-row-button {{if eq .PaymentStatusFilter "expired"}}is-active{{end}}" href="{{.ActivityPaymentsURL}}?status=expired">Süresi doldu{{with index $.PaymentStats "expired"}} <span>{{.}}</span>{{end}}</a>
-            <a class="merchant-row-button {{if eq .PaymentStatusFilter "failed"}}is-active{{end}}" href="{{.ActivityPaymentsURL}}?status=failed">Hatalı{{with index $.PaymentStats "failed"}} <span>{{.}}</span>{{end}}</a>
-            <a class="merchant-row-button {{if eq .PaymentStatusFilter "underpaid"}}is-active{{end}}" href="{{.ActivityPaymentsURL}}?status=underpaid">Eksik{{with index $.PaymentStats "underpaid"}} <span>{{.}}</span>{{end}}</a>
-            <a class="merchant-row-button {{if eq .PaymentStatusFilter "overpaid"}}is-active{{end}}" href="{{.ActivityPaymentsURL}}?status=overpaid">Fazla{{with index $.PaymentStats "overpaid"}} <span>{{.}}</span>{{end}}</a>
-            <a class="merchant-row-button {{if eq .PaymentStatusFilter "partial_paid"}}is-active{{end}}" href="{{.ActivityPaymentsURL}}?status=partial_paid">Kısmi{{with index $.PaymentStats "partial_paid"}} <span>{{.}}</span>{{end}}</a>
+            {{range .PaymentFilters}}
+            <a class="merchant-row-button{{if .Active}} is-active{{end}}" href="{{.URL}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}{{if .Count}} <span>{{.Count}}</span>{{end}}</a>
+            {{end}}
           </div>
+          {{end}}
           <span class="admin-data-count" data-merchant-live>{{.ActivityPaymentPage.From}}–{{.ActivityPaymentPage.To}} / {{.ActivityPaymentPage.Total}} ödeme</span>
         </div>
         <div class="adm-wrap rounded-none border-0 merchant-activity-wrap">
@@ -586,9 +595,18 @@
               <tr>
                 <td>
                   <div class="merchant-activity-cell">
+                    {{if .ProductName}}
+                    <strong class="merchant-activity-title" title="{{.ProductName}}">{{.ProductName}}</strong>
+                    <small class="merchant-activity-muted" title="{{.OrderID}}">{{.UserID}} · {{.ShortID}}</small>
+                    {{else}}
                     <strong class="merchant-activity-title">{{if .OrderID}}{{.OrderID}}{{else}}—{{end}}</strong>
                     {{if or (ne .ProductID "-") (ne .UserID "-")}}<small class="merchant-activity-muted">{{.UserID}} · {{.ProductID}}</small>{{end}}
+                    {{end}}
                     <span class="merchant-activity-mono" title="{{.CheckoutURL}}">{{.CheckoutURL}}</span>
+                    <small class="checkout-origin">
+                      <span>Ülke {{template "merchant-checkout-country" .}}</span>
+                      <span>IP {{if .CheckoutIP}}<bdi class="checkout-ip" dir="ltr">{{.CheckoutIP}}</bdi>{{else}}—{{end}}</span>
+                    </small>
                   </div>
                 </td>
                 <td><strong class="merchant-activity-title">{{if .AmountDisplay}}{{.AmountDisplay}}{{else}}{{.Amount}} {{.Currency}}{{end}}</strong></td>
@@ -602,16 +620,16 @@
                 <td><time class="merchant-activity-time" title="{{.CreatedAt}}">{{printf "%.16s" .CreatedAt}}</time></td>
               </tr>
               {{else}}
-              <tr><td colspan="5" class="py-8 text-center text-sm text-muted">Henüz ödeme aktivitesi yok.</td></tr>
+              <tr><td colspan="5" class="py-8 text-center text-sm text-muted">{{if .ActivityPaymentPage.OutOfRange}}Bu sayfada ödeme yok.{{else if .PaymentStatusFilter}}Bu durumda ödeme yok.{{else if .PaymentProductName}}Bu link henüz açılmadı.{{else}}Henüz ödeme aktivitesi yok.{{end}}</td></tr>
               {{end}}
             </tbody>
           </table>
         </div>
         <div class="merchant-panel-pagination">
-          <span data-merchant-live>{{.ActivityPaymentPage.From}}–{{.ActivityPaymentPage.To}} / {{.ActivityPaymentPage.Total}} kayıt · sayfa {{.ActivityPaymentPage.Page}}{{if gt .ActivityPaymentPage.TotalPages 0}}/{{.ActivityPaymentPage.TotalPages}}{{else}}/1{{end}}</span>
+          <span data-merchant-live>{{template "merchant-page-summary" .ActivityPaymentPage}}</span>
           <div class="pg" data-merchant-live>
             {{if .ActivityPaymentPage.HasPrev}}<a href="{{.ActivityPaymentPage.PrevURL}}">‹ Önceki</a>{{else}}<span class="pg-disabled">‹ Önceki</span>{{end}}
-            {{if gt .ActivityPaymentPage.TotalPages 1}}{{range .ActivityPaymentPage.PageURLs}}{{if .Active}}<span class="pg-active">{{.Page}}</span>{{else}}<a href="{{.URL}}">{{.Page}}</a>{{end}}{{end}}{{else}}<span class="pg-active">1</span>{{end}}
+            {{if gt .ActivityPaymentPage.TotalPages 1}}{{range .ActivityPaymentPage.PageURLs}}{{if .Active}}<span class="pg-active">{{.Page}}</span>{{else}}<a href="{{.URL}}">{{.Page}}</a>{{end}}{{end}}{{else if not .ActivityPaymentPage.OutOfRange}}<span class="pg-active">1</span>{{end}}
             {{if .ActivityPaymentPage.HasNext}}<a href="{{.ActivityPaymentPage.NextURL}}">Sonraki ›</a>{{else}}<span class="pg-disabled">Sonraki ›</span>{{end}}
           </div>
         </div>
@@ -620,6 +638,10 @@
 
       {{if eq .ActivityTab "deposits"}}
       <div class="merchant-products-view" data-products-panel="deposits">
+        <div class="merchant-payment-context" data-merchant-live>
+          <span>Bu liste yalnızca zincirde görülen transferleri içerir.</span>
+          <a href="{{.ActivityPaymentsURL}}?status=canceled">İptal edilen ödemeler ({{.CanceledPaymentCount}})</a>
+        </div>
         <div class="admin-data-toolbar merchant-activity-server-toolbar">
           <span class="admin-data-count" data-merchant-live>{{.ActivityDepositPage.From}}–{{.ActivityDepositPage.To}} / {{.ActivityDepositPage.Total}} transfer</span>
           <span class="merchant-activity-order-note">Yeni transferler önce</span>
@@ -683,10 +705,10 @@
           </table>
         </div>
         <div class="merchant-panel-pagination">
-          <span data-merchant-live>{{.ActivityDepositPage.From}}–{{.ActivityDepositPage.To}} / {{.ActivityDepositPage.Total}} kayıt · sayfa {{.ActivityDepositPage.Page}}{{if gt .ActivityDepositPage.TotalPages 0}}/{{.ActivityDepositPage.TotalPages}}{{else}}/1{{end}}</span>
+          <span data-merchant-live>{{template "merchant-page-summary" .ActivityDepositPage}}</span>
           <div class="pg" data-merchant-live>
             {{if .ActivityDepositPage.HasPrev}}<a href="{{.ActivityDepositPage.PrevURL}}">‹ Önceki</a>{{else}}<span class="pg-disabled">‹ Önceki</span>{{end}}
-            {{if gt .ActivityDepositPage.TotalPages 1}}{{range .ActivityDepositPage.PageURLs}}{{if .Active}}<span class="pg-active">{{.Page}}</span>{{else}}<a href="{{.URL}}">{{.Page}}</a>{{end}}{{end}}{{else}}<span class="pg-active">1</span>{{end}}
+            {{if gt .ActivityDepositPage.TotalPages 1}}{{range .ActivityDepositPage.PageURLs}}{{if .Active}}<span class="pg-active">{{.Page}}</span>{{else}}<a href="{{.URL}}">{{.Page}}</a>{{end}}{{end}}{{else if not .ActivityDepositPage.OutOfRange}}<span class="pg-active">1</span>{{end}}
             {{if .ActivityDepositPage.HasNext}}<a href="{{.ActivityDepositPage.NextURL}}">Sonraki ›</a>{{else}}<span class="pg-disabled">Sonraki ›</span>{{end}}
           </div>
         </div>
@@ -777,7 +799,7 @@
           </table>
         </div>
         <div class="merchant-panel-pagination">
-          <span>{{.TransactionPage.From}}–{{.TransactionPage.To}} / {{.TransactionPage.Total}} kayıt · sayfa {{.TransactionPage.Page}}{{if gt .TransactionPage.TotalPages 0}}/{{.TransactionPage.TotalPages}}{{else}}/1{{end}}</span>
+          <span>{{template "merchant-page-summary" .TransactionPage}}</span>
           <div class="pg">
             {{if .TransactionPage.HasPrev}}<a href="{{.TransactionPage.PrevURL}}">‹ Önceki</a>{{else}}<span class="pg-disabled">‹ Önceki</span>{{end}}
             {{if gt .TransactionPage.TotalPages 1}}{{range .TransactionPage.PageURLs}}{{if .Active}}<span class="pg-active">{{.Page}}</span>{{else}}<a href="{{.URL}}">{{.Page}}</a>{{end}}{{end}}{{else}}<span class="pg-active">1</span>{{end}}
@@ -857,6 +879,7 @@
                   <td data-sort-value="{{.Amount}}"><strong class="text-sm text-ink">{{.AmountDisplay}}</strong></td>
                   <td>
                     <div class="merchant-row-actions">
+                      <a class="merchant-row-button" href="{{$.ActivityPaymentsURL}}?product_id={{.ID}}" aria-label="{{.Name}} ödemeleri">Ödemeler</a>
                       <button class="merchant-row-button" type="button" data-copy-value="{{.PaymentURL}}">Kopyala</button>
                       <button class="merchant-row-button" type="button"
                         data-open-dashboard-modal="payment-link-edit"
@@ -904,10 +927,13 @@
       {{end}}
 
       {{if eq .ProductsTab "links"}}
+      <div class="admin-data-toolbar merchant-activity-filter-toolbar">
+        {{template "merchant-payment-filters" .}}
+      </div>
       <div class="merchant-products-view" data-products-panel="links" data-merchant-live="grid">
         {{if .Payments}}
           <div class="admin-data-toolbar merchant-products-data-toolbar">
-            <input class="admin-data-search" type="search" placeholder="Sipariş, müşteri veya durum ara" aria-label="Checkout links ara" autocomplete="off" spellcheck="false" data-admin-table-search="merchant-links-table">
+            <input class="admin-data-search" type="search" placeholder="Sipariş, müşteri, durum, IP veya ülke ara" aria-label="Ödeme oturumlarında ara" autocomplete="off" spellcheck="false" data-admin-table-search="merchant-links-table">
             <span class="admin-data-count" data-admin-table-count="merchant-links-table" data-total="{{len .Payments}}" data-label="link">{{len .Payments}} link</span>
           </div>
           <div class="adm-wrap merchant-links-table-wrap">
@@ -923,15 +949,15 @@
               </thead>
               <tbody>
               {{range .Payments}}
-                <tr data-admin-table-row data-admin-table-key="{{.ID}}" data-search="{{.OrderID}} {{.ProductID}} {{.UserID}} {{.AmountDisplay}} {{.SelectedAsset}} {{.SelectedChain}} {{.Status}} {{.CheckoutURL}} {{.InvoiceURL}}">
+                <tr data-admin-table-row data-admin-table-key="{{.ID}}" data-search="{{.SearchText}}">
                   <td data-sort-value="{{.OrderID}}">
                     <span class="adm-asset merchant-link-table-main">
                       <button class="admin-expand-button" type="button" aria-label="{{.OrderID}} checkout detayını aç" aria-expanded="false" aria-controls="link-{{.ID}}-details" data-admin-table-toggle="{{.ID}}">
                         <span aria-hidden="true"></span>
                       </button>
-                      <strong>{{if .OrderID}}{{.OrderID}}{{else}}-{{end}}</strong>
+                      <strong title="{{.OrderID}}">{{if .ProductName}}{{.ProductName}}{{else if .OrderID}}{{.OrderID}}{{else}}-{{end}}</strong>
                     </span>
-                    {{if or (ne .ProductID "-") (ne .UserID "-")}}<span class="admin-vault-meta">{{.ProductID}} · {{.UserID}}</span>{{end}}
+                    {{if .ProductName}}<span class="admin-vault-meta">{{.ShortID}} · {{.UserID}}</span>{{else if or (ne .ProductID "-") (ne .UserID "-")}}<span class="admin-vault-meta">{{.ProductID}} · {{.UserID}}</span>{{end}}
                   </td>
                   <td data-sort-value="{{.Amount}}"><strong class="text-sm text-ink">{{.AmountDisplay}}</strong><span class="admin-vault-meta">{{.SelectedAsset}} / {{.SelectedChain}}</span></td>
                   <td data-sort-value="{{.Status}}"><span class="merchant-status-pill {{.StatusClass}}" title="{{.Status}}">{{.StatusLabel}}</span></td>
@@ -947,10 +973,13 @@
                   <td colspan="5">
                     <div class="admin-vault-detail merchant-link-detail">
                       <dl>
+                        {{if .ProductName}}<div><dt>Sipariş</dt><dd><code>{{.OrderID}}</code></dd></div>{{end}}
                         <div><dt>Ödeme linki</dt><dd><code>{{.CheckoutURL}}</code></dd></div>
                         <div><dt>Fatura</dt><dd><code>{{.InvoiceURL}}</code></dd></div>
                         <div><dt>Yatırma adresi</dt><dd>{{.DepositAddress}}</dd></div>
                         <div><dt>Müşteri</dt><dd>{{.UserID}}</dd></div>
+                        <div><dt>IP</dt><dd>{{if .CheckoutIP}}<bdi class="checkout-ip" dir="ltr">{{.CheckoutIP}}</bdi>{{else}}—{{end}}</dd></div>
+                        <div><dt>Ülke</dt><dd>{{template "merchant-checkout-country" .}}</dd></div>
                       </dl>
                     </div>
                   </td>
@@ -972,8 +1001,15 @@
           {{end}}
         {{else}}
           <div class="merchant-empty-state">
-            <strong>Henüz invoice veya checkout yok.</strong>
-            <span>Toolbar'dan tek kullanımlık invoice oluştur.</span>
+            {{if .PaymentPage.OutOfRange}}
+            <strong>Bu sayfada ödeme yok.</strong>
+            <a class="merchant-row-button" href="{{.PaymentPage.PrevURL}}">‹ {{if .PaymentPage.Total}}Son sayfaya dön{{else}}İlk sayfaya dön{{end}}</a>
+            {{else if .PaymentStatusFilter}}
+            <strong>Bu durumda ödeme yok.</strong>
+            {{else}}
+            <strong>Henüz ödeme talebi yok.</strong>
+            <span>Ödeme linki açıldığında veya fatura oluşturduğunuzda burada görünür.</span>
+            {{end}}
           </div>
         {{end}}
       </div>

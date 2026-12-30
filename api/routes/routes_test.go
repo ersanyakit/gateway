@@ -135,6 +135,11 @@ func TestPortalMutationJWTMountedBeforePortalPostRoutes(t *testing.T) {
 	liveIndex := strings.Index(source, `r.fiber.Get("/admin/recover/live-balance", handlers.HandleAdminSweepLiveBalance(dealerDeps))`)
 	pathIndex := strings.Index(source, `r.fiber.Get("/admin/recover/:chain_id", handlers.HandleAdminDashboard(dealerDeps))`)
 	genericIndex := strings.Index(source, `r.fiber.Get("/admin/:section", handlers.HandleAdminDashboard(dealerDeps))`)
+	guard := strings.Index(source, `r.fiber.Use("/admin", handlers.RequireAdmin(r.AdminRepo))`)
+	socket := strings.Index(source, `r.fiber.Get("/admin/live", handlers.HandleAdminLive(dealerDeps))`)
+	if guard < 0 || socket <= guard || socket >= genericIndex {
+		t.Fatal("admin live socket must follow RequireAdmin and precede the generic admin section")
+	}
 	if !(liveIndex >= 0 && pathIndex > liveIndex && genericIndex > pathIndex) {
 		t.Fatal("admin recover path routes must be registered after live-balance and before generic admin section route")
 	}

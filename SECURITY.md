@@ -6,7 +6,7 @@ This project handles payment and wallet-provider flows. Treat production access 
 
 - Do not commit `.env`, mnemonic phrases, API secrets, webhook secrets, database passwords, private keys, or signer credentials.
 - Generate `MASTER_KEY` from a secret manager or KMS-backed secret source. Use at least 32 bytes of entropy.
-- `MNEMONIC_PHRASE` is development-only until a real external signer is integrated. In production, private key material must not be exposed to app logs, the app database, HTTP responses, or routine operator shells.
+- `MNEMONIC_PHRASE` is for local software signing in development and tests only. In production, private key material must not be exposed to app logs, the app database, HTTP responses, or routine operator shells.
 - Rotate merchant API/webhook secrets if any plaintext secret is suspected to have been exposed.
 
 ## Production Signing
@@ -16,7 +16,7 @@ This project handles payment and wallet-provider flows. Treat production access 
 - `ALLOW_SOFTWARE_SIGNER_IN_PRODUCTION=true` is a legacy risk marker only; it does not allow production signing and `/api/v1/common/readiness` reports it as not launch-ready.
 - `SIGNER_MODE=kms`, `hsm`, `mpc`, `vault`, or another external custody mode requires an active custody adapter. Without one, production signing fails with an explicit integration-required error.
 - Production wallet address creation uses the custody adapter as a watch-only derivation boundary. Returned wallet metadata must contain address/key reference only; mnemonic/private key fields are JSON-omitted and remain empty.
-- The current chain transaction builders still use local private-key signing in non-production. In production those local secret-material boundaries fail closed even if an external adapter is registered, until chain-specific adapter signing is implemented.
+- The EVM, Bitcoin, Solana and TRON transaction builders support external signing. The built-in HTTP adapter uses `CUSTODY_SIGNER_URL` and requires `CUSTODY_SIGNER_HMAC_SECRET` in production. Verify address derivation and signing with the deployed provider for each enabled chain before launch. Production policy still blocks local access to secret key material.
 
 ## Database Migrations
 

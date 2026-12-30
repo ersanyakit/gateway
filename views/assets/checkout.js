@@ -42,7 +42,13 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 
     if (remaining <= 0) {
-      window.location.reload();
+      // The pay page can still be confirming a transfer received on time.
+      // Keep its socket open and let the status endpoint decide expiry.
+      if (document.body.classList.contains('crypto-pay-page')) {
+        document.dispatchEvent(new Event('checkout:deadline'));
+      } else {
+        window.location.reload();
+      }
       return;
     }
     window.setTimeout(tick, 1000);

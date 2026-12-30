@@ -56,6 +56,17 @@ func settlementFixture(t *testing.T) (deposits.Dependencies, models.Wallet) {
 // Exercise the real observation, finality, matching and ledger path with the
 // event shapes emitted by each listener. No RPC access or signing is needed.
 func TestDepositSettlementForRegisteredAssets(t *testing.T) {
+	testRegisteredAssetSettlement(t, false)
+}
+
+// The open checkout path must give the same credit and notification without
+// a scanner, persisted block or checkpoint, including repeated delivery.
+func TestCheckoutSettlementForRegisteredAssets(t *testing.T) {
+	testRegisteredAssetSettlement(t, true)
+}
+
+func testRegisteredAssetSettlement(t *testing.T, checkout bool) {
+	t.Helper()
 	ctx := t.Context()
 	deps, wallet := settlementFixture(t)
 	delivered := make(map[uuid.UUID]int)
@@ -80,8 +91,10 @@ func TestDepositSettlementForRegisteredAssets(t *testing.T) {
 			t.Fatalf("missing native asset for %s", constants.ChainName(chain))
 		}
 		blockHash := fmt.Sprintf("block-%d", chain)
-		if err := deps.TransactionRepo.EnsureOwnedBlock(ctx, chain, 100, blockHash, ""); err != nil {
-			t.Fatal(err)
+		if !checkout {
+			if err := deps.TransactionRepo.EnsureOwnedBlock(ctx, chain, 100, blockHash, ""); err != nil {
+				t.Fatal(err)
+			}
 		}
 		for _, a := range deps.AssetRegistry.ListByChain(chain) {
 			name := constants.ChainName(chain) + "/" + a.GetSymbol()
@@ -118,7 +131,7 @@ func TestDepositSettlementForRegisteredAssets(t *testing.T) {
 			}
 			payments = append(payments, payment)
 			confirmations := uint(1)
-			if !a.IsNative() {
+			if checkout || !a.IsNative() {
 				// Already confirmed at observation, bypassing the pending sweep.
 				confirmations = 2
 				ready++
@@ -135,55 +148,73 @@ func TestDepositSettlementForRegisteredAssets(t *testing.T) {
 				t.Fatalf("%s: %v", name, err)
 			}
 			fact.Finalized = confirmations >= fact.ConfirmationsRequired
+			if checkout {
+				for attempt := range 2 {
+					result, err := service.ProcessCheckoutDeposit(ctx, payment, fact)
+					if err != nil || result.PaymentsSettled != 1-attempt {
+						t.Fatalf("%s attempt %d: settled %d payments, %v", name, attempt, result.PaymentsSettled, err)
+					}
+				}
+				continue
+			}
 			if _, _, err := deps.ChainFactRepo.Record(ctx, &fact); err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
 		}
 	}
 
-	run := func(wantChanged bool, wantPaid int) {
-		t.Helper()
-		before := len(delivered)
-		result, err := service.ProcessBatch(ctx, 200)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, id := range constants.AllChainIDs() {
-			next := result.NextFinality[id]
-			if (len(delivered) == len(payments) && next != 0) || (len(delivered) < len(payments) && next != 101) {
-				t.Fatalf("next finality height for %s = %d after %d payments", constants.ChainName(id), next, len(delivered))
+	if checkout {
+		for _, model := range []any{&models.Block{}, &models.ChainState{}} {
+			var count int64
+			if err := deps.ChainFactRepo.DB().Model(model).Count(&count).Error; err != nil || count != 0 {
+				t.Fatalf("unexpected checkout %T records: %d, %v", model, count, err)
 			}
 		}
-		_, changed := result.ChangedMerchants[wallet.MerchantID]
-		if changed != wantChanged || len(result.ChangedMerchants) > 1 || result.PaymentsSettled != wantPaid || len(delivered)-before != wantPaid {
-			t.Fatalf("unexpected batch result: %+v", result)
+	} else {
+		run := func(wantChanged bool, wantPaid int) {
+			t.Helper()
+			before := len(delivered)
+			result, err := service.ProcessBatch(ctx, 200)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range constants.AllChainIDs() {
+				next := result.NextFinality[id]
+				if (len(delivered) == len(payments) && next != 0) || (len(delivered) < len(payments) && next != 101) {
+					t.Fatalf("next finality height for %s = %d after %d payments", constants.ChainName(id), next, len(delivered))
+				}
+			}
+			_, changed := result.ChangedMerchants[wallet.MerchantID]
+			if changed != wantChanged || len(result.ChangedMerchants) > 1 || result.PaymentsSettled != wantPaid || len(delivered)-before != wantPaid {
+				t.Fatalf("unexpected batch result: %+v", result)
+			}
 		}
-	}
-	run(true, ready)
-	run(false, 0)
-	if rows, err := deps.TransactionRepo.ListPendingFinality(ctx, 200); err != nil || len(rows) != 0 {
-		t.Fatalf("legacy worker picked up %d deposit transactions: %v", len(rows), err)
-	}
-	// With more pending deposits than fit into a batch, the scanner must
-	// rotate even if none of the confirmations advanced on the first network.
-	seen := make(map[uuid.UUID]bool)
-	for range len(payments) - ready {
-		rows, err := deps.DepositRepo.ListPendingFinality(ctx, 1)
-		if err != nil || len(rows) != 1 || seen[rows[0].ID] {
-			t.Fatalf("pending deposits starved after %d checks: %v", len(seen), err)
+		run(true, ready)
+		run(false, 0)
+		if rows, err := deps.TransactionRepo.ListPendingFinality(ctx, 200); err != nil || len(rows) != 0 {
+			t.Fatalf("legacy worker picked up %d deposit transactions: %v", len(rows), err)
 		}
-		seen[rows[0].ID] = true
-		if _, err := service.ProcessPendingDepositSafely(ctx, rows[0]); err != nil {
-			t.Fatal(err)
+		// With more pending deposits than fit into a batch, the scanner must
+		// rotate even if none of the confirmations advanced on the first network.
+		seen := make(map[uuid.UUID]bool)
+		for range len(payments) - ready {
+			rows, err := deps.DepositRepo.ListPendingFinality(ctx, 1)
+			if err != nil || len(rows) != 1 || seen[rows[0].ID] {
+				t.Fatalf("pending deposits starved after %d checks: %v", len(seen), err)
+			}
+			seen[rows[0].ID] = true
+			if _, err := service.ProcessPendingDepositSafely(ctx, rows[0]); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	for _, chain := range constants.AllChainIDs() {
-		if err := deps.ChainStateRepo.Update(ctx, &models.ChainState{ChainID: chain, LastProcessedBlock: 101}); err != nil {
-			t.Fatal(err)
+		for _, chain := range constants.AllChainIDs() {
+			if err := deps.ChainStateRepo.Update(ctx, &models.ChainState{ChainID: chain, LastProcessedBlock: 101}); err != nil {
+				t.Fatal(err)
+			}
 		}
+		run(true, len(payments)-ready)
+		run(false, 0)
 	}
-	run(true, len(payments)-ready)
-	run(false, 0)
 	balances, err := deps.LedgerRepo.MerchantBalances(ctx, wallet.MerchantID)
 	if err != nil {
 		t.Fatal(err)

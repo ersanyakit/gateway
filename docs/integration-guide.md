@@ -112,7 +112,7 @@ Signed endpoints include:
 
 Read endpoints generally require only `X-API-Key` or `Authorization: Bearer <api_key>`.
 
-Before sending production traffic, call `GET /api/v1/common/readiness` with the domain API key. It returns `200` only when the database, production gates, configured chains, listener workers, Trust Wallet Core HD wallet derivation, and latest RPC/provider health snapshots are ready; otherwise it returns `503` with the failing checks. Provider health snapshots are collected by the background worker and redact raw RPC URLs.
+Before sending production traffic, call `GET /api/v1/common/readiness` with the domain API key. In production it checks the database, production gates, configured chains, registered checkout watchers, Trust Wallet Core HD wallet derivation and RPC health snapshots. It returns `503` with the failing checks. A successful readiness check does not guarantee that an address index is up to date.
 
 ### Signature Algorithm
 
@@ -239,7 +239,11 @@ Idempotency conflict example: reusing the same key with a different payload retu
 
 If a selected asset requires conversion and no usable price is available, the create request returns HTTP 503 before opening a payment session. Retry later with the same payload and idempotency key, using a fresh timestamp and signature. On hosted checkout, a failed quote leaves the asset selection unchanged.
 
-Customer completes payment at `checkout_url`.
+Redirect the customer to `checkout_url`. Ask them to keep the payment page open through confirmation. Automatic lookup runs only while the pay page is open and checks the selected recipient, network and asset. Creating the payment or polling the merchant API alone does not start a watch.
+
+If the gateway verified a transfer with at least one network confirmation before the deadline, the hosted page can show `confirming` for up to 24 hours after expiry. New transfers cannot enter the session during that period. The customer can reopen the page to resume verification of the existing transaction. Wait for `paid` before fulfillment. For aggregate sessions, use the outstanding amount after each finalized partial payment. Address-only QR codes still require manual amount entry.
+
+If the customer returns while the session is still payable, the page checks recent activity again. There is no background scan of older history. The gateway checks up to 10 distinct candidates per lookup. Busy addresses, indexing delays, rate limits or internal native transfers through a contract can prevent discovery. For a known hash, follow [Transaction Rescan](#transaction-rescan). Fulfill only after confirming a successful payment.
 
 ## Create a Reusable Payment Link
 
@@ -331,7 +335,7 @@ Response:
 
 Static addresses are deterministic inside the authenticated domain/product/user/asset scope. The asset scope is `chain_id`, `symbol`, and optional `token`; repeated calls for the same domain/product/user/asset return the existing address. Unsupported chains or assets return the V1 error envelope before wallet creation.
 
-Deposits to this address are detected by blockchain listeners and can generate transaction/payment webhooks depending on the matching flow.
+Static addresses are not watched automatically. Collect the transaction hash from the sender or your own address index. Submit it with the network through signed `POST /api/v1/transaction/rescan` and verify the resulting transaction and ledger status. Issuing a static address alone does not trigger a webhook.
 
 ## Create Wallet Provider Wallet
 
@@ -380,7 +384,7 @@ GET /api/v1/wallet/list?user_id=customer_42
 GET /api/v1/wallet/balance?wallet_id=<uuid>
 ```
 
-Wallet-provider deposits are matched by address and posted to the ledger for that wallet. Use `GET /api/v1/wallet/balance` for wallet-scoped balances and `GET /api/v1/common/balance` for domain aggregate balances.
+Standalone wallets use the same [transaction rescan](#transaction-rescan) workflow as static addresses. The gateway checks ownership and finality before posting an eligible deposit to that wallet's ledger. Use `GET /api/v1/wallet/balance` for wallet-scoped balances and `GET /api/v1/common/balance` for domain aggregate balances.
 
 A legacy static wallet can retain its original product ID with a lowercase token component. Use the separate `token` field for the case-sensitive identifier. Wallet balances also include `token`. If multiple registered mints have the same folded spelling, the server avoids guessing which one owns a legacy key.
 
@@ -509,7 +513,7 @@ Terminal checkout example:
 }
 ```
 
-Detected deposits are held behind a confirmation gate before a payment becomes `paid`. If a finalized deposit is later invalidated by a reorg, the gateway reverses the ledger entries, marks the transaction `reorged`, and emits correction webhooks when callback settings are configured.
+The gateway verifies required confirmations before a payment can become `paid`. Checkout monitoring stops at a final outcome. If you suspect a later reorganization, reconcile the transaction and its ledger entries. Check for a `reorged` status and any correction webhooks. An inactive checkout does not continuously check past blocks for reorganizations.
 
 ## Create Payout Request
 
@@ -642,7 +646,7 @@ GET /api/v1/refund/history
 
 ## Transaction Rescan
 
-Use this when a blockchain transaction exists but was not processed or needs replay.
+Use this signed operation with the `transaction:rescan` scope for a known transfer, including a static wallet deposit or a missed checkout payment. It works with no browser open.
 
 ```http
 POST /api/v1/transaction/rescan
@@ -657,7 +661,7 @@ Request body:
 }
 ```
 
-The gateway re-fetches the transaction and replays wallet matching, payment matching, ledger posting, and webhook processing.
+The gateway verifies one transaction hash on the chosen network and checks wallet ownership, confirmations and payment rules. This operation can record canonical block evidence and process eligible deposits, ledger entries and webhooks. It does not start a continuous watch or reopen an expired checkout. Contract-internal payments can require an RPC provider with transaction trace support. Check the returned settlement counts and payment status before fulfilling an order.
 
 ## Webhooks
 
@@ -902,9 +906,9 @@ Event examples:
 
 1. Merchant backend creates a payment with `POST /api/v1/payment/create`.
 2. Merchant redirects customer to `checkout_url`.
-3. Customer selects chain/asset and pays.
-4. Gateway detects blockchain transaction.
-5. Gateway marks payment `paid`.
+3. Customer selects the network and asset, pays and keeps the payment page open.
+4. Gateway looks up recent transfers to the selected address and verifies candidate transactions.
+5. Gateway marks the payment `paid` when the confirmed transfer meets the payment rules.
 6. Gateway sends `payment_succeeded` webhook to the domain callback URL.
 7. Merchant verifies webhook signature.
 8. Merchant idempotently fulfills `order_id`.
@@ -913,9 +917,9 @@ Event examples:
 
 1. Merchant backend creates/reuses address with `POST /api/v1/payment/static-address`.
 2. Merchant shows the address to the customer.
-3. Gateway detects deposits to the address.
-4. Gateway sends transaction webhook events to the domain callback URL.
-5. Merchant verifies signature and credits the user based on `event_id`.
+3. Merchant obtains the transaction hash and submits the network and hash to `POST /api/v1/transaction/rescan`.
+4. Gateway verifies eligible transfers and emits applicable transaction events for the configured callback.
+5. Merchant verifies the signature and final status, then uses `event_id` to prevent duplicate credits.
 
 ### Payout Flow
 

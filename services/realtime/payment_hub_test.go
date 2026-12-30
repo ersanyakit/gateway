@@ -18,6 +18,9 @@ func TestCleanToken(t *testing.T) {
 	if got := cleanToken("   "); got != "" {
 		t.Fatalf("blank cleanToken = %q", got)
 	}
+	if got := cleanToken(allMerchantsRoom); got != "" {
+		t.Fatalf("checkout token can address the admin room: %q", got)
+	}
 }
 
 func TestPaymentHubMerchantRooms(t *testing.T) {

@@ -26,10 +26,11 @@ func TestIntegrationGuideMatchesEpic1PartnerContract(t *testing.T) {
 	requireContains(t, paymentSection, `"deposit_address"`)
 	requireContains(t, paymentSection, "Idempotency-Key")
 	requireContains(t, paymentSection, "409")
+	requireContains(t, paymentSection, "only while the pay page is open")
 	requireNotContains(t, paymentSection, `"success": true`)
 
 	staticSection := markdownSection(guide, "## Create Static Deposit Address", "## Create Wallet Provider Wallet")
-	for _, token := range []string{`"product_id"`, `"chain_id"`, `"token"`, `"created_at"`, "domain/product/user/asset"} {
+	for _, token := range []string{`"product_id"`, `"chain_id"`, `"token"`, `"created_at"`, "domain/product/user/asset", "Static addresses are not watched automatically", "POST /api/v1/transaction/rescan"} {
 		requireContains(t, staticSection, token)
 	}
 
@@ -135,27 +136,41 @@ func TestEpic2IntegrationEvidenceDocumentsEventDeliveryContract(t *testing.T) {
 	}
 }
 
-func TestChainFactBoundaryDocumentsIndexerContract(t *testing.T) {
+func TestChainFactBoundaryDocumentsCheckoutWatch(t *testing.T) {
 	docBytes, err := os.ReadFile("chain-fact-boundary.md")
 	if err != nil {
 		t.Fatalf("read chain fact boundary: %v", err)
 	}
 	doc := string(docBytes)
 	for _, token := range []string{
-		"Chain indexers produce durable chain facts",
-		"do not mark payments paid",
-		"post ledger entries",
-		"enqueue webhooks",
+		"only while the hosted pay page is open",
+		"X-Checkout-Watch: 1",
+		"no global block scanner",
+		"no persistent cursor",
+		"inserts no rows into `blocks` or `chain_states`",
+		"up to 10 distinct candidate hashes",
+		"internal native transfers",
+		"Index responses and balance changes cannot authorize credit",
+		"required confirmations",
+		"commit together",
 		"chain_id",
 		"log index",
 		"observed address",
 		"finality metadata",
-		"CHAIN_<id>_START_BLOCK",
-		"Default safe/latest startup is not historical backfill",
-		"Range replay/backfill remains",
-		"no-op by event id",
+		"CHAIN_<id>_WATCH_INDEX_URL",
+		"CHAIN_<id>_WATCH_RPC_URL",
+		"POST /api/v1/transaction/rescan",
+		"no-op by event ID",
 	} {
 		requireContains(t, doc, token)
+	}
+	for _, file := range []string{"chain-fact-boundary.md", "../README.md", "../README.tr.md", "../.env.sample"} {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireNotContains(t, string(data), "SCANNER_START_POLICY")
+		requireNotContains(t, string(data), "_START_BLOCK")
 	}
 }
 

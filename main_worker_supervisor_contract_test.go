@@ -6,6 +6,24 @@ import (
 	"testing"
 )
 
+func TestProviderHealthIsIdleLocallyUnlessRequired(t *testing.T) {
+	for _, tc := range []struct{ key, value string }{
+		{"", ""}, {"APP_ENV", "production"}, {"PROVIDER_FAILOVER_STRATEGY", "fail_closed"},
+		{"PROVIDER_HEALTH_REQUIRE_HASH", "true"}, {"PROVIDER_HEALTH_INTERVAL", "5m"},
+	} {
+		t.Setenv("APP_ENV", "development")
+		t.Setenv("PROVIDER_FAILOVER_STRATEGY", "prefer_healthy")
+		t.Setenv("PROVIDER_HEALTH_REQUIRE_HASH", "")
+		t.Setenv("PROVIDER_HEALTH_INTERVAL", "")
+		if tc.key != "" {
+			t.Setenv(tc.key, tc.value)
+		}
+		if periodicProviderHealthEnabled() != (tc.key != "") {
+			t.Fatalf("unexpected background probe policy for %q", tc.key)
+		}
+	}
+}
+
 func TestMainPeriodicWorkersAreOwnedBySupervisor(t *testing.T) {
 	sourceBytes, err := os.ReadFile("main.go")
 	if err != nil {

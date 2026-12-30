@@ -18,6 +18,7 @@ require (
 	github.com/mr-tron/base58 v1.2.0
 	github.com/nats-io/nats.go v1.39.1
 	github.com/okx/go-wallet-sdk/coins/tron v0.0.0-20260109084318-8b582cd9edc0
+	github.com/phuslu/iploc v1.0.20261215
 	github.com/pquerna/otp v1.5.0
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/swaggo/swag v1.16.6

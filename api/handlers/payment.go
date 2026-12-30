@@ -33,6 +33,7 @@ import (
 )
 
 type PaymentHandlerDeps struct {
+	WatchCheckout               func(models.PaymentSession, bool) func()
 	DomainRepo                  paymentDomainLookup
 	WalletRepo                  paymentWalletRepository
 	PaymentRepo                 paymentSessionRepository
@@ -63,6 +64,7 @@ type paymentWalletRepository interface {
 }
 
 type paymentSessionRepository interface {
+	RecordCheckoutOrigin(context.Context, uuid.UUID, string, string) (bool, error)
 	DB() *gorm.DB
 	Create(context.Context, *models.PaymentSession) error
 	FindByID(context.Context, uuid.UUID) (*models.PaymentSession, error)
@@ -613,7 +615,7 @@ func paymentSessionResponseStatus(session models.PaymentSession, now time.Time) 
 	if paymentStatusTerminal(session.Status) && !paymentSessionAggregatePartial(session) {
 		return session.Status
 	}
-	if !models.IsDonationLinkType(session.LinkType) && !now.IsZero() && session.ExpiresAt != nil && now.After(*session.ExpiresAt) {
+	if !now.IsZero() && checkoutDeadlinePassed(session, now) {
 		return models.PaymentStatusExpired
 	}
 	return session.Status
@@ -694,6 +696,13 @@ func checkoutPayerState(session models.PaymentSession, now time.Time) checkoutPa
 		SuccessPath: "/checkout/" + session.SessionToken + "/return/success",
 		ResultPath:  "/checkout/" + session.SessionToken + "/pay",
 		CancelPath:  "/checkout/" + session.SessionToken + "/cancel",
+	}
+	if session.AwaitingCheckoutConfirmations(now) {
+		state.Status = checkoutStateConfirming
+		state.Mode = "confirming"
+		state.TitleKey = "confirming"
+		state.BodyKey = "confirmingBody"
+		return state
 	}
 	status := paymentSessionResponseStatus(session, now)
 	switch status {
@@ -790,6 +799,10 @@ func checkoutStatusPayload(session models.PaymentSession, now time.Time) fiber.M
 	if state.Terminal && !state.Paid {
 		payload["result_path"] = state.ResultPath
 	}
+	if state.Status == checkoutStatePartialPaid && state.Payable && positiveTokenAmountRaw(session.ShortfallAmountRaw) {
+		payload["amount_display"] = formatPaymentAmount(session.ShortfallAmountRaw, session.SelectedDecimals, session.SelectedSymbol)
+		payload["payment_uri"] = paymentURI(session)
+	}
 	copyPaymentOutcomeFields(payload, session)
 	return payload
 }
@@ -857,13 +870,19 @@ func HandleCheckout(deps PaymentHandlerDeps) fiber.Handler {
 		if err != nil {
 			return renderPaymentError(c, fiber.StatusNotFound, checkoutText(checkoutLanguage(c), "sessionMissing"))
 		}
+		recordCheckoutOrigin(c, deps, session)
 		lang := checkoutLanguage(c)
 		checkoutState := checkoutPayerState(*session, time.Now())
+		// The picker reloads this route when its timer ends. Persist a computed
+		// expiry before showing the result so the panel sees the same state.
+		if checkoutState.Status == checkoutStateExpired && !paymentSessionTerminal(*session) {
+			return expireAndRenderCheckout(c, deps, session, lang)
+		}
 		if checkoutState.Terminal {
 			return renderCheckoutStateResultWithDeps(c, fiber.StatusOK, checkoutState, deps, session)
 		}
 		effectiveStatus := paymentSessionResponseStatus(*session, time.Now())
-		if effectiveStatus == models.PaymentStatusPaid {
+		if effectiveStatus == models.PaymentStatusPaid || session.AwaitingCheckoutConfirmations(time.Now()) {
 			return c.Redirect().To(checkoutLocalizedURL(session.SessionToken, "/pay", lang, ""))
 		}
 		if effectiveStatus == models.PaymentStatusAwaitingPayment || paymentSessionAggregatePartial(*session) {
@@ -878,17 +897,6 @@ func HandleCheckout(deps PaymentHandlerDeps) fiber.Handler {
 			}
 			return c.Redirect().To(checkoutLocalizedURL(session.SessionToken, "/pay", lang, ""))
 		}
-		if isSessionExpired(session) {
-			if err := markPaymentCanceledOrExpired(c.Context(), deps, session, models.PaymentStatusExpired); err != nil {
-				return renderPaymentError(c, fiber.StatusInternalServerError, checkoutText(lang, "failedBody"))
-			}
-			statusCode := fiber.StatusOK
-			if session.Status == models.PaymentStatusExpired {
-				statusCode = fiber.StatusGone
-			}
-			return renderCheckoutStateResultWithDeps(c, statusCode, checkoutPayerState(*session, time.Now()), deps, session)
-		}
-
 		selectedSymbol := strings.ToUpper(strings.TrimSpace(c.Query("asset")))
 		session = ensureCheckoutPickerWalletAddresses(c.Context(), deps, session)
 		options := checkoutAssetOptions(c.Context(), deps, *session, "")
@@ -941,7 +949,11 @@ func HandleCheckoutSelectAsset(deps PaymentHandlerDeps) fiber.Handler {
 		if err != nil {
 			return renderPaymentError(c, fiber.StatusNotFound, checkoutText(checkoutLanguage(c), "sessionMissing"))
 		}
+		recordCheckoutOrigin(c, deps, session)
 		lang := checkoutLanguage(c)
+		if session.AwaitingCheckoutConfirmations(time.Now()) {
+			return c.Redirect().To(checkoutLocalizedURL(session.SessionToken, "/pay", lang, ""))
+		}
 		if paymentSessionTerminal(*session) {
 			if session.Status == models.PaymentStatusPaid {
 				return c.Redirect().To(checkoutLocalizedURL(session.SessionToken, "/return/success", lang, ""))
@@ -952,13 +964,7 @@ func HandleCheckoutSelectAsset(deps PaymentHandlerDeps) fiber.Handler {
 			return renderCheckoutStateResultWithDeps(c, fiber.StatusOK, checkoutPayerState(*session, time.Now()), deps, session)
 		}
 		if isSessionExpired(session) {
-			if err := markPaymentCanceledOrExpired(c.Context(), deps, session, models.PaymentStatusExpired); err != nil {
-				return renderPaymentError(c, fiber.StatusInternalServerError, checkoutText(lang, "failedBody"))
-			}
-			if session.Status == models.PaymentStatusPaid {
-				return c.Redirect().To(checkoutLocalizedURL(session.SessionToken, "/return/success", lang, ""))
-			}
-			return renderPaymentError(c, fiber.StatusGone, checkoutText(lang, "expiredBody"))
+			return expireAndRenderCheckout(c, deps, session, lang)
 		}
 
 		chainID, err := strconv.ParseInt(c.FormValue("chain_id"), 10, 64)
@@ -1044,6 +1050,10 @@ func HandleCheckoutSelectAsset(deps PaymentHandlerDeps) fiber.Handler {
 			depositAddress,
 			quote,
 		)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			// A transfer or expiry can win the conditional update after quoting.
+			return c.Redirect().To(checkoutLocalizedURL(session.SessionToken, "/pay", lang, ""))
+		}
 		if err != nil {
 			return renderCheckoutWithError(c, deps, session, checkoutText(lang, "badAsset"))
 		}
@@ -1072,7 +1082,11 @@ func HandleCheckoutChangeAsset(deps PaymentHandlerDeps) fiber.Handler {
 		if err != nil {
 			return renderPaymentError(c, fiber.StatusNotFound, checkoutText(checkoutLanguage(c), "sessionMissing"))
 		}
+		recordCheckoutOrigin(c, deps, session)
 		lang := checkoutLanguage(c)
+		if session.AwaitingCheckoutConfirmations(time.Now()) {
+			return c.Redirect().To(checkoutLocalizedURL(session.SessionToken, "/pay", lang, ""))
+		}
 		if paymentSessionTerminal(*session) {
 			if session.Status == models.PaymentStatusPaid {
 				return c.Redirect().To(checkoutLocalizedURL(session.SessionToken, "/return/success", lang, ""))
@@ -1083,15 +1097,12 @@ func HandleCheckoutChangeAsset(deps PaymentHandlerDeps) fiber.Handler {
 			return renderCheckoutStateResultWithDeps(c, fiber.StatusOK, checkoutPayerState(*session, time.Now()), deps, session)
 		}
 		if isSessionExpired(session) {
-			if err := markPaymentCanceledOrExpired(c.Context(), deps, session, models.PaymentStatusExpired); err != nil {
-				return renderPaymentError(c, fiber.StatusInternalServerError, checkoutText(lang, "failedBody"))
-			}
-			if session.Status == models.PaymentStatusPaid {
-				return c.Redirect().To(checkoutLocalizedURL(session.SessionToken, "/return/success", lang, ""))
-			}
-			return renderPaymentError(c, fiber.StatusGone, checkoutText(lang, "expiredBody"))
+			return expireAndRenderCheckout(c, deps, session, lang)
 		}
 		updatedSession, err := deps.PaymentRepo.ResetSelection(c.Context(), session.SessionToken)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return c.Redirect().To(checkoutLocalizedURL(session.SessionToken, "/pay", lang, ""))
+		}
 		if err != nil {
 			return renderPaymentError(c, fiber.StatusInternalServerError, checkoutText(lang, "badAsset"))
 		}
@@ -1116,16 +1127,10 @@ func HandleCheckoutPay(deps PaymentHandlerDeps) fiber.Handler {
 		if err != nil {
 			return renderPaymentError(c, fiber.StatusNotFound, checkoutText(checkoutLanguage(c), "sessionMissing"))
 		}
+		recordCheckoutOrigin(c, deps, session)
 		lang := checkoutLanguage(c)
 		if isSessionExpired(session) && !paymentSessionTerminal(*session) {
-			if err := markPaymentCanceledOrExpired(c.Context(), deps, session, models.PaymentStatusExpired); err != nil {
-				return renderPaymentError(c, fiber.StatusInternalServerError, checkoutText(lang, "failedBody"))
-			}
-			statusCode := fiber.StatusOK
-			if session.Status == models.PaymentStatusExpired {
-				statusCode = fiber.StatusGone
-			}
-			return renderCheckoutStateResultWithDeps(c, statusCode, checkoutPayerState(*session, time.Now()), deps, session)
+			return expireAndRenderCheckout(c, deps, session, lang)
 		}
 		if session.Status == models.PaymentStatusPaid {
 			return c.Redirect().To(checkoutLocalizedURL(session.SessionToken, "/return/success", lang, ""))
@@ -1134,7 +1139,7 @@ func HandleCheckoutPay(deps PaymentHandlerDeps) fiber.Handler {
 		if checkoutState.Terminal {
 			return renderCheckoutStateResultWithDeps(c, fiber.StatusOK, checkoutState, deps, session)
 		}
-		if session.SelectedChainID != nil {
+		if checkoutState.Payable && session.SelectedChainID != nil {
 			available, reason, availabilityErr := paymentNetworkDepositAvailability(c.Context(), deps.NetworkOperationalStateRepo, *session.SelectedChainID)
 			if availabilityErr != nil {
 				return renderPaymentError(c, fiber.StatusServiceUnavailable, checkoutNetworkAvailabilityError)
@@ -1150,7 +1155,7 @@ func HandleCheckoutPay(deps PaymentHandlerDeps) fiber.Handler {
 		if session.SelectedChainID == nil || session.SelectedSymbol == "" || session.DepositAddress == "" {
 			return c.Redirect().To(checkoutLocalizedURL(session.SessionToken, "", lang, ""))
 		}
-		amountDisplay := formatPaymentAmount(session.ExpectedAmountRaw, session.SelectedDecimals, session.SelectedSymbol)
+		amountDisplay := formatPaymentAmount(checkoutAmountDue(*session), session.SelectedDecimals, session.SelectedSymbol)
 		if models.IsDonationLinkType(session.LinkType) {
 			amountDisplay = strings.ToUpper(strings.TrimSpace(session.SelectedSymbol))
 			if session.MatchedAmountRaw != "" {
@@ -1163,6 +1168,7 @@ func HandleCheckoutPay(deps PaymentHandlerDeps) fiber.Handler {
 		if deps.AssetRegistry != nil {
 			selectedLogoURL = deps.AssetRegistry.LogoURL(session.SelectedSymbol)
 		}
+		c.Set(fiber.HeaderCacheControl, "private, no-store")
 		return c.Render("gateway/pay", fiber.Map{
 			"Session":              session,
 			"Locale":               CheckoutMenu(lang, "/checkout/"+session.SessionToken+"/pay", ""),
@@ -1171,6 +1177,7 @@ func HandleCheckoutPay(deps PaymentHandlerDeps) fiber.Handler {
 			"ChainName":            checkoutChainName(*session.SelectedChainID),
 			"ChainLogoURL":         asset.ChainLogoURL(*session.SelectedChainID),
 			"AmountDisplay":        amountDisplay,
+			"AggregatePartial":     paymentSessionAggregatePartial(*session),
 			"IsDonation":           models.IsDonationLinkType(session.LinkType),
 			"ExpiresAtUnix":        checkoutExpiresAtUnix(session),
 			"ProductName":          productName,
@@ -1216,6 +1223,10 @@ func HandleCheckoutSocket(deps PaymentHandlerDeps) fiber.Handler {
 			}
 		}
 		return upgrader.Upgrade(c.RequestCtx(), func(conn *websocket.Conn) {
+			if deps.WatchCheckout != nil && !paymentSessionTerminal(*session) && session.SelectedChainID != nil {
+				release := deps.WatchCheckout(*session, false)
+				defer release()
+			}
 			deps.PaymentHub.Subscribe(session.SessionToken, conn, checkoutRealtimeEvent(*session, time.Now()))
 		})
 	}
@@ -1269,6 +1280,10 @@ func handleCheckoutQRCode(deps PaymentHandlerDeps, send func(fiber.Ctx, string) 
 		if err != nil {
 			return c.SendStatus(fiber.StatusNotFound)
 		}
+		c.Set(fiber.HeaderCacheControl, "private, no-store")
+		if session.AwaitingCheckoutConfirmations(time.Now()) {
+			return c.SendStatus(fiber.StatusConflict)
+		}
 		if !paymentSessionTerminal(*session) && session.SelectedChainID != nil {
 			available, reason, availabilityErr := paymentNetworkDepositAvailability(c.Context(), deps.NetworkOperationalStateRepo, *session.SelectedChainID)
 			if availabilityErr != nil {
@@ -1309,6 +1324,12 @@ func HandleCheckoutStatus(deps PaymentHandlerDeps) fiber.Handler {
 				})
 			}
 		}
+		// Only the pay page requests an address check during a disconnected
+		// WebSocket. Plain API status reads must never start a watcher.
+		if c.Get("X-Checkout-Watch") == "1" && deps.WatchCheckout != nil && session.SelectedChainID != nil && !paymentSessionTerminal(*session) {
+			deps.WatchCheckout(*session, true)
+		}
+		c.Set(fiber.HeaderCacheControl, "private, no-store")
 		return c.JSON(checkoutStatusPayload(*session, time.Now()))
 	}
 }
@@ -1332,11 +1353,15 @@ func HandleCheckoutCancel(deps PaymentHandlerDeps) fiber.Handler {
 		if err != nil {
 			return renderPaymentError(c, fiber.StatusNotFound, checkoutText(checkoutLanguage(c), "sessionMissing"))
 		}
+		recordCheckoutOrigin(c, deps, session)
 		lang := checkoutLanguage(c)
-		if paymentSessionAggregatePartial(*session) {
-			return renderCheckoutStateResultWithDeps(c, fiber.StatusOK, checkoutPayerState(*session, time.Now()), deps, session)
+		if session.AwaitingCheckoutConfirmations(time.Now()) {
+			return c.Redirect().To(checkoutLocalizedURL(session.SessionToken, "/pay", lang, ""))
 		}
-		if !paymentSessionTerminal(*session) {
+		if !paymentSessionTerminal(*session) && !isSessionExpired(session) {
+			if paymentSessionAggregatePartial(*session) {
+				return renderCheckoutStateResultWithDeps(c, fiber.StatusOK, checkoutPayerState(*session, time.Now()), deps, session)
+			}
 			var changed bool
 			session, changed, err = deps.PaymentRepo.Cancel(c.Context(), session.SessionToken)
 			if err != nil {
@@ -1344,6 +1369,12 @@ func HandleCheckoutCancel(deps PaymentHandlerDeps) fiber.Handler {
 			}
 			if changed {
 				notifyPaymentCancellation(c.Context(), deps, session)
+			}
+		}
+		// The deadline can also pass while Cancel is waiting for the row lock.
+		if isSessionExpired(session) && !paymentSessionTerminal(*session) {
+			if err := markPaymentCanceledOrExpired(c.Context(), deps, session, models.PaymentStatusExpired); err != nil {
+				return renderPaymentError(c, fiber.StatusInternalServerError, checkoutText(lang, "failedBody"))
 			}
 		}
 		// A concurrent settlement or expiry wins over a stale cancel page.
@@ -1975,6 +2006,24 @@ func checkoutReceiptRefs(session *models.PaymentSession, lang string) []fiber.Ma
 	return refs
 }
 
+func expireAndRenderCheckout(c fiber.Ctx, deps PaymentHandlerDeps, session *models.PaymentSession, lang string) error {
+	if err := markPaymentCanceledOrExpired(c.Context(), deps, session, models.PaymentStatusExpired); err != nil {
+		return renderPaymentError(c, fiber.StatusInternalServerError, checkoutText(lang, "failedBody"))
+	}
+	// A verified transfer may have won the race with the expiry row lock.
+	if session.AwaitingCheckoutConfirmations(time.Now()) {
+		return c.Redirect().To(checkoutLocalizedURL(session.SessionToken, "/pay", lang, ""))
+	}
+	if session.Status == models.PaymentStatusPaid && c.Method() == fiber.MethodPost {
+		return c.Redirect().To(checkoutLocalizedURL(session.SessionToken, "/return/success", lang, ""))
+	}
+	statusCode := fiber.StatusOK
+	if session.Status == models.PaymentStatusExpired {
+		statusCode = fiber.StatusGone
+	}
+	return renderCheckoutStateResultWithDeps(c, statusCode, checkoutPayerState(*session, time.Now()), deps, session)
+}
+
 func markPaymentCanceledOrExpired(ctx context.Context, deps PaymentHandlerDeps, session *models.PaymentSession, status string) error {
 	if session == nil || paymentSessionTerminal(*session) {
 		return nil
@@ -2032,6 +2081,13 @@ func deliverPaymentWebhook(ctx context.Context, deps PaymentHandlerDeps, session
 	}
 }
 
+func checkoutAmountDue(session models.PaymentSession) string {
+	if paymentSessionAggregatePartial(session) {
+		return session.ShortfallAmountRaw
+	}
+	return session.ExpectedAmountRaw
+}
+
 func paymentURI(session models.PaymentSession) string {
 	if session.DepositAddress == "" || session.SelectedChainID == nil {
 		return ""
@@ -2039,7 +2095,8 @@ func paymentURI(session models.PaymentSession) string {
 	if session.SelectedToken != nil && *session.SelectedToken != "" {
 		return session.DepositAddress
 	}
-	if models.IsDonationLinkType(session.LinkType) || strings.TrimSpace(session.ExpectedAmountRaw) == "" {
+	amount := checkoutAmountDue(session)
+	if models.IsDonationLinkType(session.LinkType) || strings.TrimSpace(amount) == "" {
 		switch *session.SelectedChainID {
 		case constants.Bitcoin:
 			return "bitcoin:" + session.DepositAddress
@@ -2053,18 +2110,23 @@ func paymentURI(session models.PaymentSession) string {
 	}
 	switch *session.SelectedChainID {
 	case constants.Bitcoin:
-		return "bitcoin:" + session.DepositAddress + "?amount=" + url.QueryEscape(formatRawDecimal(session.ExpectedAmountRaw, session.SelectedDecimals))
+		return "bitcoin:" + session.DepositAddress + "?amount=" + url.QueryEscape(formatRawDecimal(amount, session.SelectedDecimals))
 	case constants.Solana:
-		return "solana:" + session.DepositAddress + "?amount=" + url.QueryEscape(formatRawDecimal(session.ExpectedAmountRaw, session.SelectedDecimals))
+		return "solana:" + session.DepositAddress + "?amount=" + url.QueryEscape(formatRawDecimal(amount, session.SelectedDecimals))
 	case constants.TRON, constants.TRONTestnet:
 		return session.DepositAddress
 	default:
-		return fmt.Sprintf("ethereum:%s@%d?value=%s", session.DepositAddress, *session.SelectedChainID, session.ExpectedAmountRaw)
+		return fmt.Sprintf("ethereum:%s@%d?value=%s", session.DepositAddress, *session.SelectedChainID, amount)
 	}
 }
 
 func isSessionExpired(session *models.PaymentSession) bool {
-	return session != nil && !models.IsDonationLinkType(session.LinkType) && session.ExpiresAt != nil && time.Now().After(*session.ExpiresAt)
+	return session != nil && checkoutDeadlinePassed(*session, time.Now())
+}
+
+func checkoutDeadlinePassed(session models.PaymentSession, now time.Time) bool {
+	return !models.IsDonationLinkType(session.LinkType) && session.ExpiresAt != nil &&
+		now.After(*session.ExpiresAt) && !session.AwaitingCheckoutConfirmations(now)
 }
 
 func checkoutExpiresAtUnix(session *models.PaymentSession) int64 {

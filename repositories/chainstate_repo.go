@@ -28,15 +28,10 @@ func (r *ChainStateRepo) Get(ctx context.Context, chainID constants.ChainID) (*m
 	}
 
 	var state models.ChainState
-	db := r.db.WithContext(ctx)
-	err := db.First(&state, eq("chain_id", chainID)).Error
+	err := r.db.WithContext(ctx).First(&state, eq("chain_id", chainID)).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		// Another scanner may already have published a checkpoint.
-		initial := models.ChainState{ChainID: chainID}
-		if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&initial).Error; err != nil {
-			return nil, err
-		}
-		err = db.First(&state, eq("chain_id", chainID)).Error
+		// Legacy finality reads must not create checkpoints. Update is an upsert.
+		return &models.ChainState{ChainID: chainID}, nil
 	}
 	if err != nil {
 		return nil, err

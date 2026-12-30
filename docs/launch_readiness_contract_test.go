@@ -4,7 +4,26 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"core/services/dbmigrations"
 )
+
+func TestProductionMigrationGuideMatchesLatestArtifact(t *testing.T) {
+	guide, err := os.ReadFile("production-migration-discipline.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest, err := dbmigrations.LatestID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(guide)
+	const setting = "GATEWAY_DB_MIGRATION_VERSION="
+	if strings.Count(doc, setting) != 1 || !strings.Contains(doc, "`"+setting+latest+"`") {
+		t.Fatalf("production-migration-discipline.md must specify exactly one release setting, %s%s", setting, latest)
+	}
+	requireContains(t, doc, "- `"+latest+"`")
+}
 
 func TestControlledLaunchReadinessSeparatesReadinessLevels(t *testing.T) {
 	docBytes, err := os.ReadFile("controlled-launch-readiness.md")
@@ -25,6 +44,7 @@ func TestControlledLaunchReadinessSeparatesReadinessLevels(t *testing.T) {
 		"Deposit finality gates settlement",
 		"/api/v1/common/readiness",
 		"External signer mode is implemented and tested",
+		"deployment-specific signer verification",
 		"AML/KYT, sanctions screening, travel-rule obligations",
 		"Archive/quorum provider strategy is defined",
 		"Unsupported scale claims are explicitly rejected",

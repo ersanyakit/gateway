@@ -27,6 +27,8 @@ Current artifacts:
 - `202612290015_outbound_whitelist_address_case` adds `OutboundAddressWhitelist.CasePreserved` with a false default.
 - `202612300016_transaction_locks` adds `models.TransactionLock`. Writers create a row on first use of a logical lock key. No backfill is needed.
 - `202612300017_support_inbox` adds `models.SupportRequest` for support, token listing and partnership inquiries. Include these records in access controls and backups.
+- `202612300018_payment_checkout_origin` adds nullable `checkout_ip` and `checkout_country_code` columns to `payment_sessions` for the first checkout visit. Leave historical values unknown. Restrict access to visitor addresses in the database and backups.
+- `202612300019_checkout_pending_transfers` adds nullable `checkout_pending_transfers` (JSON in a text column) and `checkout_pending_until` (timestamp) to `payment_sessions`. The bounded list holds references to transfers verified within the original payment window. These transfers can receive confirmations for up to 24 hours after expiry. The deadline for new payments stays unchanged. Leave both columns null for existing sessions. This migration requires no block storage or historical backfill.
 
 Verification owner for all artifacts is `services/database.VerifySchema`.
 
@@ -59,7 +61,7 @@ go run ./cmd/gateway-db rebuild-balances
 
 Before enabling payouts and refunds, obtain the original verified addresses for Solana, TRON and Bitcoin. Re-enter them through the administrator whitelist form with their original capitalization. Check global entries too. Historical entries lost case information and no longer authorize non-EVM transfers. Toggling their active flag cannot recover the original address. Keep affected withdrawals disabled if the original cannot be verified.
 
-After verification and backfills, record `GATEWAY_DB_MIGRATION_VERSION=202612300017_support_inbox` for this release. The command prints the verified version. It does not edit deployment configuration.
+After verification and backfills, set `GATEWAY_DB_MIGRATION_VERSION=202612300019_checkout_pending_transfers` in the deployment configuration for this release. Check that the value matches the version printed by `gateway-db verify`. The command leaves deployment configuration unchanged.
 
 Retire all previous writers before the rebuild. In particular, older versions folded case-sensitive token identifiers. New versions preserve exact Base58 identities, and reads fall back to the journal when legacy rows are present. Compare the resulting wallet, domain and merchant balances against the journal before reopening traffic. Rebuilding is repeatable. Avoid a mixed-version rollback that writes the old keys again.
 
@@ -127,4 +129,4 @@ Keep all writers offline until the job is complete. GORM can rebuild indexes and
 
 ## Rollback
 
-Keep writers stopped on failure. Record the completed steps and preserve evidence before changing the target again. New tables can remain in place when the prior release has been tested against the upgraded schema. Check the prior release's locking, ledger, UUID, address-case and checkpoint assumptions before downgrading. A code rollback alone cannot undo data reconciliation, changed constraints or rebuilt projections. If compatibility is uncertain, use the rehearsed restore or forward-repair procedure. Reconcile any events and external transfers since the backup before permitting writes again.
+Keep writers stopped on failure. Record the completed steps and preserve evidence before changing the target again. New tables can remain in place when the prior release has been tested against the upgraded schema. Check the prior release's locking, ledger, UUID, address-case and checkpoint assumptions before downgrading. Reconcile transfers awaiting confirmation before starting an older release that may expire those sessions. A code rollback alone cannot undo data reconciliation, changed constraints or rebuilt projections. If compatibility is uncertain, use the rehearsed restore or forward-repair procedure. Reconcile any events and external transfers since the backup before permitting writes again.

@@ -16,6 +16,21 @@ func TestChainStateUpdateRejectsNil(t *testing.T) {
 	}
 }
 
+func TestChainStateReadDoesNotCreateCheckpoint(t *testing.T) {
+	db := openRepositoryTestDB(t)
+	if err := db.AutoMigrate(&models.ChainState{}); err != nil {
+		t.Fatal(err)
+	}
+	repo := NewChainStateRepo(db)
+	state, err := repo.Get(t.Context(), constants.Ethereum)
+	if err != nil || state.ChainID != constants.Ethereum || state.LastProcessedBlock != 0 {
+		t.Fatalf("empty state = %v, %v", state, err)
+	}
+	if rows, err := repo.ListAll(t.Context()); err != nil || len(rows) != 0 {
+		t.Fatalf("unexpected checkpoints: %v, %v", rows, err)
+	}
+}
+
 func TestChainStateUpdateRejectsUnsupportedChain(t *testing.T) {
 	repo := NewChainStateRepo(nil)
 	err := repo.Update(context.Background(), &models.ChainState{ChainID: constants.ChainID(554576)})

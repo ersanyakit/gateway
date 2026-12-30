@@ -40,6 +40,7 @@ type DealerOverviewView struct {
 type DealerOverviewStatus struct {
 	Label   string
 	Tone    string
+	URL     string
 	Count   int64
 	Percent int64
 }
@@ -163,7 +164,8 @@ func (v *DealerOverviewView) setStatuses(counts map[string]int64) {
 		{Label: "Tamamlandı", Tone: "paid", Count: counts[models.PaymentStatusPaid]},
 		{Label: "Ödeme bekleniyor", Tone: "open", Count: v.OpenCount},
 		{Label: "Eksik veya fazla", Tone: "mismatch", Count: v.MismatchCount},
-		{Label: "Süresi doldu, iptal veya hata", Tone: "closed", Count: counts[models.PaymentStatusExpired] + counts[models.PaymentStatusCanceled] + counts[models.PaymentStatusFailed]},
+		{Label: "İptal edilenler", Tone: "canceled", URL: merchantDashboardActivityPaymentsURL + "?status=canceled", Count: counts[models.PaymentStatusCanceled]},
+		{Label: "Süresi dolanlar ve hatalar", Tone: "closed", Count: counts[models.PaymentStatusExpired] + counts[models.PaymentStatusFailed]},
 	}
 	var total int64
 	for _, row := range rows {

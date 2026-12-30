@@ -78,6 +78,7 @@ type Router struct {
 	DomainService               *services.DomainService
 	PaymentHub                  *realtime.PaymentHub
 	TxRescanService             *txrescan.Service
+	CheckoutWatchers            map[constants.ChainID]*txrescan.CheckoutWatcher
 }
 
 func newHTTPApp(devMode bool) *fiber.App {
@@ -113,10 +114,11 @@ func newHTTPApp(devMode bool) *fiber.App {
 func NewRouter(db *gorm.DB) *Router {
 	devMode := isDevelopmentEnv()
 	r := &Router{
-		db:            db,
-		fiber:         newHTTPApp(devMode),
-		assetRegistry: configurations.NewAssetRegistry(),
-		blockchains:   configurations.NewChainFactory(),
+		CheckoutWatchers: make(map[constants.ChainID]*txrescan.CheckoutWatcher),
+		db:               db,
+		fiber:            newHTTPApp(devMode),
+		assetRegistry:    configurations.NewAssetRegistry(),
+		blockchains:      configurations.NewChainFactory(),
 	}
 
 	opsLogger := middleware.NewOperationalLogger()
@@ -331,6 +333,7 @@ func NewRouter(db *gorm.DB) *Router {
 	r.fiber.Get("/admin/2fa/verify", handlers.HandleAdminTOTPVerify(r.AdminRepo))
 	r.fiber.Post("/admin/2fa/verify", middleware.RateLimitAdminAuth(), handlers.HandleAdminTOTPVerifySubmit(r.AdminRepo))
 	r.fiber.Use("/admin", handlers.RequireAdmin(r.AdminRepo))
+	r.fiber.Get("/admin/live", handlers.HandleAdminLive(dealerDeps))
 	r.fiber.Get("/admin/support", handlers.HandleAdminSupport(r.db, r.AdminRepo))
 	r.fiber.Post("/admin/support/:id/close", middleware.RequireSameOrigin(), handlers.HandleAdminSupportClose(r.db, r.AdminRepo))
 	r.fiber.Get("/admin/admins", handlers.HandleAdminManageAdmins(dealerDeps))
@@ -368,6 +371,14 @@ func NewRouter(db *gorm.DB) *Router {
 	r.fiber.Get("/admin/:section", handlers.HandleAdminDashboard(dealerDeps))
 
 	paymentDeps := handlers.PaymentHandlerDeps{
+		WatchCheckout: func(p models.PaymentSession, once bool) func() {
+			if p.SelectedChainID != nil {
+				if watcher := r.CheckoutWatchers[*p.SelectedChainID]; watcher != nil {
+					return watcher.Watch(p, once)
+				}
+			}
+			return func() {}
+		},
 		DomainRepo:                  r.DomainRepo,
 		WalletRepo:                  r.WalletRepo,
 		PaymentRepo:                 r.PaymentRepo,
@@ -544,7 +555,7 @@ func resolveX402CheckoutPayment(ctx context.Context, repo *repositories.PaymentR
 		}
 		return x402svc.CheckoutPayment{}, err
 	}
-	if session == nil || !session.X402Enabled || session.Status != models.PaymentStatusAwaitingPayment {
+	if session == nil || !session.X402Enabled || session.Status != models.PaymentStatusAwaitingPayment || session.AwaitingCheckoutConfirmations(time.Now()) {
 		return x402svc.CheckoutPayment{}, x402svc.ErrCheckoutNotEligible
 	}
 	if session.ExpiresAt != nil && time.Now().After(*session.ExpiresAt) {

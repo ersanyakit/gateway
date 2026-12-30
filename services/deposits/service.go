@@ -41,6 +41,7 @@ type Dependencies struct {
 }
 
 type Service struct {
+	checkout                *models.PaymentSession
 	deps                    Dependencies
 	confirmationRequirement ConfirmationRequirementFunc
 }
@@ -525,7 +526,14 @@ func (s *Service) ensureDepositTransaction(ctx context.Context, fact models.Chai
 	if err != nil {
 		return summary, err
 	}
-	if err := s.deps.TransactionRepo.Create(txParam); err != nil {
+	if s.checkout != nil {
+		if wallet.ID != s.checkout.WalletID || wallet.MerchantID != s.checkout.MerchantID || wallet.DomainID != s.checkout.DomainID {
+			return summary, errors.New("checkout wallet changed")
+		}
+		if err := s.deps.TransactionRepo.CreateCheckoutTransaction(txParam, fact); err != nil {
+			return summary, err
+		}
+	} else if err := s.deps.TransactionRepo.Create(txParam); err != nil {
 		return summary, err
 	}
 	txModel, err := s.deps.TransactionRepo.BindWallet(ctx, uniqueHash, fact.SourceEventType, wallet)
@@ -601,6 +609,9 @@ func (s *Service) settleFinalizedTransaction(ctx context.Context, txModel *model
 	if err != nil {
 		return summary, err
 	}
+	if s.checkout != nil && (matchResult == nil || matchResult.Session == nil || matchResult.Session.ID != s.checkout.ID || !matchResult.Changed) {
+		return summary, errors.New("verified deposit did not match the open checkout")
+	}
 	if matchResult != nil && matchResult.Session != nil {
 		if matchResult.Changed {
 			summary.changedPayment = matchResult.Session
@@ -649,6 +660,14 @@ func (s *Service) factWithFinality(ctx context.Context, fact models.ChainFact) (
 		required = 1
 	}
 	confirmations := fact.Confirmations
+	if s.checkout != nil {
+		required = max(required, fact.ConfirmationsRequired, s.checkout.ConfirmationsRequired)
+		if !fact.Finalized || confirmations < required {
+			return fact, ErrFinalizedChainFactNotCanonical
+		}
+		fact.ConfirmationsRequired = required
+		return fact, nil
+	}
 	state, err := s.deps.ChainStateRepo.Get(ctx, fact.ChainID)
 	if err != nil {
 		return fact, fmt.Errorf("load chain state for deposit finality: %w", err)

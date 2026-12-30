@@ -267,6 +267,28 @@ func Artifacts() []Artifact {
 			VerificationQuery: "Verify support_requests and its status and time index.",
 			Verify:            "Run support request submission and administrator authorization tests.",
 		},
+		{
+			ID:                "202612300018_payment_checkout_origin",
+			Models:            []any{&models.PaymentSession{}},
+			Summary:           "Store the first checkout visitor's IP address and optional country code for dashboard use.",
+			ForwardPlan:       "Use the GORM migrator to add nullable checkout_ip and checkout_country_code columns to payment_sessions.",
+			LockImpact:        "Adding the two columns requires a brief schema lock on payment_sessions.",
+			Backfill:          "Leave historical values unknown. Do not infer the visitor from merchant activity.",
+			Rollback:          "Deploy the previous code with both nullable columns retained and restrict access to collected addresses.",
+			VerificationQuery: "database.VerifySchema checks both columns on payment_sessions.",
+			Verify:            "Run the payment checkout origin repository tests and the database migration and schema verification tests.",
+		},
+		{
+			ID:                "202612300019_checkout_pending_transfers",
+			Models:            []any{&models.PaymentSession{}},
+			Summary:           "Track a bounded list of transfers verified during checkout that still need confirmations, for up to 24 hours after expiry.",
+			ForwardPlan:       "Use GORM to add nullable checkout_pending_transfers (JSON in text) and checkout_pending_until (timestamp) to payment_sessions.",
+			LockImpact:        "Adding these columns requires a schema lock on payment_sessions.",
+			Backfill:          "Leave both fields NULL on existing sessions. No historical transaction or block scan is needed.",
+			Rollback:          "Keep both columns. Reconcile outstanding transfers before reverting to a version that expires sessions without checking them.",
+			VerificationQuery: "database.VerifySchema checks checkout_pending_transfers and checkout_pending_until on payment_sessions.",
+			Verify:            "Run go test -count=1 ./services/dbmigrations ./services/database ./repositories ./services/txrescan.",
+		},
 	}
 }
 

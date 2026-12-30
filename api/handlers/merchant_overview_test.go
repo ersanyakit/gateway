@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -66,9 +67,21 @@ func TestMerchantOverviewComparesWithPreviousPeriod(t *testing.T) {
 
 func TestMerchantOverviewStatusBreakdown(t *testing.T) {
 	view := &DealerOverviewView{OpenCount: 2, MismatchCount: 1}
-	view.setStatuses(map[string]int64{models.PaymentStatusPaid: 6, models.PaymentStatusExpired: 1})
-	if len(view.Statuses) != 4 || view.Statuses[0].Percent != 60 || view.Statuses[1].Percent != 20 || view.Statuses[3].Count != 1 {
-		t.Fatalf("statuses = %+v", view.Statuses)
+	view.setStatuses(map[string]int64{
+		models.PaymentStatusPaid:     8,
+		models.PaymentStatusCanceled: 5,
+		models.PaymentStatusExpired:  3,
+		models.PaymentStatusFailed:   1,
+	})
+	want := []DealerOverviewStatus{
+		{Label: "Tamamlandı", Tone: "paid", Count: 8, Percent: 40},
+		{Label: "Ödeme bekleniyor", Tone: "open", Count: 2, Percent: 10},
+		{Label: "Eksik veya fazla", Tone: "mismatch", Count: 1, Percent: 5},
+		{Label: "İptal edilenler", Tone: "canceled", Count: 5, Percent: 25, URL: "/merchant/dashboard/activity/payments?status=canceled"},
+		{Label: "Süresi dolanlar ve hatalar", Tone: "closed", Count: 4, Percent: 20},
+	}
+	if !slices.Equal(view.Statuses, want) {
+		t.Fatalf("statuses = %+v, want %+v", view.Statuses, want)
 	}
 	empty := &DealerOverviewView{}
 	empty.setStatuses(nil)

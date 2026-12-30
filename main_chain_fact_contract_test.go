@@ -505,19 +505,22 @@ func extractMainFunctionBody(t *testing.T, source, functionName string) string {
 	return ""
 }
 
-func TestDepositCheckpointWakesOnlyWhenRequiredHeightIsReached(t *testing.T) {
-	var watch depositCheckpoints
-	watch.watch(map[constants.ChainID]int64{constants.Ethereum: 112, constants.Bitcoin: 200})
-	if watch.reached(&models.ChainState{ChainID: constants.Ethereum, LastProcessedBlock: 111}) ||
-		watch.reached(&models.ChainState{ChainID: constants.Avalanche, LastProcessedBlock: 200}) {
-		t.Fatal("unrelated checkpoint woke the worker")
+func TestGatewayStartsIdleCheckoutWatchersOnly(t *testing.T) {
+	source, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
 	}
-	state := &models.ChainState{ChainID: constants.Ethereum, LastProcessedBlock: 112}
-	if !watch.reached(state) || watch.reached(state) {
-		t.Fatal("expected a single wake on the final checkpoint")
+	body := extractMainFunctionBody(t, string(source), "startChainInfrastructure")
+	if !strings.Contains(body, "txrescan.NewCheckoutWatcher(") || !strings.Contains(body, "router.CheckoutWatchers[chain.ChainID()] = worker") {
+		t.Fatal("each registered chain needs an idle watcher reachable from checkout")
 	}
-	if !watch.reached(&models.ChainState{ChainID: constants.Bitcoin, LastProcessedBlock: 201}) {
-		t.Fatal("other network's wake was lost")
+	for _, forbidden := range []string{"workers/listeners/", "NewRpcListener(", "ObserveScannedBlock", "ChainStateRepo.Update(", "ReplayHistoricalRange("} {
+		if strings.Contains(string(source), forbidden) {
+			t.Fatalf("gateway must not start block scans or write checkpoints through %q", forbidden)
+		}
+	}
+	if strings.Contains(body, "ChainStateRepo") {
+		t.Fatal("starting the gateway must not load, create or delete chain checkpoints")
 	}
 }
 

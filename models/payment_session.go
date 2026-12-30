@@ -65,6 +65,11 @@ type PaymentSession struct {
 	X402Enabled     bool     `gorm:"not null;default:false;index" json:"x402_enabled"`
 	IdempotencyKey  string   `gorm:"size:180;index" json:"idempotency_key,omitempty"`
 
+	// RecordCheckoutOrigin can fill missing details after creation. A later
+	// Save of a stale session must never replace the first checkout visitor.
+	CheckoutIP          string `gorm:"size:45;<-:create" json:"-"`
+	CheckoutCountryCode string `gorm:"size:2;<-:create" json:"-"`
+
 	SelectedChainID        *constants.ChainID `gorm:"type:bigint;index" json:"selected_chain_id,omitempty"`
 	SelectedToken          *string            `gorm:"type:varchar(128);index" json:"selected_token,omitempty"`
 	SelectedSymbol         string             `gorm:"size:20;index" json:"selected_symbol,omitempty"`
@@ -90,6 +95,11 @@ type PaymentSession struct {
 	ConfirmationsRequired uint       `gorm:"not null;default:1" json:"confirmations_required"`
 	ConfirmedAt           *time.Time `json:"confirmed_at,omitempty"`
 
+	// Only receipt references that passed ownership, inclusion and time
+	// checks, but still need confirmations. No block or provider payload.
+	CheckoutPendingTransfers []CheckoutPendingTransfer `gorm:"type:text;serializer:json" json:"-"`
+	CheckoutPendingUntil     *time.Time                `json:"-"`
+
 	WebhookEvent       string     `gorm:"size:64;index" json:"webhook_event,omitempty"`
 	WebhookSentAt      *time.Time `json:"webhook_sent_at,omitempty"`
 	WebhookAttempts    uint       `gorm:"not null;default:0" json:"webhook_attempts"`
@@ -98,4 +108,20 @@ type PaymentSession struct {
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type CheckoutPendingTransfer struct {
+	TxHash                string `json:"tx_hash"`
+	LogIndex              string `json:"log_index"`
+	AmountRaw             string `json:"amount_raw"`
+	ConfirmationsRequired uint   `json:"confirmations_required"`
+}
+
+// The grace period is for confirming existing transfers only. ExpiresAt
+// remains the deadline for accepting new payments.
+func (s PaymentSession) AwaitingCheckoutConfirmations(now time.Time) bool {
+	return len(s.CheckoutPendingTransfers) > 0 && s.CheckoutPendingUntil != nil &&
+		s.CheckoutPendingUntil.After(now) && s.PaidAt == nil &&
+		(s.Status == PaymentStatusAwaitingPayment ||
+			s.Status == PaymentStatusPartialPaid && s.PaymentOutcome == PaymentOutcomePartialAggregating)
 }

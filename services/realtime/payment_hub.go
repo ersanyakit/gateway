@@ -25,7 +25,7 @@ type PaymentEvent struct {
 	UpdatedAt    int64  `json:"updated_at"`
 }
 
-// MerchantEvent tells an open merchant panel that its data changed. It
+// MerchantEvent tells an open dashboard that its data changed. It
 // carries no payment data: the panel reloads its own authorized view.
 type MerchantEvent struct {
 	Event     string `json:"event"`
@@ -33,6 +33,7 @@ type MerchantEvent struct {
 }
 
 const merchantRoomPrefix = "merchant:"
+const allMerchantsRoom = merchantRoomPrefix + "all"
 
 type paymentClient struct {
 	conn    *websocket.Conn
@@ -85,6 +86,16 @@ func (h *PaymentHub) SubscribeMerchant(merchantID uuid.UUID, conn *websocket.Con
 	h.serve(merchantRoomPrefix+merchantID.String(), conn, MerchantEvent{Event: "merchant.connected", UpdatedAt: time.Now().UnixMilli()})
 }
 
+// SubscribeAdmin joins either one merchant's signal stream or the reserved
+// all-merchants room. Checkout tokens cannot address either room.
+func (h *PaymentHub) SubscribeAdmin(merchantID uuid.UUID, conn *websocket.Conn) {
+	room := allMerchantsRoom
+	if merchantID != uuid.Nil {
+		room = merchantRoomPrefix + merchantID.String()
+	}
+	h.serve(room, conn, MerchantEvent{Event: "admin.connected", UpdatedAt: time.Now().UnixMilli()})
+}
+
 // NotifyMerchant coalesces invalidations for slow browsers. The event name is
 // retained for panels already open when the gateway is upgraded.
 func (h *PaymentHub) NotifyMerchant(merchantID uuid.UUID) {
@@ -92,10 +103,12 @@ func (h *PaymentHub) NotifyMerchant(merchantID uuid.UUID) {
 		return
 	}
 	event := MerchantEvent{Event: "payments.changed", UpdatedAt: time.Now().UnixMilli()}
-	for _, client := range h.clients(merchantRoomPrefix + merchantID.String()) {
-		select {
-		case client.updates <- event:
-		default:
+	for _, room := range []string{merchantRoomPrefix + merchantID.String(), allMerchantsRoom} {
+		for _, client := range h.clients(room) {
+			select {
+			case client.updates <- event:
+			default:
+			}
 		}
 	}
 }

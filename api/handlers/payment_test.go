@@ -21,8 +21,10 @@ import (
 	"core/constants"
 	"core/models"
 	"core/repositories"
+	"core/services/realtime"
 	"core/types"
 
+	"github.com/fasthttp/websocket"
 	"github.com/gofiber/fiber/v3"
 	fiberhtml "github.com/gofiber/template/html/v3"
 	"github.com/google/uuid"
@@ -1348,6 +1350,86 @@ func TestHandleCheckoutStatusDoesNotReportExpiredWhenPersistenceFails(t *testing
 	}
 }
 
+func TestCheckoutPersistsExpiryAndNotifiesMerchant(t *testing.T) {
+	f := newHistoryFixture(t)
+	hub := realtime.NewPaymentHub()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err == nil {
+			hub.SubscribeMerchant(f.wallet.MerchantID, conn)
+		}
+	}))
+	defer server.Close()
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	expectEvent := func(want string) {
+		t.Helper()
+		var event realtime.MerchantEvent
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if err := conn.ReadJSON(&event); err != nil || event.Event != want {
+			t.Fatalf("merchant event = %q, err = %v, want %q", event.Event, err, want)
+		}
+	}
+	expectEvent("merchant.connected")
+
+	deps := PaymentHandlerDeps{PaymentRepo: f.deps.PaymentRepo, PaymentHub: hub}
+	app := fiber.New(fiber.Config{Views: fiberhtml.New("../../views", ".html")})
+	app.Get("/checkout/:token", HandleCheckout(deps))
+	app.Post("/checkout/:token/cancel", HandleCheckoutCancel(deps))
+	past, future := time.Now().Add(-time.Minute), time.Now().Add(time.Minute)
+	for _, tc := range []struct {
+		session models.PaymentSession
+		cancel  bool
+		code    int
+		expire  bool
+	}{
+		{models.PaymentSession{SessionToken: "picker", Status: models.PaymentStatusPending, ExpiresAt: &past}, false, 410, true},
+		{models.PaymentSession{SessionToken: "late-cancel", Status: models.PaymentStatusAwaitingPayment, ExpiresAt: &past}, true, 303, true},
+		{models.PaymentSession{SessionToken: "partial-due", Status: models.PaymentStatusPartialPaid, PaymentOutcome: models.PaymentOutcomePartialAggregating, ExpiresAt: &past}, true, 303, true},
+		{models.PaymentSession{SessionToken: "paid", Status: models.PaymentStatusPaid, ExpiresAt: &past}, false, 200, false},
+		{models.PaymentSession{SessionToken: "canceled", Status: models.PaymentStatusCanceled, ExpiresAt: &past}, false, 200, false},
+		{models.PaymentSession{SessionToken: "partial-final", Status: models.PaymentStatusPartialPaid, PaymentOutcome: models.PaymentOutcomePartialUnsupported, ExpiresAt: &past}, true, 303, false},
+		{models.PaymentSession{SessionToken: "partial-open", Status: models.PaymentStatusPartialPaid, PaymentOutcome: models.PaymentOutcomePartialAggregating, ExpiresAt: &future}, true, 200, false},
+		{models.PaymentSession{SessionToken: "donation", Status: models.PaymentStatusAwaitingPayment, LinkType: models.PaymentLinkTypeDonation, ExpiresAt: &past}, false, 303, false},
+	} {
+		token := tc.session.SessionToken
+		f.seed(t, tc.session)
+		method, path := http.MethodGet, "/checkout/"+token
+		if tc.cancel {
+			method, path = http.MethodPost, path+"/cancel"
+		}
+		resp, err := app.Test(httptest.NewRequest(method, path, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != tc.code {
+			t.Fatalf("%s status = %d, want %d", token, resp.StatusCode, tc.code)
+		}
+		if tc.expire {
+			expectEvent("payments.changed")
+		}
+		saved, err := f.deps.PaymentRepo.FindByToken(context.Background(), token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantStatus, wantWebhook := tc.session.Status, ""
+		if tc.expire {
+			wantStatus, wantWebhook = models.PaymentStatusExpired, constants.WebhookEventPaymentExpired
+		}
+		if saved.Status != wantStatus || saved.WebhookEvent != wantWebhook {
+			t.Fatalf("%s status/webhook = %s/%s, want %s/%s", token, saved.Status, saved.WebhookEvent, wantStatus, wantWebhook)
+		}
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+	if _, extra, err := conn.ReadMessage(); err == nil {
+		t.Fatalf("unchanged checkout triggered merchant event %s", extra)
+	}
+}
+
 func TestHandleCheckoutRendersTerminalStateWithoutPayLoop(t *testing.T) {
 	future := time.Now().Add(10 * time.Minute)
 	session := &models.PaymentSession{
@@ -2486,6 +2568,16 @@ func (r *fakePaymentSessionRepo) FindByToken(_ context.Context, token string) (*
 		}
 	}
 	return nil, gorm.ErrRecordNotFound
+}
+
+func (r *fakePaymentSessionRepo) RecordCheckoutOrigin(_ context.Context, id uuid.UUID, ip, country string) (bool, error) {
+	for _, s := range r.sessions {
+		if s.ID == id && s.CheckoutIP == "" {
+			s.CheckoutIP, s.CheckoutCountryCode = ip, country
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (r *fakePaymentSessionRepo) SelectAsset(_ context.Context, token string, chainID constants.ChainID, symbol string, assetToken *string, decimals uint8, amountRaw string, depositAddress string, quote *models.PriceQuote) (*models.PaymentSession, error) {

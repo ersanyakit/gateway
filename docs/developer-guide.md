@@ -103,7 +103,8 @@ Application startup flows through `main.go`:
 - `routes.NewRouter` builds the Fiber app, repositories, services, chain factory, asset registry, payment hub, portals, `/api/v1`, metrics, Swagger, and docs routes.
 - `services/database.Migrate` runs startup migrations outside production, or verifies schema in production.
 - The worker supervisor starts periodic workers.
-- Address index loading, admin bootstrap, chain infrastructure, and the HTTP server start.
+- The gateway loads its local wallet index and registers an idle checkout watcher for each network. Only a pay-page subscription or a fallback request checks the selected wallet. Startup does not begin a global block scan.
+- Admin bootstrap and HTTP server startup remain part of the application lifecycle.
 
 The main composition root is `application.CORE`. New shared dependencies should be wired through the composition root and `api/routes/routes.go` instead of hidden package globals.
 
@@ -125,7 +126,7 @@ Use the existing package boundaries:
 | Merchant/admin/checkout UI | `views/`, `views/assets/` |
 | OpenAPI output | `docs/swagger.yaml`, `docs/swagger.json`, `docs/docs.go` |
 
-Money-path changes must preserve the ownership rules in `docs/module-boundaries.md`. Chain listeners record facts; they do not directly mutate payments, ledger balances, webhooks, or sweeps. Deposit, payment, ledger, outbound, webhook, and reconciliation changes should cross boundaries through services, repositories, worker commands, or money events.
+Follow `docs/module-boundaries.md` and the [checkout deposit boundary](chain-fact-boundary.md). In `services/txrescan`, an address lookup returns candidate hashes. Verify the transaction and the required confirmations through the chain provider before calling `ProcessCheckoutDeposit`. The deposit service commits the receipt and financial changes together and sends updates only after commit. The explicit transaction rescan path remains available separately for known hashes.
 
 ## Common Changes
 
@@ -175,7 +176,7 @@ Rehearse [production migrations](production-migration-discipline.md) on a restor
 1. Add the chain ID, name, logo slug, and testnet classification in `constants/chains.go`.
 2. Implement the chain in `blockchain/chains/` and satisfy the shared chain interface.
 3. Register it in `application/configuration/chains.go`, including aliases.
-4. Add RPC env handling and listener start-block policy support when the chain has a listener.
+4. Implement bounded recipient and asset lookups in `services/txrescan`. Register provider overrides and test filters, cancellation, finality, repeated delivery and missed-payment recovery. Checkout discovery must leave block storage and scan cursors untouched.
 5. Add native asset and token deployments in `application/configuration/assets.go`.
 6. Add route/API/readiness/test coverage for chain discovery and address validation.
 7. Add static chain/coin assets when the UI needs logos.
@@ -252,7 +253,7 @@ go vet ./...
 
 - Do not run the server with `-tags walletcorefallback`; `main.go` rejects fallback server runs unless explicitly overridden for narrow debugging.
 - Do not use `SIGNER_MODE=software` for production custody. Production signing must remain behind an external signer mode such as KMS, HSM, MPC, or Vault.
-- Do not add money-path state changes directly in chain listeners.
+- Keep payment and ledger writes out of address lookup functions.
 - Do not write cross-module table updates from handlers just because a repository is reachable.
 - Do not bypass idempotency for payment, payout, refund, sweep, webhook, or ledger work.
 - Do not weaken HMAC signing, timestamp checks, API scopes, IP allowlist behavior, or replay protection for mutating partner API routes.

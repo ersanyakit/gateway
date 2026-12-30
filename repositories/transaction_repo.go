@@ -41,6 +41,10 @@ func (r *TransactionRepo) UniqueHash(params types.TransactionParam) (string, err
 }
 
 func (r *TransactionRepo) Create(params types.TransactionParam) error {
+	return r.create(params, nil)
+}
+
+func (r *TransactionRepo) create(params types.TransactionParam, checkout *models.ChainFact) error {
 	ctx := params.Context
 	if ctx == nil {
 		ctx = context.Background()
@@ -86,12 +90,39 @@ func (r *TransactionRepo) Create(params types.TransactionParam) error {
 		// order; following the same order here avoids an inverse-lock deadlock and
 		// lets an already-reorged transaction prove exact canonical reappearance in
 		// this same transaction.
-		if err := r.observeCanonicalBlockWithDB(ctx, tx, params.ChainID, *params.Block, blockHash, parentHash, uniqueHash, now); err != nil {
+		if checkout != nil {
+			stored, err := NewChainFactRepo(tx).FindByEventIDForUpdate(ctx, checkout.EventID)
+			if err != nil {
+				return err
+			}
+			if stored.ID != checkout.ID || !stored.Finalized || stored.ReorgedAt != nil || stored.BlockNumber != checkout.BlockNumber ||
+				!historicalBlockHashesEqual(stored.ChainID, stored.BlockHash, checkout.BlockHash) || !chainFactEconomicIdentityEqual(*stored, *checkout) {
+				return ErrChainFactInvalid
+			}
+		} else if err := r.observeCanonicalBlockWithDB(ctx, tx, params.ChainID, *params.Block, blockHash, parentHash, uniqueHash, now); err != nil {
 			return err
 		}
 		existing, found, err := r.findExistingForCreateWithDB(ctx, tx, uniqueHash)
 		if err != nil {
 			return err
+		}
+		if checkout != nil && found {
+			if existing.Status != models.TransactionStatusPendingConfirmation || existing.FinalizedAt != nil || existing.ReorgedAt != nil ||
+				existing.ConfirmationsRequired > checkout.ConfirmationsRequired || existing.BlockHash == "" ||
+				transactionBlockIdentityChanged(existing, *params.Block, blockHash) || !transactionEconomicIdentityEqual(existing, params, hash, logIndex) {
+				return invalidChainFact("checkout transaction conflicts with existing record")
+			}
+			// ConsumeChainFact already locked the pending deposit in this transaction.
+			var deposit models.Deposit
+			if err := tx.First(&deposit, eq("chain_fact_event_id", checkout.EventID)).Error; err != nil {
+				return err
+			}
+			if deposit.TransactionUniqueHash != uniqueHash || existing.WalletID == nil || deposit.WalletID == nil || *existing.WalletID != *deposit.WalletID ||
+				existing.MerchantID == nil || deposit.MerchantID == nil || *existing.MerchantID != *deposit.MerchantID ||
+				existing.DomainID == nil || deposit.DomainID == nil || *existing.DomainID != *deposit.DomainID {
+				return invalidChainFact("checkout transaction owner changed")
+			}
+			return nil
 		}
 		reviving := false
 		if found {

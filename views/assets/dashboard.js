@@ -5,10 +5,11 @@ document.addEventListener('DOMContentLoaded', function () {
   document.addEventListener('click', handleGenerateSecretClick);
   initMerchantWorkspace();
   initMerchantFastNavigation();
+  initAdminLive();
 });
 
 function initMerchantWorkspace() {
-  document.querySelectorAll('[data-merchant-live], [data-dashboard-modal]').forEach(function (region) {
+  document.querySelectorAll('[data-merchant-live], [data-admin-live], [data-dashboard-modal]').forEach(function (region) {
     region._serverHTML = region.innerHTML;
   });
   initPortalJWTProtection();
@@ -90,7 +91,7 @@ function initMerchantFastNavigation() {
 
   function finishPending() {
     document.body.removeAttribute('data-merchant-route-loading');
-    if (livePending) scheduleLiveRefresh();
+    resumeLive();
   }
 
   function renderRoute(url, html, pushHistory) {
@@ -172,8 +173,71 @@ function initMerchantFastNavigation() {
     navigate(url, null, false);
   });
 
-  // A notification contains no account data. Fetch the authorized view again,
-  // keeping the current query, draft forms, table state and scroll position.
+  var resumeLive = watchDashboardLive('/merchant/live', 'merchant.connected', function () {
+    if (!document.querySelector('[data-merchant-live]')) return;
+    var sequence = navigationSequence;
+    return loadRoute(new URL(window.location.href)).then(function (html) {
+      if (sequence !== navigationSequence || document.hidden) return false;
+      var incoming = new DOMParser().parseFromString(html, 'text/html').querySelector('.merchant-workbench');
+      var current = document.querySelector('.merchant-workbench');
+      if (!incoming || incoming.dataset.merchantId !== current.dataset.merchantId) {
+        // Session expired or the account changed in a different tab.
+        window.location.reload();
+        return;
+      }
+      refreshMerchantWorkspace(current, incoming);
+    });
+  }, function () { cache.clear(); });
+}
+
+function initAdminLive() {
+  var region = document.querySelector('[data-admin-live]');
+  if (!region) return;
+  var merchantID = region.dataset.adminLive;
+  var socketPath = '/admin/live' + (merchantID ? '?merchant_id=' + encodeURIComponent(merchantID) : '');
+  watchDashboardLive(socketPath, 'admin.connected', function () {
+    var path = window.location.pathname + window.location.search;
+    return fetch(path, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { 'Accept': 'text/html', 'X-Admin-Live': '1' },
+    }).then(function (response) {
+      if (response.redirected || response.status === 401 || response.status === 403) {
+        window.location.reload();
+        return;
+      }
+      if (!response.ok) throw new Error('Admin paneli yüklenemedi: HTTP ' + response.status);
+      return response.text();
+    }).then(function (html) {
+      if (!html) return;
+      if (document.hidden || path !== window.location.pathname + window.location.search) return false;
+      var parsed = new DOMParser().parseFromString(html, 'text/html');
+      var next = parsed.querySelector('[data-admin-live]');
+      if (!next || next.dataset.adminLive !== merchantID ||
+          next.querySelector('table[data-admin-table]').id !== region.querySelector('table[data-admin-table]').id) return;
+      if (next.closest('[data-admin-user]').dataset.adminUser !== region.closest('[data-admin-user]').dataset.adminUser) {
+        window.location.reload();
+        return;
+      }
+      var stats = document.querySelectorAll('[data-admin-live-stats]');
+      var updates = parsed.querySelectorAll('[data-admin-live-stats]');
+      if (stats.length !== updates.length) return;
+      var serverHTML = next.innerHTML;
+      stats.forEach(function (item, index) { patchLiveChildren(item, updates[index]); });
+      if (region._serverHTML !== serverHTML) {
+        // New withdrawal actions need a token. Keyed pending rows keep their
+        // original input, including any unsent rejection reason.
+        attachPortalJWTInputs(next);
+        refreshLiveTablePanel(region, next);
+        region._serverHTML = serverHTML;
+      }
+    });
+  });
+}
+
+// Notifications carry no account data. Fetch the authorized view again and
+// coalesce changes while a request, navigation or background tab blocks updates.
+function watchDashboardLive(socketPath, connectedEvent, refresh, invalidate) {
   var liveTimer = 0;
   var liveBusy = false;
   var livePending = false;
@@ -182,7 +246,7 @@ function initMerchantFastNavigation() {
 
   function scheduleLiveRefresh() {
     livePending = true;
-    cache.clear();
+    if (invalidate) invalidate();
     if (liveTimer || liveBusy || document.hidden || document.body.hasAttribute('data-merchant-route-loading')) return;
     liveTimer = window.setTimeout(refreshLiveRegions, Math.max(100, liveRetry, liveLast + 1000 - Date.now()));
   }
@@ -192,22 +256,9 @@ function initMerchantFastNavigation() {
     if (document.hidden || document.body.hasAttribute('data-merchant-route-loading')) return;
     livePending = false;
     liveLast = Date.now();
-    if (!document.querySelector('[data-merchant-live]')) return;
     liveBusy = true;
-    var sequence = navigationSequence;
-    loadRoute(new URL(window.location.href)).then(function (html) {
-      if (sequence !== navigationSequence || document.hidden) {
-        livePending = true;
-        return;
-      }
-      var incoming = new DOMParser().parseFromString(html, 'text/html').querySelector('.merchant-workbench');
-      var current = document.querySelector('.merchant-workbench');
-      if (!incoming || incoming.dataset.merchantId !== current.dataset.merchantId) {
-        // Session expired or the account changed in a different tab.
-        window.location.reload();
-        return;
-      }
-      refreshMerchantWorkspace(current, incoming);
+    Promise.resolve().then(refresh).then(function (applied) {
+      if (applied === false) livePending = true;
       liveRetry = 0;
     }).catch(function () {
       livePending = true;
@@ -224,7 +275,7 @@ function initMerchantFastNavigation() {
       window.setTimeout(connectLive, Math.min(30000, 1000 * Math.pow(2, attempt)), attempt + 1);
     }
     try {
-      socket = new WebSocket((window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host + '/merchant/live');
+      socket = new WebSocket((window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host + socketPath);
     } catch (error) {
       retry();
       return;
@@ -232,8 +283,8 @@ function initMerchantFastNavigation() {
     socket.addEventListener('message', function (event) {
       var payload;
       try { payload = JSON.parse(event.data); } catch (error) { return; }
-      if (payload.event === 'merchant.connected') attempt = 0;
-      if (payload.event === 'merchant.connected' || payload.event === 'payments.changed') scheduleLiveRefresh();
+      if (payload.event === connectedEvent) attempt = 0;
+      if (payload.event === connectedEvent || payload.event === 'payments.changed') scheduleLiveRefresh();
     });
     socket.addEventListener('close', retry);
   }
@@ -246,6 +297,9 @@ function initMerchantFastNavigation() {
     if (event.persisted) scheduleLiveRefresh();
   });
   if ('WebSocket' in window) connectLive(0);
+  return function resumeLive() {
+    if (livePending) scheduleLiveRefresh();
+  };
 }
 
 function refreshMerchantWorkspace(current, incoming) {
@@ -258,7 +312,7 @@ function refreshMerchantWorkspace(current, incoming) {
     if (region._serverHTML === html) return;
     switch (region.dataset.merchantLive) {
       case 'grid':
-        refreshMerchantTablePanel(region, next);
+        refreshLiveTablePanel(region, next);
         break;
       case 'settings':
         if (region.querySelector('[data-settings-dirty]')) return;
@@ -332,7 +386,7 @@ function refreshMerchantWorkspace(current, incoming) {
   attachPortalJWTInputs();
 }
 
-function refreshMerchantTablePanel(region, next) {
+function refreshLiveTablePanel(region, next) {
   var table = region.querySelector('table[data-admin-table]');
   var incoming = next.querySelector('table[data-admin-table]');
   if (!table || !incoming) {
@@ -347,8 +401,8 @@ function refreshMerchantTablePanel(region, next) {
     var badge = region.querySelector('.merchant-toolbar-badge');
     if (badge) patchLiveChildren(badge, next.querySelector('.merchant-toolbar-badge'));
     refreshMerchantGrid(table, incoming);
-    var pager = region.querySelector('.merchant-panel-pagination');
-    var nextPager = next.querySelector('.merchant-panel-pagination');
+    var pager = region.querySelector('.merchant-panel-pagination, [data-admin-pagination]');
+    var nextPager = next.querySelector('.merchant-panel-pagination, [data-admin-pagination]');
     if (pager && nextPager) {
       patchLiveChildren(pager, nextPager);
     } else if (pager || nextPager) {
@@ -1351,10 +1405,10 @@ function portalJWTToken() {
   return portalJWTCookie('gateway_portal_jwt');
 }
 
-function attachPortalJWTInputs() {
+function attachPortalJWTInputs(root) {
   var token = portalJWTToken();
   if (!token) return;
-  document.querySelectorAll('form').forEach(function (form) {
+  (root || document).querySelectorAll('form').forEach(function (form) {
     var method = (form.getAttribute('method') || 'get').toLowerCase();
     if (method !== 'post') return;
     var input = form.querySelector('input[name="_portal_jwt"]');
@@ -2334,6 +2388,9 @@ function refreshMerchantGrid(currentTable, incomingTable) {
   var left = wrap && wrap.scrollLeft;
   var top = wrap && wrap.scrollTop;
   var focus = currentTable.contains(document.activeElement) && document.activeElement;
+  var focusedRow = focus && focus.closest('tr');
+  var selection = focus && typeof focus.selectionStart === 'number' &&
+    [focus.selectionStart, focus.selectionEnd, focus.selectionDirection];
 
   function reconcile(attribute) {
     var selector = 'tr[' + attribute + ']';
@@ -2368,7 +2425,14 @@ function refreshMerchantGrid(currentTable, incomingTable) {
   var details = reconcile('data-admin-table-detail-for');
   enhanceAdminGridRows(currentTable, rows, true);
   currentTable._setAdminGridRows(rows, details);
-  if (focus && focus.isConnected && focus !== document.activeElement) focus.focus({ preventScroll: true });
+  if (focus && (!focus.isConnected || focusedRow?.hidden)) {
+    // Do not keep an obsolete approve/reject control or focus another request.
+    focus = focusedRow?.isConnected && !focusedRow.hidden ? focusedRow : wrap;
+  }
+  if (focus && focus !== document.activeElement) {
+    focus.focus({ preventScroll: true });
+    if (selection && focus.setSelectionRange) focus.setSelectionRange(...selection);
+  }
   if (wrap) {
     wrap.scrollLeft = left;
     wrap.scrollTop = top;

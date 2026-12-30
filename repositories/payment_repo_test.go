@@ -2,6 +2,8 @@ package repositories
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
 	"os"
 	"strings"
 	"testing"
@@ -14,6 +16,242 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+func TestPaymentRepoRecordCheckoutOrigin(t *testing.T) {
+	ctx := t.Context()
+	db := openRepositoryTestDB(t)
+	if err := db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.PaymentSession{}); err != nil {
+		t.Fatal(err)
+	}
+	merchant, domain, wallet := seedPaymentMatchScope(t, ctx, db, "checkout-origin")
+	repo := NewPaymentRepo(db)
+	create := func(t *testing.T, session models.PaymentSession) models.PaymentSession {
+		t.Helper()
+		session.MerchantID, session.DomainID, session.WalletID = merchant, domain, wallet
+		session.OrderID, session.Amount, session.Currency = uuid.NewString(), "10", "USD"
+		if err := repo.Create(ctx, &session); err != nil {
+			t.Fatal(err)
+		}
+		return session
+	}
+	read := func(t *testing.T, id uuid.UUID) models.PaymentSession {
+		t.Helper()
+		var session models.PaymentSession
+		if err := db.First(&session, eq("id", id)).Error; err != nil {
+			t.Fatal(err)
+		}
+		return session
+	}
+
+	t.Run("first_visit_survives_revisit_and_stale_save", func(t *testing.T) {
+		session := create(t, models.PaymentSession{})
+		stale := read(t, session.ID)
+		if changed, err := repo.RecordCheckoutOrigin(ctx, session.ID, " 2001:0db8::1 ", " tr "); err != nil || !changed {
+			t.Fatalf("first visit changed=%v err=%v", changed, err)
+		}
+		if changed, err := repo.RecordCheckoutOrigin(ctx, session.ID, "192.0.2.3", "DE"); err != nil || changed {
+			t.Fatalf("repeat visit changed=%v err=%v", changed, err)
+		}
+		if !read(t, session.ID).UpdatedAt.Equal(stale.UpdatedAt) {
+			t.Fatal("checkout visit changed the payment timestamp")
+		}
+		stale.Status = models.PaymentStatusCanceled
+		if err := db.Save(&stale).Error; err != nil {
+			t.Fatal(err)
+		}
+		got := read(t, session.ID)
+		if got.CheckoutIP != "2001:db8::1" || got.CheckoutCountryCode != "TR" || got.Status != models.PaymentStatusCanceled {
+			t.Fatalf("stale save left origin %q %q and status %q", got.CheckoutIP, got.CheckoutCountryCode, got.Status)
+		}
+		data, err := json.Marshal(got)
+		if err != nil || strings.Contains(string(data), got.CheckoutIP) || strings.Contains(string(data), `"TR"`) {
+			t.Fatalf("session JSON must omit checkout origin, err=%v", err)
+		}
+	})
+
+	t.Run("existing_origin_at_creation", func(t *testing.T) {
+		session := create(t, models.PaymentSession{CheckoutIP: "192.0.2.10"})
+		if changed, err := repo.RecordCheckoutOrigin(ctx, session.ID, "192.0.2.11", "DE"); err != nil || changed {
+			t.Fatalf("second visitor changed=%v err=%v", changed, err)
+		}
+		if got := read(t, session.ID); got.CheckoutIP != session.CheckoutIP || got.CheckoutCountryCode != "" {
+			t.Fatal("second visitor filled an unknown country")
+		}
+	})
+
+	t.Run("legacy_null_and_bad_input", func(t *testing.T) {
+		session := create(t, models.PaymentSession{Status: models.PaymentStatusAwaitingPayment})
+		if err := db.Table("payment_sessions").Where(eq("id", session.ID)).UpdateColumn("checkout_ip", nil).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, input := range []struct{ ip, country string }{
+			{"not-an-address", "DE"}, {"fe80::1%eth0", "DE"}, {"192.0.2.1", "DEU"}, {"192.0.2.1", "1!"},
+		} {
+			if changed, err := repo.RecordCheckoutOrigin(ctx, session.ID, input.ip, input.country); changed || err != gorm.ErrInvalidData {
+				t.Fatalf("bad input %+v changed=%v err=%v", input, changed, err)
+			}
+		}
+		if changed, err := repo.RecordCheckoutOrigin(ctx, session.ID, " ", "DE"); err != nil || changed {
+			t.Fatalf("empty IP changed=%v err=%v", changed, err)
+		}
+		if changed, err := repo.RecordCheckoutOrigin(ctx, session.ID, "::ffff:192.0.2.1", ""); err != nil || !changed {
+			t.Fatalf("unknown country changed=%v err=%v", changed, err)
+		}
+		if got := read(t, session.ID); got.CheckoutIP != "192.0.2.1" || got.CheckoutCountryCode != "" {
+			t.Fatalf("unexpected origin %q %q", got.CheckoutIP, got.CheckoutCountryCode)
+		}
+	})
+
+	past := time.Now().Add(-time.Hour)
+	for _, tc := range []struct {
+		name    string
+		session models.PaymentSession
+		open    bool
+	}{
+		{"paid", models.PaymentSession{Status: models.PaymentStatusPaid}, false},
+		{"canceled", models.PaymentSession{Status: models.PaymentStatusCanceled}, false},
+		{"expired", models.PaymentSession{Status: models.PaymentStatusExpired}, false},
+		{"elapsed", models.PaymentSession{ExpiresAt: &past}, false},
+		{"failed", models.PaymentSession{Status: models.PaymentStatusFailed}, false},
+		{"underpaid", models.PaymentSession{Status: models.PaymentStatusUnderpaid}, false},
+		{"overpaid", models.PaymentSession{Status: models.PaymentStatusOverpaid}, false},
+		{"partial", models.PaymentSession{Status: models.PaymentStatusPartialPaid}, false},
+		{"confirmed", models.PaymentSession{ConfirmedAt: &past}, false},
+		{"matched", models.PaymentSession{MatchedAmountRaw: "10"}, false},
+		{"donation", models.PaymentSession{LinkType: models.PaymentLinkTypeDonation, Status: models.PaymentStatusExpired, ExpiresAt: &past}, true},
+		{"aggregating", models.PaymentSession{Status: models.PaymentStatusPartialPaid, PaymentOutcome: models.PaymentOutcomePartialAggregating, MatchedAmountRaw: "1"}, true},
+		{"confirmed aggregate contribution", models.PaymentSession{Status: models.PaymentStatusPartialPaid, PaymentOutcome: models.PaymentOutcomePartialAggregating, SettlementPolicy: models.PaymentSettlementPolicyAggregate, ConfirmedAt: &past, MatchedAmountRaw: "1"}, true},
+		{"confirmed single contribution", models.PaymentSession{Status: models.PaymentStatusPartialPaid, PaymentOutcome: models.PaymentOutcomePartialAggregating, SettlementPolicy: models.PaymentSettlementPolicySingle, ConfirmedAt: &past}, false},
+		{"confirmed awaiting aggregate", models.PaymentSession{Status: models.PaymentStatusAwaitingPayment, PaymentOutcome: models.PaymentOutcomePartialAggregating, SettlementPolicy: models.PaymentSettlementPolicyAggregate, ConfirmedAt: &past}, false},
+		{"confirmed terminal partial", models.PaymentSession{Status: models.PaymentStatusPartialPaid, SettlementPolicy: models.PaymentSettlementPolicyAggregate, ConfirmedAt: &past}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session := create(t, tc.session)
+			if changed, err := repo.RecordCheckoutOrigin(ctx, session.ID, "192.0.2.2", "DE"); err != nil || changed != tc.open {
+				t.Fatalf("checkout origin changed=%v want=%v err=%v", changed, tc.open, err)
+			}
+			if tc.session.Status == models.PaymentStatusPartialPaid {
+				if _, err := repo.ResetSelection(ctx, session.SessionToken); err != gorm.ErrRecordNotFound {
+					t.Fatalf("partial payment allowed resetting selection: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestPaymentRepoMerchantProductHistory(t *testing.T) {
+	ctx := t.Context()
+	db := openRepositoryTestDB(t)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(db.AutoMigrate(&models.Merchant{}, &models.Domain{}, &models.Wallet{}, &models.Product{}, &models.PaymentSession{}))
+	merchant, domain, wallet := seedWithdrawalOwner(t, db)
+	otherMerchant, otherDomain, otherWallet := seedWithdrawalOwner(t, db)
+	products, payments := NewProductRepo(db), NewPaymentRepo(db)
+	fixed := models.Product{MerchantID: merchant, DomainID: domain, Name: "Book", Amount: "10", Currency: "USD"}
+	donation := models.Product{MerchantID: merchant, DomainID: domain, Name: "Tip", LinkType: models.PaymentLinkTypeDonation, Amount: "0"}
+	other := models.Product{MerchantID: otherMerchant, DomainID: otherDomain, Name: "Other", Amount: "12", Currency: "USD"}
+	for _, product := range []*models.Product{&fixed, &donation, &other} {
+		check(products.Create(ctx, product))
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	create := func(product models.Product, walletID uuid.UUID, order string, linked, cancel bool) {
+		t.Helper()
+		now = now.Add(time.Second)
+		session := models.PaymentSession{
+			MerchantID: product.MerchantID, DomainID: product.DomainID, WalletID: walletID,
+			OrderID: order, ProductID: product.ID.String(), LinkType: product.LinkType,
+			Amount: product.Amount, Currency: product.Currency, CreatedAt: now,
+		}
+		if linked {
+			snapshot, err := models.MarshalPaymentProductSnapshot(product)
+			check(err)
+			session.ProductSnapshot = snapshot
+		}
+		if cancel {
+			chain := constants.Ethereum
+			session.Status = models.PaymentStatusAwaitingPayment
+			session.SelectedChainID, session.SelectedSymbol, session.DepositAddress = &chain, "ETH", "deposit"
+		}
+		check(payments.Create(ctx, &session))
+		if cancel {
+			canceled, changed, err := payments.Cancel(ctx, session.SessionToken)
+			check(err)
+			if !changed || canceled.Status != models.PaymentStatusCanceled {
+				t.Fatalf("could not cancel %s", order)
+			}
+		}
+	}
+	create(fixed, wallet, "first", true, true)
+	create(fixed, wallet, "second", true, true)
+	create(fixed, wallet, "pending", true, false)
+	create(donation, wallet, "donation", true, true)
+	create(fixed, wallet, "direct-invoice", false, true)
+	create(other, otherWallet, "other-merchant", true, true)
+	_, _, err := products.DeactivateForDomain(ctx, merchant, domain, fixed.ID)
+	check(err)
+
+	assertPage := func(rows []models.PaymentSession, total int64, err error, wantTotal int64, orders ...string) {
+		t.Helper()
+		check(err)
+		if total != wantTotal || len(rows) != len(orders) {
+			t.Fatalf("page %v: got %d of %d, want %d of %d", orders, len(rows), total, len(orders), wantTotal)
+		}
+		for i, row := range rows {
+			if row.OrderID != orders[i] || row.Merchant.ID != row.MerchantID || row.Domain.ID != row.DomainID {
+				t.Fatalf("row %d: got %s, want %s with merchant and domain", i, row.OrderID, orders[i])
+			}
+			if row.Status == models.PaymentStatusCanceled && (row.DepositAddress != "deposit" || row.SelectedSymbol != "ETH") {
+				t.Fatalf("canceled session %s lost its deposit details", row.OrderID)
+			}
+		}
+	}
+	const canceled = models.PaymentStatusCanceled
+	rows, total, err := payments.ListByMerchantProductPage(ctx, merchant, fixed.ID, "", 1, 20)
+	assertPage(rows, total, err, 3, "pending", "second", "first")
+	for i, order := range []string{"second", "first"} {
+		rows, total, err = payments.ListByMerchantProductPage(ctx, merchant, fixed.ID, canceled, i+1, 1)
+		assertPage(rows, total, err, 2, order)
+	}
+	rows, total, err = payments.ListByMerchantProductPage(ctx, merchant, donation.ID, canceled, 1, 20)
+	assertPage(rows, total, err, 1, "donation")
+	rows, total, err = payments.ListByMerchantProductPage(ctx, otherMerchant, fixed.ID, "", 1, 20)
+	assertPage(rows, total, err, 0)
+	rows, total, err = payments.ListByMerchantPage(ctx, merchant, canceled, 1, 20)
+	assertPage(rows, total, err, 4, "direct-invoice", "donation", "second", "first")
+	rows, total, err = payments.ListPageByStatus(ctx, canceled, 1, 2)
+	assertPage(rows, total, err, 5, "other-merchant", "direct-invoice")
+	rows, total, err = payments.ListPageByStatus(ctx, canceled, 2, 2)
+	assertPage(rows, total, err, 5, "donation", "second")
+	rows, total, err = payments.ListPage(ctx, 0, 0)
+	assertPage(rows, total, err, 6, "other-merchant", "direct-invoice", "donation", "pending", "second", "first")
+
+	stats, err := payments.StatsByMerchantProduct(ctx, merchant, fixed.ID)
+	check(err)
+	if !maps.Equal(stats, map[string]int64{canceled: 2, models.PaymentStatusPending: 1}) {
+		t.Fatalf("fixed link counts = %v", stats)
+	}
+	stats, err = payments.StatsByMerchantProduct(ctx, otherMerchant, fixed.ID)
+	check(err)
+	if len(stats) != 0 {
+		t.Fatalf("other merchant saw counts = %v", stats)
+	}
+	stats, err = payments.StatsByMerchant(ctx, merchant)
+	check(err)
+	if !maps.Equal(stats, map[string]int64{canceled: 4, models.PaymentStatusPending: 1}) {
+		t.Fatalf("merchant counts = %v", stats)
+	}
+	if _, _, err = payments.ListByMerchantProductPage(ctx, merchant, uuid.Nil, "", 1, 20); err != gorm.ErrInvalidData {
+		t.Fatalf("empty product filter error = %v", err)
+	}
+	if _, err = payments.StatsByMerchantProduct(ctx, merchant, uuid.Nil); err != gorm.ErrInvalidData {
+		t.Fatalf("empty product stats error = %v", err)
+	}
+}
 
 func TestPaymentStatusBlocksCancelIncludesExplicitOutcomeStatuses(t *testing.T) {
 	terminalStatuses := []string{

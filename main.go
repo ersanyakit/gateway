@@ -21,10 +21,6 @@ import (
 	"core/types"
 	"core/workers/dispatcher"
 	addressindex "core/workers/indexer"
-	btcListener "core/workers/listeners/bitcoin"
-	evmListener "core/workers/listeners/evm"
-	solListener "core/workers/listeners/solana"
-	tronListener "core/workers/listeners/tron"
 	"core/workers/supervisor"
 	"crypto/sha256"
 	"encoding/hex"
@@ -37,7 +33,6 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -388,13 +383,25 @@ func buildGatewayWorkerSupervisor(notifier *webhooksvc.Notifier) (*supervisor.Su
 		supervisedWorker("sweep-jobs", startSweepJobWorker),
 		supervisedWorker("reconciliation", startReconciliationWorker),
 		supervisedWorker("transfer-finalization", startTransferFinalizationWorker),
-		supervisedWorker("provider-health", startProviderHealthWorker),
 	} {
 		if err := s.Add(task); err != nil {
 			return nil, fmt.Errorf("register supervised worker %q: %w", task.Name, err)
 		}
 	}
+	if periodicProviderHealthEnabled() {
+		if err := s.Add(supervisedWorker("provider-health", startProviderHealthWorker)); err != nil {
+			return nil, fmt.Errorf("register provider-health worker: %w", err)
+		}
+	}
 	return s, nil
+}
+
+// Production readiness and strict failover depend on fresh provider snapshots.
+// Development checkouts don't need a second, fleet-wide polling loop.
+func periodicProviderHealthEnabled() bool {
+	cfg := providerhealth.LoadConfigFromEnv()
+	return appEnvIsProduction() || cfg.Strategy == providerhealth.StrategyFailClosed ||
+		cfg.RequireHashes || strings.TrimSpace(os.Getenv("PROVIDER_HEALTH_INTERVAL")) != ""
 }
 
 func supervisedWorker(name string, run func(context.Context)) supervisor.Task {
@@ -463,42 +470,6 @@ func wakeDepositWorker() {
 	case depositFactReady <- struct{}{}:
 	default:
 	}
-}
-
-// A confirmed deposit may be the only transfer to our addresses for many
-// blocks. Wake at the next relevant checkpoint without rescanning every block.
-type depositCheckpoints struct {
-	mu   sync.Mutex
-	next map[constants.ChainID]int64
-}
-
-var pendingDeposits depositCheckpoints
-
-func (d *depositCheckpoints) watch(next map[constants.ChainID]int64) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.next = next
-}
-
-func (d *depositCheckpoints) reached(state *models.ChainState) bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	height, ok := d.next[state.ChainID]
-	if !ok || max(state.LastProcessedBlock, state.LastConfirmedBlock) < height {
-		return false
-	}
-	delete(d.next, state.ChainID)
-	return true
-}
-
-func saveScannerCheckpoint(ctx context.Context, state *models.ChainState) error {
-	if err := coreApplication.CORE.Router.ChainStateRepo.Update(ctx, state); err != nil {
-		return err
-	}
-	if pendingDeposits.reached(state) {
-		wakeDepositWorker()
-	}
-	return nil
 }
 
 func handleChainIndexerEvent(ctx context.Context, event dispatcher.Event) error {
@@ -631,8 +602,8 @@ func recordChainFactObservation(ctx context.Context, eventType string, txParam t
 		failed := txParam.Status != nil && strings.EqualFold(*txParam.Status, models.TransactionStatusFailed)
 		fact.Finalized = !failed && confirmations >= required
 	}
-	// Only ownership-filtered facts create durable block evidence. Unrelated
-	// scanned blocks are tracked by the listener checkpoint, not archived.
+	// Manual transaction recovery retains its canonical evidence. The
+	// checkout watcher uses a separate, receipt-only transaction.
 	if coreApplication.CORE.Router.TransactionRepo == nil {
 		return nil, false, errors.New("canonical block repository is not configured")
 	}
@@ -766,7 +737,6 @@ func processDepositFacts(ctx context.Context) {
 		log.Println("Deposit fact processing error:", err)
 		return
 	}
-	pendingDeposits.watch(summary.NextFinality)
 	if summary.FactsProcessed > 0 || summary.Finalized > 0 || summary.PaymentsSettled > 0 {
 		log.Printf(
 			"Deposit facts processed=%d created=%d matched=%d unmatched=%d finalized=%d transactions=%d payments=%d\n",
@@ -792,7 +762,7 @@ func startDepositFactWorker(ctx context.Context) {
 		case <-ticker.C:
 			processDepositFacts(ctx)
 		case <-depositFactReady:
-			// Let the listener finish the block checkpoint and combine bursts.
+			// Coalesce a burst of manually submitted transaction events.
 			select {
 			case <-ctx.Done():
 				return
@@ -2518,17 +2488,6 @@ func startTransferFinalizationWorker(ctx context.Context) {
 func startChainInfrastructure(ctx context.Context, bus *dispatcher.Dispatcher, verboseTxLogging bool) error {
 	var startupErrors []error
 	logStartupTask("ChainInfra", func() {
-		deletedChainStates, err := coreApplication.CORE.Router.ChainStateRepo.DeleteUnsupported(
-			ctx,
-			coreApplication.CORE.Router.Blockchains().ListChainIDs(),
-		)
-		if err != nil {
-			log.Printf("Startup:ChainInfra: delete unsupported chain states error: %v\n", err)
-			startupErrors = append(startupErrors, fmt.Errorf("delete unsupported chain states: %w", err))
-		} else if deletedChainStates > 0 {
-			log.Printf("Deleted %d unsupported chain state rows\n", deletedChainStates)
-		}
-
 		subscribeBus := func(chain blockchain.Chain) {
 			events := bus.Subscribe(chain.ChainID(), 1000)
 			coreHelpers.GoSafelyRestarting("chain-event-consumer."+chain.Name(), ctx.Done(), time.Second, func() {
@@ -2586,58 +2545,11 @@ func startChainInfrastructure(ctx context.Context, bus *dispatcher.Dispatcher, v
 				continue
 			}
 
-			state, err := coreApplication.CORE.Router.ChainStateRepo.Get(ctx, chain.ChainID())
-			if err != nil {
-				log.Printf("[%s] chain state error: %v\n", chainName, err)
-				startupErrors = append(startupErrors, fmt.Errorf("chain %s state: %w", chainName, err))
-				continue
-			}
-
-			saveCheckpoint := func(s *models.ChainState) error { return saveScannerCheckpoint(ctx, s) }
-			var worker blockchain.Worker
-			switch chain.ChainID() {
-			case constants.Bitcoin:
-				worker = btcListener.NewRpcListener(
-					chain,
-					coreApplication.CORE.Router.AssetRegistry(),
-					state,
-					bus,
-					saveCheckpoint,
-				)
-			case constants.Solana:
-				worker = solListener.NewRpcListener(
-					chain,
-					coreApplication.CORE.Router.AssetRegistry(),
-					state,
-					bus,
-					saveCheckpoint,
-				)
-			case constants.TRON, constants.TRONTestnet:
-				worker = tronListener.NewRpcListener(
-					chain,
-					coreApplication.CORE.Router.AssetRegistry(),
-					state,
-					bus,
-					saveCheckpoint,
-				)
-			default:
-				worker = evmListener.NewRpcListener(
-					chain,
-					coreApplication.CORE.Router.AssetRegistry(),
-					state,
-					bus,
-					saveCheckpoint,
-				)
-			}
-
-			if coreApplication.CORE.Router.TransactionRepo != nil {
-				if observerAware, ok := worker.(interface {
-					SetCanonicalBlockObserver(func(context.Context, constants.ChainID, int64, string, string) error)
-				}); ok {
-					observerAware.SetCanonicalBlockObserver(coreApplication.CORE.Router.TransactionRepo.ObserveScannedBlock)
-				}
-			}
-
+			// Register an idle address watcher. Only an open checkout can
+			// start work. There is no global block or slot subscription.
+			router := coreApplication.CORE.Router
+			worker := txrescan.NewCheckoutWatcher(ctx, chain, router.TxRescanService)
+			router.CheckoutWatchers[chain.ChainID()] = worker
 			if err := chain.AddWorker(worker); err != nil {
 				log.Printf("[%s] add worker error: %v\n", chain.Name(), err)
 				startupErrors = append(startupErrors, fmt.Errorf("chain %s add worker: %w", chain.Name(), err))
@@ -2746,6 +2658,7 @@ func main() {
 	coreApplication.CORE.Router.TxRescanService.DepositRepo = coreApplication.CORE.Router.DepositRepo
 	coreApplication.CORE.Router.TxRescanService.PaymentRepo = coreApplication.CORE.Router.PaymentRepo
 	coreApplication.CORE.Router.TxRescanService.LedgerRepo = coreApplication.CORE.Router.LedgerRepo
+	coreApplication.CORE.Router.TxRescanService.SweepJobRepo = coreApplication.CORE.Router.SweepJobRepo
 	coreApplication.CORE.Router.TxRescanService.Confirmations = chainConfirmationRequirement
 	coreApplication.CORE.Router.TxRescanService.NotifyMerchant = coreApplication.CORE.Router.PaymentHub.NotifyMerchant
 	coreApplication.CORE.Router.TxRescanService.OnPaymentChanged = publishPaymentUpdate
@@ -2780,10 +2693,10 @@ func main() {
 		log.Println("Address index loaded")
 	})
 	if addressIndexErr != nil {
-		log.Fatalf("Address index unavailable; refusing to serve without chain listeners: %v", addressIndexErr)
+		log.Fatalf("Address index unavailable; refusing to serve without wallet ownership data: %v", addressIndexErr)
 	}
 	if err := startChainInfrastructure(mainCtx, bus, verboseTxLogging); err != nil {
-		log.Fatalf("Chain infrastructure failed; refusing to serve without all configured listeners: %v", err)
+		log.Fatalf("Chain infrastructure failed; refusing to serve without all configured checkout watchers: %v", err)
 	}
 	ensureGatewayWorkerLeaseRows(mainCtx)
 	if err := compositionRoot.WorkerSupervisor.Start(mainCtx); err != nil {
