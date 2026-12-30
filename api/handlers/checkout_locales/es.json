@@ -118,6 +118,7 @@
     "linkWalletError": "No se ha podido preparar el monedero de pago.",
     "linkCheckoutError": "No se ha podido crear la sesión de pago.",
     "linkPriceTitle": "Precio no disponible",
-    "unsupportedX402": "x402 no admite el activo seleccionado."
+    "unsupportedX402": "x402 no admite el activo seleccionado.",
+    "cancelError": "No se ha podido cancelar este pago."
   }
 }

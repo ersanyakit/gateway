@@ -135,6 +135,7 @@ type WebhookNotifier interface {
 }
 
 type DealerPageData struct {
+	CheckoutLanguages     []checkoutLanguageOption
 	PagePath              string
 	Title                 string
 	Active                string
@@ -1451,6 +1452,7 @@ func HandleDealerDashboard(deps DealerDeps) fiber.Handler {
 			}
 		}
 		data := dealerPageData("Üye işyeri paneli", "dashboard")
+		data.CheckoutLanguages = checkoutLanguages
 		fillDealerMerchant(&data, merchant)
 		data.ActivePanel = activePanel
 		applyFlash(c, &data)
@@ -1962,29 +1964,22 @@ func HandleDealerInvoiceCreate(deps DealerDeps) fiber.Handler {
 func HandlePaymentLink(deps DealerDeps) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		if deps.ProductRepo == nil || deps.PaymentRepo == nil || deps.WalletRepo == nil {
-			return renderPaymentLinkError(c, "Payment link altyapısı hazır değil.")
+			return renderPaymentLinkError(c, checkoutLanguage(c), "linkCheckoutError")
 		}
 		product, err := deps.ProductRepo.FindByToken(c.Context(), c.Params("token"))
 		if err != nil {
-			return renderPaymentLinkError(c, "Payment link bulunamadı.")
+			return renderPaymentLinkError(c, checkoutLanguage(c), "linkNotFound")
 		}
 		language := normalizeLanguage(product.Language)
 		if requestedLang := strings.TrimSpace(c.Query("lang")); requestedLang != "" {
 			language = normalizeLanguage(requestedLang)
 		}
-		c.Cookie(&fiber.Cookie{
-			Name:     "gateway_lang",
-			Value:    language,
-			Path:     "/",
-			HTTPOnly: true,
-			SameSite: "Lax",
-			MaxAge:   60 * 60 * 24 * 365,
-		})
+		setCheckoutLanguage(c, language)
 
 		orderID := "plink-" + product.ID.String() + "-" + uuid.NewString()
 		userID := valueOrDefault(stringPtr(strings.TrimSpace(c.Query("user_id"))), "guest")
 		if !utf8.ValidString(userID) || utf8.RuneCountInString(userID) > 128 || strings.ContainsRune(userID, 0) {
-			return renderPaymentLinkError(c, "Kullanıcı kimliği geçersiz.")
+			return renderPaymentLinkError(c, language, "linkUserInvalid")
 		}
 		merchantID := product.MerchantID.String()
 		domainID := product.DomainID.String()
@@ -1992,7 +1987,7 @@ func HandlePaymentLink(deps DealerDeps) fiber.Handler {
 		walletUserID := orderID
 		productSnapshot, err := models.MarshalPaymentProductSnapshot(*product)
 		if err != nil {
-			return renderPaymentLinkError(c, "Ürün bilgisi hazırlanamadı.")
+			return renderPaymentLinkError(c, language, "linkProductError")
 		}
 		linkType := models.NormalizePaymentLinkType(product.LinkType)
 		now := time.Now()
@@ -2001,7 +1996,7 @@ func HandlePaymentLink(deps DealerDeps) fiber.Handler {
 		if product.DefaultChainID != nil {
 			chainID := *product.DefaultChainID
 			if err := networkops.RequireDeposits(c.Context(), deps.NetworkOperationalStateRepo, constants.ChainID(chainID)); err != nil {
-				return renderPaymentLinkError(c, dealerDepositAvailabilityError(err))
+				return renderPaymentLinkError(c, language, "linkNetworkError")
 			}
 			symbol := strings.ToUpper(strings.TrimSpace(product.DefaultSymbol))
 			params := types.PaymentCreateParams{
@@ -2014,15 +2009,12 @@ func HandlePaymentLink(deps DealerDeps) fiber.Handler {
 			}
 			selection, err = preparePaymentCreateAssetSelection(c.Context(), deps.AssetRegistry, deps.PriceOracle, params, expiresAtValue(expiresAt), now)
 			if errors.Is(err, errCheckoutPriceUnavailable) {
-				title := "Kur alınamıyor"
-				if language == "en" {
-					title = "Price unavailable"
-				}
+				title := checkoutText(language, "linkPriceTitle")
 				return c.Status(fiber.StatusServiceUnavailable).Render("gateway/payment_result",
 					checkoutPaymentResultViewData(c, language, deps.AssetRegistry, checkoutResultBrand{}, nil, title, checkoutPriceUnavailableMessage(language), "error", "error"))
 			}
 			if err != nil {
-				return renderPaymentLinkError(c, "Varsayılan varlık seçilemedi.")
+				return renderPaymentLinkError(c, language, "linkAssetError")
 			}
 		}
 		wallet, err := deps.WalletRepo.Create(types.WalletParams{
@@ -2033,7 +2025,7 @@ func HandlePaymentLink(deps DealerDeps) fiber.Handler {
 			UserId:     &walletUserID,
 		})
 		if err != nil {
-			return renderPaymentLinkError(c, "Ödeme cüzdanı hazırlanamadı.")
+			return renderPaymentLinkError(c, language, "linkWalletError")
 		}
 
 		session := &models.PaymentSession{
@@ -2055,11 +2047,11 @@ func HandlePaymentLink(deps DealerDeps) fiber.Handler {
 		}
 		if err := persistCheckout(c.Context(), deps.PaymentRepo, nil, session, *wallet, selection, nil); err != nil {
 			log.Printf("payment link checkout failed product=%s error_type=%T", product.ID, err)
-			return renderPaymentLinkError(c, "Checkout oluşturulamadı.")
+			return renderPaymentLinkError(c, language, "linkCheckoutError")
 		}
 		deps.PaymentHub.NotifyMerchant(session.MerchantID)
 
-		return c.Redirect().To("/checkout/" + session.SessionToken + "?lang=" + url.QueryEscape(language))
+		return c.Redirect().To(checkoutLocalizedURL(session.SessionToken, "", language, ""))
 	}
 }
 
@@ -4673,7 +4665,10 @@ func adminTestReturnToCheckout(c fiber.Ctx) bool {
 }
 
 func adminTestCheckoutLang(c fiber.Ctx) string {
-	return normalizeLanguage(firstNonEmpty(c.FormValue("lang"), c.Query("lang")))
+	if lang := strings.TrimSpace(c.FormValue("lang")); lang != "" {
+		return normalizeLanguage(lang)
+	}
+	return checkoutLanguage(c)
 }
 
 func HandleAdminWithdrawalApprove(deps DealerDeps) fiber.Handler {
@@ -5814,22 +5809,9 @@ func adminLoginPageData() DealerPageData {
 	return data
 }
 
-func normalizeLanguage(value string) string {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "en", "en-us", "en-gb":
-		return "en"
-	default:
-		return "tr"
-	}
-}
-
-func renderPaymentLinkError(c fiber.Ctx, message string) error {
-	return c.Status(fiber.StatusNotFound).Render("gateway/payment_result", fiber.Map{
-		"Title":      "Payment link unavailable",
-		"Message":    message,
-		"Status":     "error",
-		"ResultKind": "error",
-	})
+func renderPaymentLinkError(c fiber.Ctx, lang, key string) error {
+	return c.Status(fiber.StatusNotFound).Render("gateway/payment_result",
+		checkoutPaymentResultViewData(c, lang, nil, checkoutResultBrand{}, nil, checkoutText(lang, "linkUnavailable"), checkoutText(lang, key), "error", "error"))
 }
 
 func dashboardPanel(raw string) string {
@@ -6156,11 +6138,12 @@ func currentAdminPanel(c fiber.Ctx) string {
 
 func adminPageData(adminEmail string, panel string) DealerPageData {
 	data := DealerPageData{
-		Title:         "Admin paneli",
-		Active:        "admin",
-		HasSession:    true,
-		MerchantEmail: adminEmail,
-		LogoutURL:     "/admin/logout",
+		CheckoutLanguages: checkoutLanguages,
+		Title:             "Admin paneli",
+		Active:            "admin",
+		HasSession:        true,
+		MerchantEmail:     adminEmail,
+		LogoutURL:         "/admin/logout",
 
 		AdminPanel:             panel,
 		AdminOverviewURL:       "/admin",
@@ -7364,7 +7347,7 @@ func dealerTestPaymentViews(c fiber.Ctx, payments []models.PaymentSession) []Dea
 			AmountDisplay:  amountDisplay,
 			TestAmount:     testAmount,
 			DepositAddress: shortText(session.DepositAddress, 12, 8),
-			CheckoutURL:    base + checkoutLocalizedURL(session.SessionToken, "/pay", "tr", ""),
+			CheckoutURL:    base + "/checkout/" + session.SessionToken + "/pay",
 			Status:         session.Status,
 			StatusLabel:    statusLabel,
 			StatusClass:    statusClass,
@@ -8144,7 +8127,7 @@ func dealerProductViews(c fiber.Ctx, products []models.Product) []DealerProductV
 			Amount:            product.Amount,
 			Currency:          product.Currency,
 			AmountDisplay:     amountDisplay,
-			Language:          strings.ToUpper(product.Language),
+			Language:          normalizeLanguage(product.Language),
 			Merchant:          product.Merchant.Name,
 			DomainID:          product.DomainID.String(),
 			Domain:            product.Domain.DomainURL,

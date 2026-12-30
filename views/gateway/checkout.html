@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="{{.Lang}}">
+<html lang="{{.Locale.Code}}" dir="{{if .Locale.RTL}}rtl{{else}}ltr{{end}}" data-copied="{{.Locale.Text.copied}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -12,49 +12,7 @@
 </head>
 <body class="crypto-page crypto-payment-flow crypto-checkout-page crypto-flow-select">
   <main class="crypto-container">
-    <header class="crypto-header">
-      <a class="crypto-header-left" href="{{.CheckoutURL}}">
-        <span class="crypto-header-icon">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
-        </span>
-        <span>
-          <span class="crypto-header-title">Gateway Pay</span>
-          <span class="crypto-header-sub">{{if .IsEnglish}}Secure checkout{{else}}Güvenli ödeme{{end}}</span>
-        </span>
-      </a>
-      <div class="crypto-header-tools">
-        <div class="crypto-lang-switch">
-          <button class="crypto-lang-trigger" type="button" data-language-open aria-label="{{if .IsEnglish}}Change language, current language English{{else}}Dili değiştir, geçerli dil Türkçe{{end}}" aria-haspopup="dialog" aria-expanded="false" aria-controls="checkoutLanguageDialog">
-            <img class="crypto-lang-flag" src="{{if .IsEnglish}}/static/icons/flags/gb.svg{{else}}/static/icons/flags/tr.svg{{end}}" width="18" height="18" alt="" decoding="async" aria-hidden="true">
-            <span class="crypto-lang-current">{{if .IsEnglish}}English{{else}}Türkçe{{end}}</span>
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"></path></svg>
-          </button>
-        </div>
-        <div class="crypto-steps" aria-label="Checkout progress">
-          <span class="crypto-step-dot done"></span>
-          <span class="crypto-step-dot active"></span>
-          <span class="crypto-step-dot pending"></span>
-        </div>
-      </div>
-    </header>
-
-    <dialog class="crypto-lang-dialog" id="checkoutLanguageDialog" data-language-dialog aria-modal="true" aria-labelledby="checkoutLanguageTitle">
-      <div class="crypto-lang-dialog-surface">
-        <div class="crypto-lang-dialog-header">
-          <div>
-            <p>{{if .IsEnglish}}Checkout language{{else}}Ödeme dili{{end}}</p>
-            <h2 id="checkoutLanguageTitle">{{if .IsEnglish}}Choose a language{{else}}Dil seçin{{end}}</h2>
-          </div>
-          <button class="crypto-lang-close" type="button" data-language-close aria-label="{{if .IsEnglish}}Close language selection{{else}}Dil seçimini kapat{{end}}">
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15"></path></svg>
-          </button>
-        </div>
-        <nav class="crypto-lang-options" aria-label="{{if .IsEnglish}}Available languages{{else}}Kullanılabilir diller{{end}}">
-          <a class="crypto-lang-option {{if not .IsEnglish}}active{{end}}" href="{{.LangTRURL}}" lang="tr" hreflang="tr" aria-label="Türkçe" {{if not .IsEnglish}}aria-current="page"{{end}}><img class="crypto-lang-flag" src="/static/icons/flags/tr.svg" width="22" height="22" alt="" decoding="async" aria-hidden="true"><span class="crypto-lang-name">Türkçe</span></a>
-          <a class="crypto-lang-option {{if .IsEnglish}}active{{end}}" href="{{.LangENURL}}" lang="en" hreflang="en" aria-label="English" {{if .IsEnglish}}aria-current="page"{{end}}><img class="crypto-lang-flag" src="/static/icons/flags/gb.svg" width="22" height="22" alt="" decoding="async" aria-hidden="true"><span class="crypto-lang-name">English</span></a>
-        </nav>
-      </div>
-    </dialog>
+    {{template "gateway/header" .}}
 
     <section class="crypto-card">
       <div class="crypto-stack">
@@ -72,14 +30,14 @@
         <section class="crypto-section crypto-order-panel">
           <div class="crypto-flex-between crypto-align-end">
             <div>
-              <p class="crypto-label">{{if .IsDonation}}{{if .IsEnglish}}Amount you want to deposit{{else}}Yatırmak istediğiniz tutar{{end}}{{else}}{{if .IsEnglish}}You pay{{else}}Ödenecek tutar{{end}}{{end}}</p>
-              <div class="crypto-price">{{if .IsDonation}}{{if .IsEnglish}}Set in wallet{{else}}Siz belirlersiniz{{end}}{{else}}{{.Session.Amount}} {{.Session.Currency}}{{end}}</div>
-              <p class="crypto-muted">{{if .IsEnglish}}Order{{else}}Sipariş{{end}} {{.Session.OrderID}}</p>
+              <p class="crypto-label">{{if .IsDonation}}{{.Locale.Text.depositAmount}}{{else}}{{.Locale.Text.youPay}}{{end}}</p>
+              <div class="crypto-price">{{if .IsDonation}}{{.Locale.Text.setInWallet}}{{else}}<bdi dir="ltr">{{.Session.Amount}} {{.Session.Currency}}</bdi>{{end}}</div>
+              <p class="crypto-muted">{{.Locale.Text.order}} <bdi>{{.Session.OrderID}}</bdi></p>
             </div>
             {{if .IsDonation}}
             <div class="crypto-timer crypto-no-expiry">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M8 12c1.4-2 2.7-3 4-3s2.6 1 4 3c-1.4 2-2.7 3-4 3s-2.6-1-4-3z"></path></svg>
-              <span>{{if .IsEnglish}}No expiry{{else}}Süresiz{{end}}</span>
+              <span>{{.Locale.Text.noExpiry}}</span>
             </div>
             {{else}}
             <div class="crypto-timer" data-countdown-unix="{{.ExpiresAtUnix}}">
@@ -95,37 +53,37 @@
         {{end}}
 
         <section class="crypto-section crypto-checkout-summary">
-          <div class="crypto-summary-row"><span>{{if .IsEnglish}}Price source{{else}}Fiyat kaynağı{{end}}</span><strong>{{if .IsDonation}}{{if .IsEnglish}}Not used{{else}}Kullanılmaz{{end}}{{else}}{{if .IsEnglish}}Gateway pricing{{else}}Gateway kuru{{end}}{{end}}</strong></div>
+          <div class="crypto-summary-row"><span>{{.Locale.Text.priceSource}}</span><strong>{{if .IsDonation}}{{.Locale.Text.notUsed}}{{else}}{{.Locale.Text.pricing}}{{end}}</strong></div>
           <div class="crypto-divider"></div>
-          <div class="crypto-summary-row"><span>{{if .IsEnglish}}Total{{else}}Toplam{{end}}</span><strong>{{if .IsDonation}}{{if .IsEnglish}}Payer decides{{else}}Ödeyen belirler{{end}}{{else}}{{.Session.Amount}} {{.Session.Currency}}{{end}}</strong></div>
+          <div class="crypto-summary-row"><span>{{.Locale.Text.total}}</span><strong>{{if .IsDonation}}{{.Locale.Text.payerDecides}}{{else}}<bdi dir="ltr">{{.Session.Amount}} {{.Session.Currency}}</bdi>{{end}}</strong></div>
         </section>
       </div>
 
       <section class="crypto-selection-panel">
         <div class="crypto-flex-between crypto-section-title">
           <div>
-            <h1>{{if .IsEnglish}}Payment method{{else}}Ödeme yöntemi{{end}}</h1>
-            <p class="crypto-choice-context" data-selected-token-title hidden>{{if .IsEnglish}}Choose coin{{else}}Varlık seçin{{end}}</p>
+            <h1>{{.Locale.Text.paymentMethod}}</h1>
+            <p class="crypto-choice-context" data-selected-token-title hidden>{{.Locale.Text.chooseCoin}}</p>
           </div>
         </div>
 
-        <div class="crypto-picker-shell{{if .SelectedSymbol}} has-token{{end}}" data-asset-picker data-selected-symbol="{{.SelectedSymbol}}">
+        <div class="crypto-picker-shell{{if .SelectedSymbol}} has-token{{end}}" data-asset-picker data-choose-coin="{{.Locale.Text.chooseCoin}}" data-waiting-coin="{{.Locale.Text.waitingCoin}}" data-select-network="{{.Locale.Text.selectNetwork}}" data-selected-symbol="{{.SelectedSymbol}}">
           <div class="crypto-picker-column crypto-token-picker">
             <div class="crypto-picker-heading">
               <span class="crypto-picker-step">1</span>
               <span>
-                <p class="crypto-picker-label">{{if .IsEnglish}}Token{{else}}Token{{end}}</p>
-                <strong data-token-stage-title>{{if .SelectedSymbol}}{{.SelectedSymbol}}{{else}}{{if .IsEnglish}}Choose coin{{else}}Varlık seçin{{end}}{{end}}</strong>
+                <p class="crypto-picker-label">{{.Locale.Text.token}}</p>
+                <strong data-token-stage-title>{{if .SelectedSymbol}}{{.SelectedSymbol}}{{else}}{{.Locale.Text.chooseCoin}}{{end}}</strong>
               </span>
               <button class="crypto-change-token" type="button" data-clear-token {{if not .SelectedSymbol}}hidden{{end}}>
-                {{if .IsEnglish}}Change{{else}}Değiştir{{end}}
+                {{.Locale.Text.change}}
               </button>
             </div>
             <label class="crypto-token-search">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M16.5 16.5 21 21"></path></svg>
-              <input type="search" data-token-search aria-label="{{if .IsEnglish}}Search coin{{else}}Varlık ara{{end}}" placeholder="{{if .IsEnglish}}Search coin{{else}}Varlık ara{{end}}" autocomplete="off">
+              <input type="search" data-token-search aria-label="{{.Locale.Text.searchCoin}}" placeholder="{{.Locale.Text.searchCoin}}" autocomplete="off">
             </label>
-            <div class="crypto-token-list" role="listbox" aria-label="{{if .IsEnglish}}Token{{else}}Token{{end}}">
+            <div class="crypto-token-list" role="listbox" aria-label="{{.Locale.Text.token}}">
               {{range .AssetGroups}}
               <button class="crypto-token-option" type="button" role="option" data-symbol="{{.Symbol}}" data-token-search-text="{{.Symbol}} {{.Name}}" aria-selected="false">
                 {{if .LogoURL}}
@@ -138,29 +96,29 @@
                   <small>{{.Name}}</small>
                 </span>
                 <span class="crypto-token-action">
-                  <span class="crypto-token-count">{{.ChainCount}} {{if $.IsEnglish}}{{if eq .ChainCount 1}}network{{else}}networks{{end}}{{else}}ağ{{end}}</span>
+                  <span class="crypto-token-count">{{.ChainCount}} {{if eq .ChainCount 1}}{{$.Locale.Text.networkOne}}{{else}}{{$.Locale.Text.networkMany}}{{end}}</span>
                   <span class="crypto-token-check">✓</span>
                 </span>
               </button>
               {{else}}
               <div class="crypto-alert">
-                {{if $.IsEnglish}}No payment assets are available for this checkout. Please try again shortly.{{else}}Bu ödeme için kullanılabilir varlık bulunamadı. Lütfen biraz sonra tekrar deneyin.{{end}}
+                {{$.Locale.Text.noAssets}}
               </div>
               {{end}}
             </div>
-            <p class="crypto-search-empty" role="status" hidden data-search-empty>{{if .IsEnglish}}No matching assets{{else}}Eşleşen varlık bulunamadı{{end}}</p>
+            <p class="crypto-search-empty" role="status" hidden data-search-empty>{{.Locale.Text.noMatch}}</p>
           </div>
 
           <div class="crypto-picker-column crypto-network-picker{{if .SelectedSymbol}} has-token{{end}}" data-network-panel>
             <div class="crypto-picker-heading">
               <span class="crypto-picker-step">2</span>
               <span>
-                <p class="crypto-picker-label">{{if .IsEnglish}}Network{{else}}Ağ{{end}}</p>
-                <strong data-selected-token-label>{{if .SelectedSymbol}}{{if .IsEnglish}}Select network{{else}}Ağ seçin{{end}}{{else}}{{if .IsEnglish}}Waiting for token{{else}}Token bekleniyor{{end}}{{end}}</strong>
+                <p class="crypto-picker-label">{{.Locale.Text.network}}</p>
+                <strong data-selected-token-label>{{if .SelectedSymbol}}{{.Locale.Text.selectNetwork}}{{else}}{{.Locale.Text.waitingToken}}{{end}}</strong>
               </span>
             </div>
             <div class="crypto-picker-prompt" data-network-prompt {{if .SelectedSymbol}}hidden{{end}}>
-              {{if .IsEnglish}}Waiting for coin{{else}}Coin bekleniyor{{end}}
+              {{.Locale.Text.waitingCoin}}
             </div>
             <div class="crypto-network-list crypto-combo-list" data-network-list>
               {{range .Assets}}
@@ -179,21 +137,21 @@
                     {{end}}
                     <span>
                       <strong>{{.ChainName}}</strong>
-                      <small>{{.Symbol}} · {{if .Native}}Native{{else}}Token{{end}}</small>
+                      <small>{{.Symbol}}{{if not .Native}} · {{$.Locale.Text.token}}{{end}}</small>
                     </span>
                   </span>
                   <span class="crypto-network-right{{if .QuoteAvailable}} has-quote{{end}}">
                     {{if .LogoURL}}<img class="crypto-chain-chip" src="{{.LogoURL}}" alt="{{.Symbol}}">{{end}}
-                    <strong>{{if .QuoteAvailable}}{{.AmountDisplay}}{{else}}{{if $.IsEnglish}}Continue{{else}}Devam et{{end}}{{end}}</strong>
+                    <strong>{{if .QuoteAvailable}}{{.AmountDisplay}}{{else}}{{$.Locale.Text.next}}{{end}}</strong>
                     <small>
                       {{if .Available}}
-                        {{if $.IsEnglish}}Select{{else}}Seç{{end}}
+                        {{$.Locale.Text.select}}
                       {{else if eq .UnavailableReason "quote"}}
-                        {{if $.IsEnglish}}Try again{{else}}Tekrar dene{{end}}
+                        {{$.Locale.Text.retry}}
                       {{else if eq .UnavailableReason "address"}}
-                        {{if $.IsEnglish}}Address unavailable{{else}}Adres yok{{end}}
+                        {{$.Locale.Text.noAddress}}
                       {{else}}
-                        {{if $.IsEnglish}}Unavailable{{else}}Uygun değil{{end}}
+                        {{$.Locale.Text.unavailable}}
                       {{end}}
                     </small>
                   </span>
@@ -201,14 +159,14 @@
               </form>
               {{else}}
               <div class="crypto-alert">
-                {{if $.IsEnglish}}No payment networks are available for this checkout. Please try again shortly.{{else}}Bu ödeme için kullanılabilir ağ bulunamadı. Lütfen biraz sonra tekrar deneyin.{{end}}
+                {{$.Locale.Text.noNetworks}}
                 {{if and $.SelectedSymbol $.Session}}
-                <a class="crypto-ghost-btn" href="/checkout/{{$.Session.SessionToken}}">{{if $.IsEnglish}}Change asset{{else}}Varlığı değiştir{{end}}</a>
+                <a class="crypto-ghost-btn" href="{{$.CheckoutURL}}">{{$.Locale.Text.changeAsset}}</a>
                 {{end}}
               </div>
               {{end}}
               <div class="crypto-alert crypto-network-empty" data-network-empty hidden>
-                {{if .IsEnglish}}No network is available for this token.{{else}}Bu varlık için kullanılabilir ağ yok.{{end}}
+                {{.Locale.Text.noTokenNetwork}}
               </div>
             </div>
           </div>

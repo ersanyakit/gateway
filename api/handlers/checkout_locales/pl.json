@@ -118,6 +118,7 @@
     "linkWalletError": "Nie udało się przygotować portfela do płatności.",
     "linkCheckoutError": "Nie udało się utworzyć sesji płatności.",
     "linkPriceTitle": "Kurs niedostępny",
-    "unsupportedX402": "Protokół x402 nie obsługuje wybranego aktywa."
+    "unsupportedX402": "Protokół x402 nie obsługuje wybranego aktywa.",
+    "cancelError": "Nie udało się anulować tej płatności."
   }
 }

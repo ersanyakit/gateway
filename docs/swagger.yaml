@@ -732,9 +732,6 @@ definitions:
         example: Donation campaign
         type: string
       language:
-        enum:
-        - tr
-        - en
         example: tr
         type: string
       link_type:

@@ -22,10 +22,16 @@
     if (checkout && /^[a-f0-9]{48}$/i.test(path)) return path.toLowerCase();
     if (path.startsWith(location.origin + "/")) path = path.slice(location.origin.length);
     const pattern = checkout
-      ? /^\/checkout\/([a-f0-9]{48})(?:\?lang=(?:en|tr))?$/
-      : /^\/payment-links\/([a-f0-9]{36})(?:\?lang=(?:en|tr))?$/;
+      ? /^\/checkout\/([a-f0-9]{48})(?:\?lang=[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*)?$/
+      : /^\/payment-links\/([a-f0-9]{36})(?:\?lang=[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*)?$/;
     const match = path.match(pattern);
     return match ? match[1] : "";
+  }
+
+  // readToken already requires an exact local path and an optional BCP 47 tag.
+  function languageQuery() {
+    const query = field("url").value.trim().split("?")[1];
+    return query ? "?" + query : "";
   }
 
   function linkError() {
@@ -40,7 +46,7 @@
       event.preventDefault();
       const token = readToken(true);
       if (!token) return linkError();
-      location.assign("/checkout/" + token);
+      location.assign("/checkout/" + token + languageQuery());
     });
     return;
   }
@@ -57,7 +63,7 @@
       html.value = "";
       if (!token || !caption) return;
       const link = document.createElement("a");
-      link.href = location.origin + "/payment-links/" + token;
+      link.href = location.origin + "/payment-links/" + token + languageQuery();
       link.referrerPolicy = "no-referrer";
       if (card) {
         const brand = document.createElement("strong");

@@ -4414,10 +4414,6 @@ const docTemplate = `{
                 },
                 "language": {
                     "type": "string",
-                    "enum": [
-                        "tr",
-                        "en"
-                    ],
                     "example": "tr"
                 },
                 "link_type": {

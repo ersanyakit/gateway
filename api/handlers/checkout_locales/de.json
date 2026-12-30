@@ -118,6 +118,7 @@
     "linkWalletError": "Die Wallet für die Zahlung konnte nicht eingerichtet werden.",
     "linkCheckoutError": "Der Zahlungsvorgang konnte nicht gestartet werden.",
     "linkPriceTitle": "Kurs nicht verfügbar",
-    "unsupportedX402": "x402 unterstützt die ausgewählte Kryptowährung nicht."
+    "unsupportedX402": "x402 unterstützt die ausgewählte Kryptowährung nicht.",
+    "cancelError": "Dieser Zahlungsvorgang konnte nicht abgebrochen werden."
   }
 }

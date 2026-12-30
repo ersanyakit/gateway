@@ -95,56 +95,60 @@ func TestCheckoutTemplateParses(t *testing.T) {
 	}
 }
 
+func parseCheckoutTemplate(path string) (*template.Template, error) {
+	tmpl, err := template.ParseFiles(path)
+	if err != nil {
+		return nil, err
+	}
+	header, err := os.ReadFile("../../views/gateway/header.html")
+	if err != nil {
+		return nil, err
+	}
+	_, err = tmpl.New("gateway/header").Parse(string(header))
+	return tmpl, err
+}
+
 func TestCheckoutLanguageSwitcherMarkupContract(t *testing.T) {
-	for _, path := range []string{"../../views/gateway/checkout.html", "../../views/gateway/pay.html", "../../views/gateway/payment_result.html"} {
-		body, err := os.ReadFile(path)
+	for _, name := range []string{"checkout", "pay", "payment_result"} {
+		tmpl, err := parseCheckoutTemplate("../../views/gateway/" + name + ".html")
 		if err != nil {
 			t.Fatal(err)
 		}
-		html := string(body)
-		for _, want := range []string{
-			`class="crypto-lang-switch"`,
-			`class="crypto-lang-trigger"`,
-			`data-language-open`,
-			`Change language, current language English`,
-			`Dili değiştir, geçerli dil Türkçe`,
-			`aria-haspopup="dialog"`,
-			`aria-expanded="false"`,
-			`aria-controls="checkoutLanguageDialog"`,
-			`<dialog class="crypto-lang-dialog"`,
-			`data-language-dialog`,
-			`aria-modal="true"`,
-			`aria-labelledby="checkoutLanguageTitle"`,
-			`data-language-close`,
-			`class="crypto-lang-options"`,
-			`class="crypto-lang-flag" src="/static/icons/flags/tr.svg"`,
-			`class="crypto-lang-flag" src="/static/icons/flags/gb.svg"`,
-			`class="crypto-lang-name">Türkçe`,
-			`class="crypto-lang-name">English`,
-			`aria-current="page"`,
-			`aria-label="Türkçe"`,
-			`aria-label="English"`,
-			`hreflang="tr"`,
-			`hreflang="en"`,
-		} {
-			if !strings.Contains(html, want) {
-				t.Fatalf("%s missing language switcher token %q", path, want)
+		for code := range checkoutCatalog {
+			menu := CheckoutMenu(code, "/checkout/test", "")
+			var buf bytes.Buffer
+			if err := tmpl.Execute(&buf, fiber.Map{"Locale": menu, "Session": models.PaymentSession{SelectedSymbol: "ETH"}, "ChainName": "Ethereum"}); err != nil {
+				t.Fatal(err)
 			}
-		}
-		for _, forbidden := range []string{
-			`crypto-lang-code`,
-			`>TR<`,
-			`>EN<`,
-		} {
-			if strings.Contains(html, forbidden) {
-				t.Fatalf("%s should not render language code token %q", path, forbidden)
+			html := buf.String()
+			direction := "ltr"
+			if menu.RTL {
+				direction = "rtl"
 			}
-		}
-	}
-
-	for _, path := range []string{"../../static/icons/flags/tr.svg", "../../static/icons/flags/gb.svg"} {
-		if _, err := os.Stat(path); err != nil {
-			t.Fatalf("checkout language flag asset missing: %s: %v", path, err)
+			for _, want := range []string{
+				`<html lang="` + code + `" dir="` + direction + `"`,
+				`class="crypto-lang-switch"`, `class="crypto-lang-trigger"`, `data-language-open`,
+				template.HTMLEscapeString(menu.Text["changeLanguage"]),
+				`aria-haspopup="dialog"`, `aria-expanded="false"`, `aria-controls="checkoutLanguageDialog"`,
+				`<dialog class="crypto-lang-dialog"`, `data-language-dialog`, `aria-modal="true"`, `aria-labelledby="checkoutLanguageTitle"`,
+				`data-language-close`, `class="crypto-lang-options"`, `data-language-search`,
+				`class="crypto-lang-flag" src="/static/icons/flags/tr.svg"`,
+				`class="crypto-lang-flag" src="/static/icons/flags/gb.svg"`,
+				`aria-label="Türkçe"`, `aria-label="English"`,
+				`hreflang="` + code + `"`, `aria-current="page"`,
+			} {
+				if !strings.Contains(html, want) {
+					t.Fatalf("%s/%s missing language switcher markup %q", name, code, want)
+				}
+			}
+			if strings.Count(html, `aria-current="page"`) != 1 || strings.Count(html, `hreflang="`) != len(checkoutLanguages) {
+				t.Fatalf("wrong language count on %s/%s", name, code)
+			}
+			for _, forbidden := range []string{`crypto-lang-code`, `>TR<`, `>EN<`, `ZgotmplZ`, `<no value>`} {
+				if strings.Contains(html, forbidden) {
+					t.Fatalf("%s/%s rendered %q", name, code, forbidden)
+				}
+			}
 		}
 	}
 
@@ -1870,7 +1874,7 @@ func TestCheckoutSuccessReturnUsesMatchedDonationAmountAndAssetLogo(t *testing.T
 }
 
 func TestPayTemplateRendersStateCopyAndContractFields(t *testing.T) {
-	tmpl, err := template.ParseFiles("../../views/gateway/pay.html")
+	tmpl, err := parseCheckoutTemplate("../../views/gateway/pay.html")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1893,16 +1897,15 @@ func TestPayTemplateRendersStateCopyAndContractFields(t *testing.T) {
 	var rendered bytes.Buffer
 	err = tmpl.Execute(&rendered, fiber.Map{
 		"Session":       &session,
-		"Lang":          "en",
-		"IsEnglish":     true,
+		"Locale":        CheckoutMenu("en", "/checkout/checkout-token/pay", ""),
 		"QRCodeURL":     "/checkout/checkout-token/qr.png",
 		"PaymentURI":    paymentURI(session),
 		"ChainName":     constants.ChainName(chainID),
 		"AmountDisplay": formatPaymentAmount(session.ExpectedAmountRaw, session.SelectedDecimals, session.SelectedSymbol),
 		"CheckoutState": state,
 		"StatusMode":    state.Mode,
-		"StatusTitle":   state.TitleEN,
-		"StatusBody":    state.BodyEN,
+		"StatusTitle":   checkoutText("en", state.TitleKey),
+		"StatusBody":    checkoutText("en", state.BodyKey),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1932,23 +1935,22 @@ func TestPayTemplateRendersStateCopyAndContractFields(t *testing.T) {
 	terminal := checkoutPaymentState{
 		Status:   checkoutStateUnderpaid,
 		Mode:     "underpaid",
-		TitleEN:  "Underpaid",
-		BodyEN:   "The received amount is below the expected amount.",
+		TitleKey: "underpaid",
+		BodyKey:  "underpaidBody",
 		Terminal: true,
 	}
 	rendered.Reset()
 	err = tmpl.Execute(&rendered, fiber.Map{
 		"Session":       &session,
-		"Lang":          "en",
-		"IsEnglish":     true,
+		"Locale":        CheckoutMenu("en", "/checkout/checkout-token/pay", ""),
 		"QRCodeURL":     "/checkout/checkout-token/qr.png",
 		"PaymentURI":    paymentURI(session),
 		"ChainName":     constants.ChainName(chainID),
 		"AmountDisplay": formatPaymentAmount(session.ExpectedAmountRaw, session.SelectedDecimals, session.SelectedSymbol),
 		"CheckoutState": terminal,
 		"StatusMode":    terminal.Mode,
-		"StatusTitle":   terminal.TitleEN,
-		"StatusBody":    terminal.BodyEN,
+		"StatusTitle":   checkoutText("en", terminal.TitleKey),
+		"StatusBody":    checkoutText("en", terminal.BodyKey),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1976,11 +1978,13 @@ func TestPayTemplateRealtimeUsesServerAvailabilityForExceptionOutcomes(t *testin
 		`setPaymentAvailability(isPayable, isTerminal);`,
 		`data.status === "partial_paid" && isPayable && !isTerminal`,
 		`if (isTerminal) {`,
-		"Overpaid",
-		"Partial payment received",
-		"The received amount is above the expected amount",
-		"Send the remaining amount to complete the payment",
-		`window.location.href = data.result_path;`,
+		".Locale.Text.overpaid",
+		".Locale.Text.partialReceived",
+		".Locale.Text.overpaidBody",
+		".Locale.Text.sendRemaining",
+		`redirectToResult(data.result_path);`,
+		`redirectToResult(successPath);`,
+		`target.searchParams.set("lang", document.documentElement.lang);`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("pay template realtime availability handling missing %q", want)
@@ -2073,7 +2077,7 @@ func TestCheckoutResultAmountDisplayDoesNotPresentExpectedAmountAsPaid(t *testin
 }
 
 func TestPaymentResultTemplateRendersCopyableReceiptReferences(t *testing.T) {
-	tmpl, err := template.ParseFiles("../../views/gateway/payment_result.html")
+	tmpl, err := parseCheckoutTemplate("../../views/gateway/payment_result.html")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2084,10 +2088,8 @@ func TestPaymentResultTemplateRendersCopyableReceiptReferences(t *testing.T) {
 		"Status":               models.PaymentStatusPaid,
 		"StatusLabel":          "Completed",
 		"ResultKind":           "success",
-		"IsEnglish":            true,
+		"Locale":               CheckoutMenu("en", "/checkout/result-token", ""),
 		"CheckoutURL":          "/checkout/result-token?lang=en",
-		"LangTRURL":            "/checkout/result-token?lang=tr",
-		"LangENURL":            "/checkout/result-token?lang=en",
 		"OrderID":              "order-1",
 		"AmountDisplay":        "10 ETH",
 		"Currency":             "USD",
@@ -2272,7 +2274,7 @@ func TestCheckoutReceiptRefsArePayerSafe(t *testing.T) {
 		OrderID:      "order-1",
 		TxHash:       &txHash,
 	}
-	refs := checkoutReceiptRefs(session)
+	refs := checkoutReceiptRefs(session, "en")
 	if len(refs) != 4 {
 		t.Fatalf("receipt refs = %#v, want four safe refs", refs)
 	}
@@ -2290,7 +2292,7 @@ func TestCheckoutReceiptRefsArePayerSafe(t *testing.T) {
 }
 
 func TestPayTemplateRendersDonationWithoutExactAmount(t *testing.T) {
-	tmpl, err := template.ParseFiles("../../views/gateway/pay.html")
+	tmpl, err := parseCheckoutTemplate("../../views/gateway/pay.html")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2310,8 +2312,7 @@ func TestPayTemplateRendersDonationWithoutExactAmount(t *testing.T) {
 	var rendered bytes.Buffer
 	err = tmpl.Execute(&rendered, fiber.Map{
 		"Session":        &session,
-		"Lang":           "en",
-		"IsEnglish":      true,
+		"Locale":         CheckoutMenu("en", "/checkout/donation-token/pay", ""),
 		"IsDonation":     true,
 		"QRCodeURL":      "/checkout/donation-token/qr.png",
 		"PaymentURI":     paymentURI(session),
@@ -2319,13 +2320,11 @@ func TestPayTemplateRendersDonationWithoutExactAmount(t *testing.T) {
 		"AmountDisplay":  "ETH",
 		"CheckoutState":  state,
 		"StatusMode":     state.Mode,
-		"StatusTitle":    state.TitleEN,
-		"StatusBody":     state.BodyEN,
+		"StatusTitle":    checkoutText("en", state.TitleKey),
+		"StatusBody":     checkoutText("en", state.BodyKey),
 		"CheckoutURL":    "/checkout/donation-token?lang=en",
 		"ChangeAssetURL": "/checkout/donation-token/change?lang=en",
 		"CancelURL":      "/checkout/donation-token/cancel?lang=en",
-		"LangTRURL":      "/checkout/donation-token/pay?lang=tr",
-		"LangENURL":      "/checkout/donation-token/pay?lang=en",
 	})
 	if err != nil {
 		t.Fatal(err)

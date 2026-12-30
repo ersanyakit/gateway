@@ -118,6 +118,7 @@
     "linkWalletError": "Ödeme cüzdanı hazırlanamadı.",
     "linkCheckoutError": "Ödeme sayfası oluşturulamadı.",
     "linkPriceTitle": "Kur alınamıyor",
-    "unsupportedX402": "Seçilen varlık x402 tarafından desteklenmiyor."
+    "unsupportedX402": "Seçilen varlık x402 tarafından desteklenmiyor.",
+    "cancelError": "Bu ödeme iptal edilemedi."
   }
 }

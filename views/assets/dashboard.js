@@ -647,7 +647,7 @@ function initMerchantProductEditModal() {
         description: button.getAttribute('data-product-description') || '',
         logo_url: button.getAttribute('data-product-logo-url') || '',
         link_type: button.getAttribute('data-product-link-type') || 'fixed',
-        language: (button.getAttribute('data-product-language') || 'tr').toLowerCase(),
+        language: button.getAttribute('data-product-language') || 'tr',
         amount: button.getAttribute('data-product-amount') || '',
         currency: button.getAttribute('data-product-currency') || 'USD',
         default_asset: button.getAttribute('data-product-default-asset') || '',

@@ -1096,8 +1096,7 @@
 	            </div>
 	            <label for="product_language">Dil
 	              <select id="product_language" name="language">
-	                <option value="tr">Türkçe</option>
-	                <option value="en">English</option>
+	                {{range .CheckoutLanguages}}<option value="{{.Code}}">{{.Name}}</option>{{end}}
 	              </select>
 	            </label>
 	            <label for="product_default_asset">Varsayılan ödeme varlığı
@@ -1176,8 +1175,7 @@
             </label>
             <label for="product_edit_language">Dil
               <select id="product_edit_language" name="language">
-                <option value="tr">Türkçe</option>
-                <option value="en">English</option>
+                {{range .CheckoutLanguages}}<option value="{{.Code}}">{{.Name}}</option>{{end}}
               </select>
             </label>
           </div>

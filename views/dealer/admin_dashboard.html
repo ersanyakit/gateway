@@ -292,8 +292,7 @@
         <label class="grid gap-1.5">
           <span class="text-xs font-black uppercase tracking-[0.06em] text-muted">Dil</span>
           <select class="min-h-10 rounded-2xl border border-line bg-wash px-3 text-sm font-semibold text-ink outline-none focus:border-accent focus:bg-white" name="language">
-            <option value="tr">Türkçe</option>
-            <option value="en">English</option>
+            {{range .CheckoutLanguages}}<option value="{{.Code}}">{{.Name}}</option>{{end}}
           </select>
         </label>
         <button class="inline-flex min-h-9 items-center justify-center rounded-full bg-ink px-4 text-xs font-extrabold text-white hover:opacity-80" type="submit" {{if not .AdminTestDomains}}disabled{{end}}>Oluştur</button>
@@ -387,7 +386,6 @@
                     <input type="hidden" name="wallet_id" value="{{.WalletID}}">
                     <input type="hidden" name="asset" value="{{.AssetValue}}">
                     <input type="hidden" name="return_to" value="checkout">
-                    <input type="hidden" name="lang" value="tr">
                     <input type="hidden" name="failure_reason" value="Admin test payment failure">
                     <input class="min-h-8 rounded-xl border border-line bg-wash px-2 text-xs font-semibold text-ink outline-none focus:border-accent focus:bg-white" name="amount" type="text" inputmode="decimal" value="{{.TestAmount}}" aria-label="{{.OrderID}} test deposit tutarı">
                     <div class="flex flex-wrap gap-1.5">

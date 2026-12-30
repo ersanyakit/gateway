@@ -118,6 +118,7 @@
     "linkWalletError": "Could not prepare the payment wallet.",
     "linkCheckoutError": "Could not create the checkout.",
     "linkPriceTitle": "Price unavailable",
-    "unsupportedX402": "Selected asset is not supported by x402."
+    "unsupportedX402": "Selected asset is not supported by x402.",
+    "cancelError": "Could not cancel this checkout."
   }
 }

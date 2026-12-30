@@ -54,7 +54,7 @@ document.addEventListener('DOMContentLoaded', function () {
         return;
       }
       var original = button.getAttribute('data-copy-original-html') || button.innerHTML;
-      var copiedLabel = document.documentElement.lang === 'tr' ? 'Kopyalandı' : 'Copied';
+      var copiedLabel = document.documentElement.dataset.copied;
       button.setAttribute('data-copy-original-html', original);
       button.classList.add('is-copied');
       button.innerText = copiedLabel;
@@ -143,6 +143,43 @@ document.addEventListener('DOMContentLoaded', function () {
         return;
       }
 
+      var search = dialog.querySelector('[data-language-search]');
+      var empty = dialog.querySelector('[data-language-empty]');
+      var options = Array.from(dialog.querySelectorAll('[hreflang]'));
+
+      function normalize(value) {
+        return value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ı/g, 'i');
+      }
+
+      // Search by native name, language tag and local names, without a
+      // translation service or sending the checkout session to a third party.
+      function prepareSearch() {
+        var names = [];
+        if (window.Intl && Intl.DisplayNames) {
+          new Set([document.documentElement.lang, navigator.language, 'en']).forEach(function (lang) {
+            try { names.push(new Intl.DisplayNames([lang], { type: 'language' })); } catch (e) {}
+          });
+        }
+        options.forEach(function (option) {
+          var labels = [option.textContent, option.lang];
+          names.forEach(function (display) {
+            try { labels.push(display.of(option.lang)); } catch (e) {}
+          });
+          option.dataset.search = normalize(labels.join(' '));
+        });
+      }
+
+      function filterLanguages() {
+        var query = normalize(search.value.trim());
+        var visible = 0;
+        options.forEach(function (option) {
+          option.hidden = !option.dataset.search.includes(query);
+          if (!option.hidden) visible++;
+        });
+        empty.hidden = visible > 0;
+      }
+
+      search.addEventListener('input', filterLanguages);
       function finishClose(restoreFocus) {
         trigger.setAttribute('aria-expanded', 'false');
         document.body.classList.remove('crypto-dialog-open');
@@ -165,6 +202,12 @@ document.addEventListener('DOMContentLoaded', function () {
         if (dialog.open) {
           return;
         }
+        if (!search.dataset.ready) {
+          prepareSearch();
+          search.dataset.ready = '1';
+        }
+        search.value = '';
+        filterLanguages();
         returnFocus = trigger;
         trigger.setAttribute('aria-expanded', 'true');
         document.body.classList.add('crypto-dialog-open');
@@ -172,11 +215,10 @@ document.addEventListener('DOMContentLoaded', function () {
           dialog.showModal();
         } else {
           dialog.setAttribute('open', '');
-          var firstOption = dialog.querySelector('.crypto-lang-option');
-          if (firstOption) {
-            firstOption.focus();
-          }
         }
+        var active = dialog.querySelector('[aria-current="page"]');
+        if (active) active.scrollIntoView({ block: 'nearest' });
+        search.focus({ preventScroll: true });
       });
 
       closeButtons.forEach(function (button) {
@@ -235,10 +277,18 @@ document.addEventListener('DOMContentLoaded', function () {
     var tokenSearch = picker.querySelector('[data-token-search]');
     var clearTokenButton = picker.querySelector('[data-clear-token]');
     var tokenStageTitle = picker.querySelector('[data-token-stage-title]');
-    var isTurkish = document.documentElement.lang === 'tr';
-    var defaultTokenTitle = isTurkish ? 'Varlık seçin' : 'Choose coin';
-    var defaultNetworkLabel = isTurkish ? 'Coin bekleniyor' : 'Waiting for coin';
-    var selectNetworkTitle = isTurkish ? 'Ağ seçin' : 'Select network';
+    var defaultTokenTitle = picker.dataset.chooseCoin;
+    var defaultNetworkLabel = picker.dataset.waitingCoin;
+    var selectNetworkTitle = picker.dataset.selectNetwork;
+
+    function updateLanguageLinks(symbol) {
+      document.querySelectorAll('.crypto-lang-option').forEach(function (option) {
+        var target = new URL(option.href);
+        if (symbol) target.searchParams.set('asset', symbol);
+        else target.searchParams.delete('asset');
+        option.href = target.href;
+      });
+    }
 
     function normalized(value) {
       return String(value || '').trim().toUpperCase();
@@ -302,9 +352,10 @@ document.addEventListener('DOMContentLoaded', function () {
 
       picker.classList.remove('has-token');
       picker.setAttribute('data-selected-symbol', '');
+      updateLanguageLinks('');
     }
 
-    function selectToken(symbol) {
+    function selectToken(symbol, scroll) {
       symbol = normalized(symbol);
       if (!symbol || !availableSymbol(symbol)) {
         clearSelection();
@@ -354,7 +405,9 @@ document.addEventListener('DOMContentLoaded', function () {
       }
       picker.classList.add('has-token');
       picker.setAttribute('data-selected-symbol', symbol);
+      updateLanguageLinks(symbol);
 
+      if (scroll === false) return;
       if (networkPanel && networkPanel.scrollIntoView) {
         networkPanel.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       } else if (activeButton && activeButton.scrollIntoView) {
@@ -392,7 +445,7 @@ document.addEventListener('DOMContentLoaded', function () {
     if (!initialSymbol && tokenButtons.length === 1) {
       initialSymbol = tokenButtons[0].getAttribute('data-symbol');
     }
-    selectToken(initialSymbol);
+    selectToken(initialSymbol, false);
   }
 
   setupAssetPicker();

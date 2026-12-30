@@ -3,7 +3,7 @@
   "flag": "fr",
   "text": {
     "secure": "Paiement sécurisé",
-    "changeLanguage": "Changer de langue, langue actuelle française",
+    "changeLanguage": "Changer de langue, français sélectionné",
     "language": "Langue du paiement",
     "chooseLanguage": "Choisir une langue",
     "close": "Fermer le sélecteur de langue",
@@ -84,7 +84,7 @@
     "networkOne": "réseau",
     "networkMany": "réseaux",
     "copied": "Copié",
-    "warning": "Envoyez uniquement des {asset} sur le réseau {network}. Tout autre actif envoyé risque d’être définitivement perdu.",
+    "warning": "Envoyez uniquement du {asset} sur le réseau {network}. Tout autre actif envoyé risque d’être définitivement perdu.",
     "paid": "Payé",
     "received": "Paiement bien reçu.",
     "expired": "Expiré",
@@ -118,6 +118,7 @@
     "linkWalletError": "Impossible de préparer le portefeuille de paiement.",
     "linkCheckoutError": "Impossible de créer la session de paiement.",
     "linkPriceTitle": "Cours indisponible",
-    "unsupportedX402": "L’actif choisi n’est pas pris en charge par x402."
+    "unsupportedX402": "L’actif choisi n’est pas pris en charge par x402.",
+    "cancelError": "Impossible d’annuler ce paiement."
   }
 }

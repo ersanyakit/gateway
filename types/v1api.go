@@ -33,7 +33,7 @@ type V1PaymentLinkCreateRequest struct {
 	LinkType    string `json:"link_type,omitempty"   example:"donation" enums:"fixed,donation"    swaggertype:"string"`
 	Amount      string `json:"amount,omitempty"      example:"25.00"                              swaggertype:"string"`
 	Currency    string `json:"currency,omitempty"    example:"USD"                                swaggertype:"string"`
-	Language    string `json:"language,omitempty"    example:"tr" enums:"tr,en"                  swaggertype:"string"`
+	Language    string `json:"language,omitempty"    example:"tr" swaggertype:"string"`
 	SuccessURL  string `json:"success_url,omitempty" example:"https://example.com/success"        swaggertype:"string"`
 	CancelURL   string `json:"cancel_url,omitempty"  example:"https://example.com/cancel"         swaggertype:"string"`
 	LogoURL     string `json:"logo_url,omitempty"    example:"https://example.com/logo.png"       swaggertype:"string"`
