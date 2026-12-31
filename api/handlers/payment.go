@@ -1634,6 +1634,10 @@ func checkoutAssetOptions(ctx context.Context, deps PaymentHandlerDeps, session 
 		})
 	}
 	sort.Slice(options, func(i, j int) bool {
+		// Show the native coin before wrapped tokens in each asset group.
+		if options[i].Native != options[j].Native {
+			return options[i].Native
+		}
 		if options[i].ChainName == options[j].ChainName {
 			return options[i].Token < options[j].Token
 		}
@@ -1642,17 +1646,17 @@ func checkoutAssetOptions(ctx context.Context, deps PaymentHandlerDeps, session 
 	return options
 }
 
-// checkoutAssetAllowedForSession keeps the hosted picker and the selection
-// mutation on the same x402 exact compatibility boundary. Normal checkout
-// sessions retain the complete asset catalog. x402 sessions require a token
-// contract/mint on a network supported by the exact EVM or SVM mechanisms;
-// native assets cannot be represented by the current session-driven seller
-// payment requirement.
+// Native coins use the hosted wallet flow even when the link offers x402.
+// Their nil SelectedToken keeps them out of resolveX402CheckoutPayment.
+// Token choices on x402 links still require an exact-compatible deployment.
 func checkoutAssetAllowedForSession(session models.PaymentSession, assetInfo asset.Asset) bool {
-	if !session.X402Enabled {
+	if assetInfo == nil {
+		return false
+	}
+	if !session.X402Enabled || assetInfo.IsNative() {
 		return true
 	}
-	if assetInfo == nil || assetInfo.IsNative() || strings.TrimSpace(assetInfo.GetIdentifier()) == "" {
+	if strings.TrimSpace(assetInfo.GetIdentifier()) == "" {
 		return false
 	}
 	if assetInfo.GetChainType() != asset.ChainEVM && assetInfo.GetChainType() != asset.ChainSolana {

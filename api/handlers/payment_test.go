@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	configuration "core/application/configuration"
 	"core/asset"
 	"core/blockchain"
 	"core/constants"
@@ -306,7 +307,7 @@ func TestCheckoutAssetListsRespectNetworkDepositModes(t *testing.T) {
 	}
 }
 
-func TestX402CheckoutAssetListsOnlyIncludeExactTokenNetworks(t *testing.T) {
+func TestX402CheckoutListsNativeCoinsAndExactCompatibleTokens(t *testing.T) {
 	registry := asset.NewRegistry()
 	registry.Register(asset.NewEVMNative(constants.Ethereum, "ETH", "Ethereum", 18))
 	registry.Register(asset.NewERC20(constants.Ethereum, "0x1111111111111111111111111111111111111111", "USDC", "USD Coin", 6))
@@ -325,18 +326,18 @@ func TestX402CheckoutAssetListsOnlyIncludeExactTokenNetworks(t *testing.T) {
 	deps := PaymentHandlerDeps{AssetRegistry: registry}
 
 	options := checkoutAssetOptions(context.Background(), deps, session, "")
-	if len(options) != 2 {
-		t.Fatalf("x402 options = %#v, want the EVM and Solana tokens only", options)
+	if len(options) != 3 || !options[0].Native || options[0].Symbol != "ETH" {
+		t.Fatalf("hosted options = %#v, want native ETH followed by EVM and Solana tokens", options)
 	}
-	for _, option := range options {
+	for _, option := range options[1:] {
 		if option.Native || (constants.ChainID(option.ChainID) != constants.Ethereum && constants.ChainID(option.ChainID) != constants.Solana) {
 			t.Fatalf("incompatible x402 option leaked into checkout: %#v", option)
 		}
 	}
 
 	groups := checkoutAssetGroups(context.Background(), deps, session)
-	if len(groups) != 2 || groups[0].Symbol != "PYUSD" || groups[1].Symbol != "USDC" {
-		t.Fatalf("x402 groups = %#v, want PYUSD and USDC", groups)
+	if len(groups) != 3 || groups[0].Symbol != "ETH" || groups[1].Symbol != "PYUSD" || groups[2].Symbol != "USDC" {
+		t.Fatalf("hosted groups = %#v, want ETH, PYUSD and USDC", groups)
 	}
 
 	session.X402Enabled = false
@@ -345,9 +346,57 @@ func TestX402CheckoutAssetListsOnlyIncludeExactTokenNetworks(t *testing.T) {
 	}
 }
 
-func TestHandleCheckoutSelectAssetRejectsNonX402AssetsBeforeMutation(t *testing.T) {
+func TestX402LinkCanSelectNativeCoinsForHostedPayment(t *testing.T) {
+	registry := configuration.NewAssetRegistry()
+	wallet := models.Wallet{BitcoinAddress: "bc1qtest", AvalancheAddress: "0x2222222222222222222222222222222222222222"}
+	for _, tt := range []struct {
+		chain                              constants.ChainID
+		symbol, wrapped, address, raw, uri string
+	}{
+		{constants.Bitcoin, "BTC", "WBTC", wallet.BitcoinAddress, "10000", "bitcoin:bc1qtest?amount=0.0001"},
+		{constants.Avalanche, "AVAX", "WAVAX", wallet.AvalancheAddress, "400000000000000000", "ethereum:" + wallet.AvalancheAddress + "@43114?value=400000000000000000"},
+	} {
+		t.Run(tt.symbol, func(t *testing.T) {
+			future := time.Now().Add(10 * time.Minute)
+			session := &models.PaymentSession{
+				ID: uuid.New(), SessionToken: "native-link", X402Enabled: true, Wallet: wallet,
+				Amount: "10", Currency: "USD", Status: models.PaymentStatusPending, ExpiresAt: &future,
+			}
+			repo := &fakePaymentSessionRepo{sessions: []*models.PaymentSession{session}}
+			deps := PaymentHandlerDeps{
+				AssetRegistry: registry, PaymentRepo: repo,
+				PriceOracle: fakePriceOracle{prices: map[string]string{"BTC|USD": "100000", "AVAX|USD": "25"}},
+			}
+			options := checkoutAssetOptions(context.Background(), deps, *session, tt.symbol)
+			if len(options) < 2 || !options[0].Native || !options[0].Available || options[0].Symbol != tt.symbol ||
+				options[0].ChainID != int64(tt.chain) || options[0].Token != "" || options[1].Symbol != tt.wrapped {
+				t.Fatalf("native coin missing or mixed up with its wrapped token: %+v", options)
+			}
+			app := fiber.New()
+			app.Post("/checkout/:token/select", HandleCheckoutSelectAsset(deps))
+			form := fmt.Sprintf("chain_id=%d&symbol=%s&token=", tt.chain, tt.symbol)
+			req := httptest.NewRequest(http.MethodPost, "/checkout/native-link/select", strings.NewReader(form))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			resp, err := app.Test(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusSeeOther || session.SelectedChainID == nil || *session.SelectedChainID != tt.chain ||
+				session.SelectedToken != nil || session.SelectedSymbol != tt.symbol || session.DepositAddress != tt.address ||
+				session.ExpectedAmountRaw != tt.raw || paymentURI(*session) != tt.uri || !session.X402Enabled {
+				t.Fatalf("unexpected native checkout: status=%d, symbol=%s, URI=%s", resp.StatusCode, session.SelectedSymbol, paymentURI(*session))
+			}
+			if len(repo.quotes) != 1 || repo.quotes[0].Token != nil || repo.quotes[0].ChainID != tt.chain {
+				t.Fatalf("unexpected native quote: %+v", repo.quotes)
+			}
+		})
+	}
+}
+
+func TestHandleCheckoutSelectAssetRejectsUnsupportedX402TokensBeforeMutation(t *testing.T) {
 	registry := asset.NewRegistry()
-	registry.Register(asset.NewEVMNative(constants.Ethereum, "ETH", "Ethereum", 18))
+	registry.Register(asset.NewERC20(constants.ChainID(999), "0x1111111111111111111111111111111111111111", "USDC", "USD Coin", 6))
 	registry.Register(asset.NewTRC20(constants.TRON, "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "USDT", "Tether USD", 6))
 	future := time.Now().Add(10 * time.Minute)
 
@@ -355,7 +404,7 @@ func TestHandleCheckoutSelectAssetRejectsNonX402AssetsBeforeMutation(t *testing.
 		name string
 		body string
 	}{
-		{name: "native EVM asset", body: "chain_id=1&symbol=ETH"},
+		{name: "unsupported EVM network", body: "chain_id=999&symbol=USDC&token=0x1111111111111111111111111111111111111111"},
 		{name: "unsupported token network", body: "chain_id=99999998&symbol=USDT&token=TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"},
 	}
 	for _, tt := range tests {
